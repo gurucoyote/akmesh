@@ -403,3 +403,38 @@ ship"), exit 1. Im akmesh selbst laufen acht Module durch, exit 0.
   ohne DACL (WSL-Share) scheitert das Setzen mit Exit 1, statt Erfolg zu luegen.
   ls -l bleibt bei der Windows-eigenen Anzeige, weil ls ein u-root-Befehl ohne
   Fork ist.
+
+## narwal: Images als Boxen (02.12.2026)
+
+Ein Unterbefehl, der OCI-Images zieht und als kurzlebige Box startet. Kein
+Daemon, kein Dockersocket, keine Fremdbibliothek fuer den Registry-Zugriff.
+
+Aufruf: `narwal pull IMAGE`, `narwal run [Flags] IMAGE [ARGS...]`, `narwal ps`,
+`narwal logs NAME`, `narwal stop NAME`, `narwal rm NAME`, `narwal images`.
+
+Aufbau (internal/narwal):
+
+- `pull.go` spricht die Registry v2 selbst: Token-Challenge, Manifest-Index mit
+  Plattformwahl, Schichten als Blobs. Jeder Blob wird gegen seinen sha256
+  geprueft, bevor ein Byte entpackt wird.
+- `extract.go` entpackt Schichten mit Weissungen und prueft Pfade gegen das
+  aufgeloeste Elternverzeichnis, nicht gegen den Tar-Namen; eine Schicht, die
+  einen Symlink nach draussen mitbringt, schreibt nicht nach draussen.
+- `run.go` startet den Kindprozess mit `Cloneflags` (user, pid, uts, ipc, mnt,
+  bei `--net none` auch net) und einer einzelnen uid-Abbildung - dafuer braucht
+  es weder newuidmap noch /etc/subuid. Der Kindprozess re-exect ueber
+  /proc/self/exe, baut die Wurzel (overlay mit privatem upper), pivotiert und
+  startet das Programm als Kind mit Setpgid, damit Signale ankommen und Zombies
+  geerntet werden.
+- `box.go` haelt die Buchhaltung ohne Server: ein Verzeichnis je Box mit spec,
+  log, exit-Code; lebendig nur solange die PID existiert.
+
+Was Stufe 1 nicht hat, und was davon Absicht ist:
+
+- kein seccomp (ohne Cgo gibt es kein libseccomp; ein selbst geschriebener
+  BPF-Filter ist die naechste Stufe), kein Compose, kein Dockersocket, keine
+  JSON-Ausgabe, kein rootless-NAT (nur `--net none` und `--net host`).
+
+Der Name kommt aus dem Bazaarat-Deck (Karte 84, Narwal) und ist die Anspielung
+auf Dockers Wal; die Begruendung samt geprueften Namenskollisionen steht in
+/root/docs/container-runtime-go.md.

@@ -354,6 +354,34 @@ checkcode policy-unrestricted 1 "$(run policy >/dev/null 2>&1; echo $?)"
 check policy-check-allowed "ja" "$(run policy --check statme.txt 2>/dev/null | grep -q '^allowed: ' && echo ja)"
 checkcode policy-unknown 2 "$(run policy --quatsch >/dev/null 2>&1; echo $?)"
 
+# narwal: the CLI surface of the container side. A real pull needs a registry,
+# so the end-to-end part runs only with NARWAL_TEST_NET=1 and is recorded in
+# docs/measurements.md; everything above it works offline.
+case "$BIN" in
+*.exe) ;;
+*)
+	NWROOT=$(mktemp -d)
+	export NARWAL_ROOT="$NWROOT"
+	check narwal-help "ja" "$(run narwal --help 2>/dev/null | grep -q 'narwal COMMAND' && echo ja)"
+	checkcode narwal-version 0 "$(run narwal version >/dev/null 2>&1; echo $?)"
+	checkcode narwal-pull-noarg 2 "$(run narwal pull >/dev/null 2>&1; echo $?)"
+	checkcode narwal-run-noimage 2 "$(run narwal run >/dev/null 2>&1; echo $?)"
+	checkcode narwal-unknown-sub 2 "$(run narwal quatsch >/dev/null 2>&1; echo $?)"
+	check narwal-ps-empty "" "$(run narwal ps 2>/dev/null | tr -d '\r\n')"
+	checkcode narwal-stop-unknown 1 "$(run narwal stop gibtsnicht >/dev/null 2>&1; echo $?)"
+	check narwal-union-refused "ja" "$(run narwal run -v /tmp:/x:rw alpine 2>&1 | grep -q 'ro or nothing' && echo ja)"
+	if [ "${NARWAL_TEST_NET:-0}" = 1 ]; then
+		check narwal-net-echo "hallo" "$(run narwal run --rm alpine:3.20 /bin/echo hallo 2>/dev/null | tr -d '\r')"
+		check narwal-net-hostname "probe" "$(run narwal run --rm --hostname probe alpine:3.20 /bin/sh -c hostname 2>/dev/null | tr -d '\r')"
+		run narwal run -d --name batnet alpine:3.20 /bin/sh -c 'sleep 5' >/dev/null 2>&1
+		check narwal-net-ps "ja" "$(run narwal ps 2>/dev/null | grep -q 'batnet' && echo ja)"
+		run narwal stop batnet >/dev/null 2>&1
+	fi
+	unset NARWAL_ROOT
+	rm -rf "$NWROOT"
+	;;
+esac
+
 # echo, pwd, true, false: the GNU echo semantics, not u-root's
 check echo-plain "a b" "$(run echo a b | tr -d '\r')"
 check echo-backslash 'a\nb' "$(run echo 'a\nb' | tr -d '\r')"

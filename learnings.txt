@@ -39,3 +39,9 @@
             ("can't combine line and byte counts", -n 0 druckt alles, -n -2 liest
             "zwei"). Die Batterie sah davon nichts, weil sie nur -5 und -q
             prueft. Bei jedem Fork die Originaloptionen einmal durchprobieren.
+2026-12-02  Re-Exec im Multicall-Binary: os.Args[0] luegt. Der Dispatcher setzt
+            os.Args[0] auf den Befehlsnamen, obwohl die Datei akmesh heisst;
+            ein Kind, das sich daran orientiert, startet "__init" als Befehl
+            und der Dispatcher kennt ihn nicht. /proc/self/exe per Readlink
+            lesen und daran entscheiden. Symptom war eine riesige Befehlsliste
+            auf stderr statt einer Box.

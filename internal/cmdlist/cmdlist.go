@@ -32,12 +32,15 @@ const (
 	// to drop the whole daemon block in one go (acmesh-17s, Martin 23.11.2026).
 	Services = "Services (a booted system: console login, cron, syslog):"
 	Network  = "Network:"
-	Shell    = "Shell:"
-	Other    = "Other:"
+	// Containers is its own block because a box is neither a file tool nor a
+	// system query: it is the one block that reaches out to a registry.
+	Containers = "Containers (pull an image and run it as a box, no daemon):"
+	Shell      = "Shell:"
+	Other      = "Other:"
 )
 
 // order is the order of the blocks in the output.
-var order = []string{Documents, Files, System, Services, Network, Shell, Other}
+var order = []string{Documents, Files, System, Services, Network, Containers, Shell, Other}
 
 // groups maps a command name to its block. Adding a command means adding a line
 // here; forgetting it fails TestEveryCommandIsPlaced.
@@ -168,6 +171,7 @@ var groups = map[string]string{
 	"mkcert":    System,
 	"mknod":     System,
 	"mount":     System,
+	"narwal":    Containers,
 	"policy":    System,
 	"printenv":  System,
 	"ps":        System,
@@ -232,13 +236,14 @@ func ByGroup(names []string) (titles []string, blocks [][]string) {
 // without repeating its command names ("exclude-group services"). The id is the
 // stable thing; the printed title may be reworded.
 var ids = map[string]string{
-	Documents: "documents",
-	Files:     "files",
-	System:    "system",
-	Services:  "services",
-	Network:   "network",
-	Shell:     "shell",
-	Other:     "other",
+	Documents:  "documents",
+	Files:      "files",
+	System:     "system",
+	Services:   "services",
+	Network:    "network",
+	Containers: "containers",
+	Shell:      "shell",
+	Other:      "other",
 }
 
 // GroupID returns the id of a block, or "" for an unknown title.

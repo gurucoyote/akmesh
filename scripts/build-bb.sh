@@ -349,7 +349,7 @@ OURS_ALL="apk apkbuild apkreport apkguard adduser addgroup deluser delgroup rmdi
 # "/bin/mount --internal-only -t drvfs C: /mnt/c", and that filesystem type has
 # to be handed to WSL's own /init. On Windows the command does not exist, as
 # before.
-[ "$GOOS" = linux ] && OURS_ALL="$OURS_ALL mount"
+[ "$GOOS" = linux ] && OURS_ALL="$OURS_ALL mount narwal"
 
 PROFILE_FILE="$ROOT/scripts/profiles/$PROFILE.txt"
 if [ ! -f "$PROFILE_FILE" ]; then

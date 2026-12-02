@@ -225,6 +225,19 @@ var Texts = map[string]Entry{
 		"",
 		"Print the host name. Setting the name is not supported.",
 	},
+	"narwal": {
+		"COMMAND [ARGS...]",
+		"Run OCI images as short-lived boxes, without a daemon.\n" +
+			"  pull IMAGE            fetch an image and unpack it\n" +
+			"  images                list unpacked images\n" +
+			"  run [flags] IMAGE     start a box (--name, -d, --rm, -v, -e, -w,\n" +
+			"                        --net none|host, --hostname, --rootfs, --shell)\n" +
+			"  ps                    list boxes\n" +
+			"  logs NAME             print a box's output\n" +
+			"  stop NAME, rm NAME    stop a box, or stop and forget it\n" +
+			"The store is $NARWAL_ROOT, by default $HOME/.cache/narwal.\n" +
+			"--net none gives the box loopback only; -v SRC:DST mounts a host path into it.",
+	},
 	"iconv": {
 		"[-f FROM] [-t TO] [-c] [-l] [FILE]",
 		"  -f, --from-code=FROM  source encoding\n" +

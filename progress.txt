@@ -341,3 +341,5 @@ Testdurchsicht: zwei neue Testdateien (Summen, Verteilungstabelle), drei zu lock
 26.11.2026: Prompt bricht Zeilen jetzt mit CRLF (raw-Modus), erste Zeichnung ohne \r\x1b[K; neue Binarys und Distro nachgezogen (md5 91baddf0), Batterien gruen.
 26.11.2026: Prompt bekommt fuehrendes \r (Spalte 0 auf jeder Konsole), kein \x1b[K mehr; Binarys und Distro nachgezogen.
 26.11.2026: Von Martin bestaetigt - NVDA folgt im Windows-Buendel wieder dem Eingabecursor.
+02.12.2026: narwal Stufe 1 steht - pull (Registry selbst, Digest vor dem Entpacken), run mit overlay-Wurzel und Bind-Mount, mehrere Boxen, ps, logs, stop, rm; alles am Sammelbinary probiert.
+02.12.2026: narwal als eigenes Paket plus cmd/narwal verdrahtet (Tabelle, cmdlist-Gruppe Containers, Hilfe-Text, OURS_ALL nur fuer Linux).

@@ -7960,3 +7960,23 @@ der WSL-Distro uebersetzt die pty.
 Bestaetigt von Martin am 26.11.2026, 18:25, im Windows-Buendel (start.cmd):
 NVDA folgt dem Eingabecursor nach einem Befehl wieder. Vorher blieb der
 Lesecursor am Prompt mit dem getippten Befehl stehen.
+
+## narwal (02.12.2026)
+
+- Groesse des Sammelbinarys mit narwal: 22.778.083 Bytes (21,7 MiB), genommen aus
+  der `report:`-Zeile von `./scripts/build-bb.sh linux`.
+- `pull docker.io/library/alpine:3.20` (eine Schicht), frisches NARWAL_ROOT:
+  `real 0m3,429s`.
+- Start einer Box aus einem liegenden Image, fuenf Laeufe:
+  `/usr/bin/time -f %e ./akmesh narwal run --rm alpine:3.20 /bin/true`
+  -> 0,08 / 0,04 / 0,04 / 0,05 / 0,05 s.
+  Gegenprobe `podman run --rm alpine:3.20 /bin/true`: 0,84 / 0,86 / 0,78 s.
+- Vor dem Umbau fragte `run` bei jedem Start das Manifest ab: 0,97 / 0,94 / 0,95 /
+  1,00 / 0,94 s, also langsamer als podman und reine Wartezeit auf die Registry.
+  Seit `imageFor()` wird ein vorhandenes Image ohne Anfrage benutzt; `narwal pull`
+  ist der Befehl, der auffrischt.
+- Batterie: `./scripts/test-akmesh.sh ./akmesh -g narwal` -> 8 Pruefungen, 0
+  Fehler. Mit `NARWAL_TEST_NET=1` -> 11 Pruefungen, 0 Fehler (pull, run,
+  hostname, ps, stop gegen Docker Hub).
+- Voller Lauf: 528 Pruefungen, 0 Fehler, 25,3 s.
+- `./scripts/help-audit.sh --check ./akmesh` -> exit 0.

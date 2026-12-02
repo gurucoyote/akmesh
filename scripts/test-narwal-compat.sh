@@ -171,6 +171,36 @@ else
 fi
 want "load of a non-archive is 1" "1" "$(printf 'kaputt\n' > "$NARWAL_ROOT/k.tar"; nw load -i "$NARWAL_ROOT/k.tar" >/dev/null 2>&1; echo $?)"
 
+# ---- tag, inspect, start, restart ----------------------------------------
+nw tag "$IMAGE" "compat/renamed:1" >/dev/null 2>&1
+want "tag makes a second name" "1" "$(nw images --format json 2>/dev/null | grep -c 'compat/renamed' | tr -d ' ')"
+want "a tagged image runs" "ok" "$(nw run --rm compat/renamed:1 /bin/echo ok 2>/dev/null | tr -d '\r\n')"
+same_id=$(nw images --format json 2>/dev/null | python3 -c '
+import sys,json
+ids={}
+for line in sys.stdin:
+    line=line.strip()
+    if not line: continue
+    d=json.loads(line)
+    ids[d["Repository"]+":"+d["Tag"]]=d["ID"]
+rows=[v for k,v in ids.items() if k in ("'"$IMAGE"'","compat/renamed:1")]
+print("same" if len(set(rows))==1 and rows else "diff")
+')
+want "two tags share one image ID" "same" "$same_id"
+want "inspect an image gives JSON" "ja" "$(nw inspect compat/renamed:1 2>/dev/null | python3 -c 'import sys,json;d=json.load(sys.stdin);print("ja" if d["Id"] and d["Config"] is not None else "nein")' 2>/dev/null)"
+want "inspect an unknown name is 1" "1" "$(nw inspect gibtsnicht >/dev/null 2>&1; echo $?)"
+
+nw run -d --name compat7 "$IMAGE" /bin/sh -c 'echo hoch; sleep 20' >/dev/null 2>&1
+sleep 1
+want "inspect a running box" "running" "$(nw inspect compat7 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["State"]["Status"])' 2>/dev/null)"
+nw stop compat7 >/dev/null 2>&1
+sleep 1
+want "inspect a stopped box" "exited" "$(nw inspect compat7 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["State"]["Status"])' 2>/dev/null)"
+want "start brings it back" "running" "$(nw start compat7 >/dev/null 2>&1; sleep 1; nw inspect compat7 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["State"]["Status"])' 2>/dev/null)"
+want "start on a running box is 1" "1" "$(nw start compat7 >/dev/null 2>&1; echo $?)"
+want "restart keeps the box running" "running" "$(nw restart compat7 >/dev/null 2>&1; sleep 1; nw inspect compat7 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["State"]["Status"])' 2>/dev/null)"
+nw stop compat7 >/dev/null 2>&1
+
 # ---- images --format json -------------------------------------------------
 nw images --format json 2>/dev/null | python3 -c '
 import json,sys

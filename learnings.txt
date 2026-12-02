@@ -55,3 +55,8 @@
             Capabilities verwechseln: derselbe Deskriptor klappt aus python.
             Entweder nsenter rufen oder mit chroot ueber /proc/<pid>/root
             arbeiten und die fehlende PID-Sicht ehrlich melden.
+2026-12-02  Ein zweiter Name fuer ein vorhandenes Artefakt braucht bei JEDEM Leser
+            den Aufloesungsschritt. In narwal zeigte der tag zuerst den alten
+            Namen und eine zweite Image-ID, weil images und inspect den 'ref'
+            aus dem aufgeloesten Verzeichnis lasen und die ID aus ref+Digest
+            bildeten. ID nur aus dem Inhalt, Name aus dem eigenen Verzeichnis.

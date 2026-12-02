@@ -8012,3 +8012,10 @@ Lesecursor am Prompt mit dem getippten Befehl stehen.
 - narwal save alpine:3.20 -> 8.095.744 Bytes; narwal load daraus -> laeuft;
   `docker load -i` akzeptiert die Datei ("Loaded image").
 - compat-Suite: 27 Pruefungen, 0 Fehler (exec, load, save enthalten).
+## narwal: tag, inspect, start, restart (02.12.2026)
+
+- compat-Suite mit allen Befehlen: 37 Pruefungen, 0 Fehler.
+- tag kostet kein zweites Image: `meine/alpine:test` hat ein Verzeichnis mit
+  zwei kleinen Dateien (alias, ref); beide Namen zeigen dieselbe Image-ID.
+- start/restart: eine gestoppte Box kommt mit demselben Namen und derselben ID
+  zurueck, das Log beginnt neu; start auf eine laufende Box endet mit 1.

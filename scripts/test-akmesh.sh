@@ -400,7 +400,23 @@ case "$BIN" in
 		check narwal-load-run "3.20" "$(NARWAL_ROOT="$nw2" run narwal run --rm alpine:3.20 cat /etc/alpine-release 2>/dev/null | tr -d '\r' | cut -d. -f1-2)"
 		checkcode narwal-load-bad 1 "$(printf 'x\n' > "$NWROOT/bad.tar"; run narwal load -i "$NWROOT/bad.tar" >/dev/null 2>&1; echo $?)"
 		rm -rf "$nw2"
-		check narwal-images-json "alpine" "$(run narwal images --format json 2>/dev/null | python3 -c 'import sys,json;print(json.loads(sys.stdin.readline())["Repository"])' 2>/dev/null)"
+		# tag, inspect, start
+		run narwal tag alpine:3.20 bat/alias:1 >/dev/null 2>&1
+		check narwal-tag-json "bat/alias" "$(run narwal images --format json 2>/dev/null | grep -o 'bat/alias' | head -1)"
+		check narwal-tag-run "ok" "$(run narwal run --rm bat/alias:1 /bin/echo ok 2>/dev/null | tr -d '\r\n')"
+		check narwal-inspect-json "running" "$(run narwal inspect batcp 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["State"]["Status"])' 2>/dev/null)"
+		run narwal stop batcp >/dev/null 2>&1; sleep 1
+		check narwal-inspect-exited "exited" "$(run narwal inspect batcp 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["State"]["Status"])' 2>/dev/null)"
+		run narwal start batcp >/dev/null 2>&1; sleep 1
+		check narwal-start "running" "$(run narwal inspect batcp 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["State"]["Status"])' 2>/dev/null)"
+		checkcode narwal-start-running 1 "$(run narwal start batcp >/dev/null 2>&1; echo $?)"
+		checkcode narwal-inspect-unknown 1 "$(run narwal inspect gibtsnicht >/dev/null 2>&1; echo $?)"
+		# after a tag there are two names for one image, so look for the name
+		# instead of assuming which line comes first
+		check narwal-images-json "alpine" "$(run narwal images --format json 2>/dev/null | python3 -c 'import sys,json
+for line in sys.stdin:
+    line=line.strip()
+    if line and json.loads(line)["Repository"]=="alpine": print("alpine")' 2>/dev/null)"
 		check narwal-ps-all "ja" "$(run narwal ps --all --format json 2>/dev/null | python3 -c 'import sys,json;print("ja" if "batcp" in sys.stdin.read() else "nein")' 2>/dev/null)"
 		run narwal stop batcp >/dev/null 2>&1
 	fi

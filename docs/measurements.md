@@ -7980,3 +7980,22 @@ Lesecursor am Prompt mit dem getippten Befehl stehen.
   hostname, ps, stop gegen Docker Hub).
 - Voller Lauf: 528 Pruefungen, 0 Fehler, 25,3 s.
 - `./scripts/help-audit.sh --check ./akmesh` -> exit 0.
+## narwal: JSON, cp und die Docker-Vertraeglichkeit (02.12.2026)
+
+- Sammelbinary mit allen neuen Befehlen: 22.814.947 Bytes (21,8 MiB), aus der
+  `report:`-Zeile von `./scripts/build-bb.sh linux`.
+- `./scripts/test-narwal-compat.sh ./akmesh` -> 16 Pruefungen, 0 Fehler.
+- Voller Batterielauf: 530 Pruefungen, 0 Fehler. Gruppe narwal mit
+  `NARWAL_TEST_NET=1`: 18 Pruefungen, 0 Fehler.
+- Referenz auf diesem Host: `docker --version` meldet 5.8.0, `podman --version`
+  meldet 5.8.0 - docker ist podmans Shim. `docker ps --format json` gibt ein
+  JSON-Array (beginnt mit `[`), 29 Schluessel inklusive `IsInfra`, `Pod`,
+  `Namespaces`, `Restarts`; `docker images --format json` gibt ebenfalls ein
+  Array, 14 Schluessel mit `Id` und `RepoTags`. Docker selbst schreibt eine
+  Zeile je Objekt und nennt Felder `ID` beziehungsweise `Repository`/`Tag` -
+  dieser Unterschied ist gemessen, aber auf diesem Host nicht nachpruefbar
+  (Stufe C), deshalb prueft die Suite nur gemeinsame Semantik.
+- `narwal images --format json`, eine Zeile:
+  `{"ID":"7d35925d79eb","Repository":"alpine","Tag":"3.20",...,"Size":"7.8MB"}`.
+- `narwal version --format json` fuehrt Client und Server mit derselben Version
+  `0.1.0`.

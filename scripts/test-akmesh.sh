@@ -367,15 +367,30 @@ case "$BIN" in
 	checkcode narwal-pull-noarg 2 "$(run narwal pull >/dev/null 2>&1; echo $?)"
 	checkcode narwal-run-noimage 2 "$(run narwal run >/dev/null 2>&1; echo $?)"
 	checkcode narwal-unknown-sub 2 "$(run narwal quatsch >/dev/null 2>&1; echo $?)"
-	check narwal-ps-empty "" "$(run narwal ps 2>/dev/null | tr -d '\r\n')"
+	# docker prints a header row even with no boxes, so emptiness is checked on
+	# the JSON view, where an empty store really is empty output.
+	check narwal-ps-empty "" "$(run narwal ps --format json 2>/dev/null | tr -d '\r\n')"
 	checkcode narwal-stop-unknown 1 "$(run narwal stop gibtsnicht >/dev/null 2>&1; echo $?)"
 	check narwal-union-refused "ja" "$(run narwal run -v /tmp:/x:rw alpine 2>&1 | grep -q 'ro or nothing' && echo ja)"
+	check narwal-version-json "0.1.0" "$(run narwal version --format json 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["Client"]["Version"])' 2>/dev/null)"
+	check narwal-ps-json-empty "" "$(run narwal ps --format json 2>/dev/null | tr -d '\r\n')"
 	if [ "${NARWAL_TEST_NET:-0}" = 1 ]; then
 		check narwal-net-echo "hallo" "$(run narwal run --rm alpine:3.20 /bin/echo hallo 2>/dev/null | tr -d '\r')"
 		check narwal-net-hostname "probe" "$(run narwal run --rm --hostname probe alpine:3.20 /bin/sh -c hostname 2>/dev/null | tr -d '\r')"
 		run narwal run -d --name batnet alpine:3.20 /bin/sh -c 'sleep 5' >/dev/null 2>&1
 		check narwal-net-ps "ja" "$(run narwal ps 2>/dev/null | grep -q 'batnet' && echo ja)"
 		run narwal stop batnet >/dev/null 2>&1
+		# cp in both directions and as a tar stream
+		run narwal run -d --name batcp alpine:3.20 /bin/sh -c 'echo drin > /tmp/drin; sleep 5' >/dev/null 2>&1
+		sleep 1
+		check narwal-cp-out "drin" "$(run narwal cp batcp:/tmp/drin - 2>/dev/null | tar xO 2>/dev/null | tr -d '\r')"
+		printf 'rein\n' > "$NWROOT/in.txt"
+		run narwal cp "$NWROOT/in.txt" batcp:/tmp/rein.txt >/dev/null 2>&1
+		check narwal-cp-in "rein" "$(run narwal cp batcp:/tmp/rein.txt - 2>/dev/null | tar xO 2>/dev/null | tr -d '\r')"
+		check narwal-cp-list "ja" "$(run narwal cp batcp:/tmp - 2>/dev/null | tar t 2>/dev/null | grep -q 'drin' && echo ja)"
+		check narwal-images-json "alpine" "$(run narwal images --format json 2>/dev/null | python3 -c 'import sys,json;print(json.loads(sys.stdin.readline())["Repository"])' 2>/dev/null)"
+		check narwal-ps-all "ja" "$(run narwal ps --all --format json 2>/dev/null | python3 -c 'import sys,json;print("ja" if "batcp" in sys.stdin.read() else "nein")' 2>/dev/null)"
+		run narwal stop batcp >/dev/null 2>&1
 	fi
 	unset NARWAL_ROOT
 	rm -rf "$NWROOT"

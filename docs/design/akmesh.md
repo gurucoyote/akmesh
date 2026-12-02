@@ -435,6 +435,10 @@ Was Stufe 1 nicht hat, und was davon Absicht ist:
   BPF-Filter ist die naechste Stufe), kein Compose, kein Dockersocket, keine
   JSON-Ausgabe, kein rootless-NAT (nur `--net none` und `--net host`).
 
+Docker-Vertraeglichkeit (JSON, cp, Reihenfolge der naechsten Befehle) steht in
+narwal-docker-compat.md, samt der Referenzfrage: docker auf diesem Host ist
+podmans Shim.
+
 Der Name kommt aus dem Bazaarat-Deck (Karte 84, Narwal) und ist die Anspielung
 auf Dockers Wal; die Begruendung samt geprueften Namenskollisionen steht in
 /root/docs/container-runtime-go.md.

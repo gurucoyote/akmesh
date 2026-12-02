@@ -232,9 +232,11 @@ var Texts = map[string]Entry{
 			"  images                list unpacked images\n" +
 			"  run [flags] IMAGE     start a box (--name, -d, --rm, -v, -e, -w,\n" +
 			"                        --net none|host, --hostname, --rootfs, --shell)\n" +
-			"  ps                    list boxes\n" +
+			"  ps [--all]            list running boxes (--all: stopped too)\n" +
+			"  cp SRC DST            copy between the host and a box or an image\n" +
 			"  logs NAME             print a box's output\n" +
 			"  stop NAME, rm NAME    stop a box, or stop and forget it\n" +
+			"  ps, images, version   --format json prints Docker's JSON, one object per line\n" +
 			"The store is $NARWAL_ROOT, by default $HOME/.cache/narwal.\n" +
 			"--net none gives the box loopback only; -v SRC:DST mounts a host path into it.",
 	},

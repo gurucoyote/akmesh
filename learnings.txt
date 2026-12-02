@@ -45,3 +45,8 @@
             und der Dispatcher kennt ihn nicht. /proc/self/exe per Readlink
             lesen und daran entscheiden. Symptom war eine riesige Befehlsliste
             auf stderr statt einer Box.
+2026-12-02  Docker-JSON ist keine feste Form: echtes Docker schreibt eine Zeile
+            je Objekt (ID, Repository/Tag), podman schreibt ein Array (Id,
+            RepoTags, extra Pod- und Namespace-Felder). Wer 'gleiches Format'
+            verspricht, muss die Referenz nennen; auf diesem Host ist docker
+            podmans Shim (beide melden 5.8.0).

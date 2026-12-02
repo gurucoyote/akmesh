@@ -232,6 +232,7 @@ var Texts = map[string]Entry{
 			"  images                list unpacked images\n" +
 			"  run [flags] IMAGE     start a box (--name, -d, --rm, -v, -e, -w,\n" +
 			"                        --net none|host, --hostname, --rootfs, --shell)\n" +
+			"  exec [-i] NAME CMD    run a command inside a running box\n" +
 			"  ps [--all]            list running boxes (--all: stopped too)\n" +
 			"  cp SRC DST            copy between the host and a box or an image\n" +
 			"  logs NAME             print a box's output\n" +

@@ -388,6 +388,18 @@ case "$BIN" in
 		run narwal cp "$NWROOT/in.txt" batcp:/tmp/rein.txt >/dev/null 2>&1
 		check narwal-cp-in "rein" "$(run narwal cp batcp:/tmp/rein.txt - 2>/dev/null | tar xO 2>/dev/null | tr -d '\r')"
 		check narwal-cp-list "ja" "$(run narwal cp batcp:/tmp - 2>/dev/null | tar t 2>/dev/null | grep -q 'drin' && echo ja)"
+		# exec inside the running box
+		check narwal-exec "drin" "$(run narwal exec batcp cat /tmp/drin 2>/dev/null | tr -d '\r\n')"
+		checkcode narwal-exec-code 9 "$(run narwal exec batcp /bin/sh -c 'exit 9' >/dev/null 2>&1; echo $?)"
+		checkcode narwal-exec-unknown 1 "$(run narwal exec gibtsnicht true >/dev/null 2>&1; echo $?)"
+		# save and load round trip in a second store
+		nw2=$(mktemp -d)
+		run narwal save alpine:3.20 -o "$NWROOT/save.tar" >/dev/null 2>&1
+		check narwal-save-size "ja" "$([ -s "$NWROOT/save.tar" ] && echo ja)"
+		NARWAL_ROOT="$nw2" run narwal load -i "$NWROOT/save.tar" >/dev/null 2>&1
+		check narwal-load-run "3.20" "$(NARWAL_ROOT="$nw2" run narwal run --rm alpine:3.20 cat /etc/alpine-release 2>/dev/null | tr -d '\r' | cut -d. -f1-2)"
+		checkcode narwal-load-bad 1 "$(printf 'x\n' > "$NWROOT/bad.tar"; run narwal load -i "$NWROOT/bad.tar" >/dev/null 2>&1; echo $?)"
+		rm -rf "$nw2"
 		check narwal-images-json "alpine" "$(run narwal images --format json 2>/dev/null | python3 -c 'import sys,json;print(json.loads(sys.stdin.readline())["Repository"])' 2>/dev/null)"
 		check narwal-ps-all "ja" "$(run narwal ps --all --format json 2>/dev/null | python3 -c 'import sys,json;print("ja" if "batcp" in sys.stdin.read() else "nein")' 2>/dev/null)"
 		run narwal stop batcp >/dev/null 2>&1

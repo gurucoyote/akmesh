@@ -344,3 +344,4 @@ Testdurchsicht: zwei neue Testdateien (Summen, Verteilungstabelle), drei zu lock
 02.12.2026: narwal Stufe 1 steht - pull (Registry selbst, Digest vor dem Entpacken), run mit overlay-Wurzel und Bind-Mount, mehrere Boxen, ps, logs, stop, rm; alles am Sammelbinary probiert.
 02.12.2026: narwal als eigenes Paket plus cmd/narwal verdrahtet (Tabelle, cmdlist-Gruppe Containers, Hilfe-Text, OURS_ALL nur fuer Linux).
 02.12.2026: narwal spricht Docker-JSON (ps, images, version, eine Zeile je Objekt) und kann cp in beide Richtungen samt Tar-Strom; compat-Suite mit 16 Pruefungen gegen die Referenz.
+02.12.2026: narwal exec ueber nsenter (setns auf mnt scheitert aus Go, Threads teilen fs_struct), load fuer docker-save- und OCI-Archive, save als Ein-Schicht-Archiv, das docker load akzeptiert; compat-Suite 27/0.

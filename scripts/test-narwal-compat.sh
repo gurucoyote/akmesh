@@ -136,6 +136,41 @@ want "cp in" "rein" "$got"
 want "cp refuses the host as source and destination" "2" "$(nw cp /tmp/a /tmp/b >/dev/null 2>&1; echo $?)"
 nw stop compat5 >/dev/null 2>&1
 
+# ---- exec: a command inside a running box --------------------------------
+nw run -d --name compat6 "$IMAGE" /bin/sh -c 'echo drin > /tmp/e; sleep 20' >/dev/null 2>&1
+sleep 1
+want "exec reads a file in the box" "drin" "$(nw exec compat6 cat /tmp/e 2>/dev/null | tr -d '\r\n')"
+want "exec passes the exit code" "9" "$(nw exec compat6 /bin/sh -c 'exit 9' >/dev/null 2>&1; echo $?)"
+want "exec of a missing program is 127" "127" "$(nw exec compat6 /bin/gibtsnicht >/dev/null 2>&1; echo $?)"
+want "exec sees the box's pid 1" "1" "$(nw exec compat6 /bin/ps -o pid= | head -1 | tr -d ' \r\n')"
+want "exec on an unknown box is 1" "1" "$(nw exec gibtsnicht true >/dev/null 2>&1; echo $?)"
+nw stop compat6 >/dev/null 2>&1
+sleep 1
+want "exec on a stopped box is 1" "1" "$(nw exec compat6 true >/dev/null 2>&1; echo $?)"
+
+# ---- save and load round trip --------------------------------------------
+OUT="$NARWAL_ROOT/saved.tar"
+if nw save "$IMAGE" -o "$OUT" >/dev/null 2>&1 && [ -s "$OUT" ]; then
+	ok
+	FRESH="$NARWAL_ROOT/fresh-store"
+	if NARWAL_ROOT="$FRESH" nw load -i "$OUT" >/dev/null 2>&1; then
+		got=$(NARWAL_ROOT="$FRESH" nw run --rm "$IMAGE" /bin/sh -c 'cat /etc/alpine-release' 2>/dev/null | tr -d '\r')
+		case "$got" in
+		[0-9]*) ok;;
+		*) bad "a loaded image did not run: '$got'";;
+		esac
+		want "narwal load --format free listing" "1" "$(NARWAL_ROOT="$FRESH" nw images --format json 2>/dev/null | wc -l | tr -d ' ')"
+	else
+		bad "narwal load could not read what narwal save wrote"
+	fi
+	if [ -n "$REF" ]; then
+		if "$REF" load -i "$OUT" >/dev/null 2>&1; then ok; else bad "$REF load rejected narwal save"; fi
+	fi
+else
+	bad "narwal save produced nothing"
+fi
+want "load of a non-archive is 1" "1" "$(printf 'kaputt\n' > "$NARWAL_ROOT/k.tar"; nw load -i "$NARWAL_ROOT/k.tar" >/dev/null 2>&1; echo $?)"
+
 # ---- images --format json -------------------------------------------------
 nw images --format json 2>/dev/null | python3 -c '
 import json,sys

@@ -7999,3 +7999,16 @@ Lesecursor am Prompt mit dem getippten Befehl stehen.
   `{"ID":"7d35925d79eb","Repository":"alpine","Tag":"3.20",...,"Size":"7.8MB"}`.
 - `narwal version --format json` fuehrt Client und Server mit derselben Version
   `0.1.0`.
+## narwal: exec, load, save (02.12.2026)
+
+- setns-Befund: `unix.Setns(fd, CLONE_NEWNS)` aus Go -> EINVAL, derselbe
+  Deskriptor aus python (single-threaded) -> Erfolg, ipc/uts aus Go -> Erfolg.
+  Grund: ein Prozess mit mehreren Threads teilt fs_struct; ein Mount-Namespace
+  laesst sich dann nicht wechseln. `nsenter -t PID -m` funktioniert.
+- docker save alpine:3.20 -> 8.099.840 Bytes; narwal load daraus, danach
+  `run --rm alpine:3.20 cat /etc/alpine-release` -> 3.20.10.
+- podman save --format oci-archive -> 3.748.352 Bytes; narwal load daraus -> ok,
+  Image danach 7,8MB entpackt und lauffaehig.
+- narwal save alpine:3.20 -> 8.095.744 Bytes; narwal load daraus -> laeuft;
+  `docker load -i` akzeptiert die Datei ("Loaded image").
+- compat-Suite: 27 Pruefungen, 0 Fehler (exec, load, save enthalten).

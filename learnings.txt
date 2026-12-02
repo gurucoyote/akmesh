@@ -50,3 +50,8 @@
             RepoTags, extra Pod- und Namespace-Felder). Wer 'gleiches Format'
             verspricht, muss die Referenz nennen; auf diesem Host ist docker
             podmans Shim (beide melden 5.8.0).
+2026-12-02  setns zum Mount-Namespace scheitert in Go immer mit EINVAL, weil
+            alle Threads eines Prozesses fs_struct teilen. Nicht mit
+            Capabilities verwechseln: derselbe Deskriptor klappt aus python.
+            Entweder nsenter rufen oder mit chroot ueber /proc/<pid>/root
+            arbeiten und die fehlende PID-Sicht ehrlich melden.

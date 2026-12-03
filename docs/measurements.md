@@ -8214,3 +8214,76 @@ nennt.
 
 Batterien: Linux 545 Pruefungen 0 Fehler und Windows 397 Pruefungen 0 Fehler,
 je drei neue Faelle (sh-joined-flags, sh-joined-errexit, sh-cd-message).
+
+## mvdan/sh auf v3.15.0 (03.12.2026, acmesh-21i6)
+
+Ziel war, die Builtins zu bekommen, die wir bisher selbst beantworten mussten,
+ohne den Verhaltensvertrag zu verlieren. Ausgangsstand: v3.14.1, Linux-Batterie
+545 Pruefungen, Windows 397, test-ssh 18, Shell-Block 8.7 MiB (9081059 Bytes).
+
+Vorab in einer Kopie des Repos gemessen:
+
+    go.mod auf mvdan.cc/sh/v3 v3.15.0, dann
+    go build ./...            -> Exit 0
+    GOOS=windows go build ./... -> Exit 0
+
+Also keine API-Aenderung an dem, was akmesh benutzt. Gegen die unveraenderte
+3.15 scheiterten genau die Tests unserer drei Patches, sonst nichts:
+
+    TestDollarBangIsARealPID        $! = "g1", not a pid
+    TestCDNamesTheTargetWithoutQuotes  cd: no such file or directory: "/gibt/es/nicht"
+    TestDollarZeroIsTheInvokedName  $0 = "gosh", want sh
+
+Patches, alle gegen 3.15 neu aufgelegt (scripts/apply-sh-fork.sh):
+
+- sh-dollar-zero: unveraendert in der Bedeutung, Hunk 170 Zeilen weiter unten.
+- sh-bg-pid: 132 Zeilen -> 9 Zeilen. 3.15 berichtet die echte PID selbst
+  (bg.started, bgProcID), aber nur solange kein CallHandler gesetzt ist
+  (runner.go: "r.execHandlerIsDefault && r.callHandler == nil"). akmesh setzt
+  einen (kill, umask), upstreams Arbeit war damit abgeschaltet. Der Patch laesst
+  genau diese Bedingung fallen.
+- sh-cd-errors: umgezogen auf checkDir, das changeDir und die Dir-Option rufen;
+  eine Stelle, zwei Aufrufer. Meldung unveraendert GNU-foermig.
+
+kill, geteilt (Vorgabe Martin: Goroutine-Jobs und echte Prozesse):
+
+    ./akmesh sh -c 'sleep 5 & jobs'
+    [1]+  Running                    sleep 5 &
+    ./akmesh sh -c 'sleep 5 & kill %1; sleep 0.2; jobs'
+    [1]+  Terminated                 sleep 5
+
+Job-Specs (%, %% , %+, %-) gehen an das Builtin; PIDs an unseren Handler
+(syscall.Kill), mit -s, -n, -SIG und -0. -l/-L an das Builtin. Upstream lehnt
+PIDs ab (findJob: "no such job", TODO #171). Grenze: bei gemischtem Aufruf ist
+der Exit-Status der des Builtins.
+
+umask bleibt unser Handler, gemessen mit einem Probelauf gegen die unveraenderte
+3.15 (interp ohne CallHandler, Skript "umask 077; touch /tmp/umaskprobe.txt"):
+
+    Mode nach umask 077 und externem touch: 0644
+
+Upstream haelt die Maske nur im Interpreter (r.umask, Start 022) und setzt nie
+die Prozessmaske, externe Programme erben sie also nicht. Bei uns:
+
+    ./akmesh sh -c 'umask; umask 077; umask'
+    0022
+    0077
+
+und ein Test pinnt es: TestUmaskReachesChildren erwartet 0600 nach 077 und touch.
+
+Groesse (report-Zeilen von scripts/build-bb.sh):
+
+- Linux-Shell-Block: 8.9 MiB (9359587 Bytes) gegen 8.7 MiB (9081059 Bytes).
+- Windows-Shell-Block: 9.2 MiB (9635840 Bytes) gegen 8.9 MiB (9351168 Bytes).
+
+set -m meldet weiter `invalid option: "-m"`: 3.15 hat Jobliste und kill, aber
+keinen Monitor-Modus und keine Prozessgruppen (kein Setpgid, tcsetpgrp, SIGTSTP).
+
+Batterien: Linux 547 Pruefungen 0 Fehler und Windows 399 Pruefungen 0 Fehler,
+je zwei neue Faelle. Sie laufen auf beiden Zielen auf demselben Skript:
+sh-jobs startet eine Shell-Schleife im Hintergrund (`while true; do :; done &`)
+und erwartet `Running`; sh-job-kill prueft danach `wait %1` auf 143
+(128 plus SIGTERM), weil `jobs` unmittelbar nach dem kill noch `Running` zeigen
+kann. Die erste Fassung mit `sleep 30 &` war unter Windows irrefuehrend, dort
+gibt es kein sleep. help-audit: sauber, nur die dokumentierte u-root-Luecke.
+test-ssh: 18 Pruefungen, 0 Fehler. go test ./... gruen.

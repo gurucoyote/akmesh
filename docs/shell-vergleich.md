@@ -124,6 +124,10 @@ Version (interp/jobs.go, interp/builtin.go ab Zeile 205):
 Folgen fuer die Tickets: acmesh-21i6 (Upgrade) traegt die Patch-Arbeit, acmesh-1255
 (Jobkontrolle) schrumpft auf den Terminal-Teil.
 
+go.mod steht seit dem 03.12.2026 auf v3.15.0; die drei Patches sind gegen diese
+Fassung neu aufgelegt (acmesh-21i6), sh-bg-pid schrumpfte dabei von 132 auf rund
+zehn Zeilen.
+
 Kompiliert ohne Codeaenderung: in einer Kopie go.mod auf v3.15.0, "go build ./..."
 fuer linux und windows, beide Exit 0. Gegen die unveraenderte 3.15 scheitern genau
 die drei Tests unserer Patches ($!, cd-Meldung, $0), sonst nichts; internal/net

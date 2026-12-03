@@ -354,3 +354,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 03.12.2026: id nennt auf Windows den Windows-Benutzer aus dem Token (Relative ID plus Name, primaere Gruppe als gid) statt -1; Linux unveraendert, Batterien 542/0 und 394/0 (acmesh-1779).
 03.12.2026: Auftrag fuer Jobkontrolle im sh aus dem Memo angelegt, Memo eingecheckt (acmesh-1255).
 03.12.2026: sh nimmt zusammengezogene Kurzflags (-lc, -ec, -exc), -e und -x auch auf der Kommandozeile; cd-Meldung nennt das Ziel ohne Anfuehrungszeichen (dritter mvdan-Patch); Batterien 545/0 und Windows nachgezogen (acmesh-q9am, acmesh-u1ad).
+03.12.2026: mvdan/sh auf 3.15.0 gehoben, drei Patches neu aufgelegt ($!-Patch schrumpft auf eine Bedingung), kill teilt sich in Job-Specs und PIDs, umask bleibt eigen (Messung: upstream erreicht externe Programme nicht) (acmesh-21i6).

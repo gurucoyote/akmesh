@@ -6,7 +6,9 @@ gemessen ist, was fehlt, was der Weg waere und woran man ihn abbricht.
 
 ## Befund, am 03.12. gemessen
 
-- akmesh's `sh` ist der Interpreter auf `mvdan.cc/sh/v3 v3.14.1` (go.mod).
+- akmesh's `sh` ist der Interpreter auf `mvdan.cc/sh/v3 v3.14.1` (go.mod, Stand
+  des ersten Befunds; seit dem Abend des 03.12.2026 steht go.mod auf v3.15.0,
+  siehe Nachtrag unten).
 - `set -m` kennt er nicht: `set: invalid option: "-m"`, Rueckgabewert 2.
 - `jobs`, `fg` und `bg` stehen in der Builtin-Liste von mvdan, sind aber nicht
   gebaut: `jobs: unsupported builtin`, ebenso `fg` und `bg`.
@@ -18,8 +20,21 @@ gemessen ist, was fehlt, was der Weg waere und woran man ihn abbricht.
   Strg-Z trifft damit Shell und Programm zugleich - im suntoad-Shell-Puffer ist
   das der Grund, warum wir es dort abschalten (suntoad-5si).
 - Arbeitsweise fuer Aenderungen an mvdan ist vorhanden: `scripts/apply-sh-fork.sh`
-  traegt schon zwei Patches (`$0`, `$!` als echte Prozess-ID). Ein dritter Patch
-  waere kein neues Muster.
+  traegt drei Patches (`$0`, `$!` als echte Prozess-ID, `cd`-Meldung). Ein
+  weiterer Patch waere kein neues Muster.
+
+### Nachtrag 03.12.2026 (abends): v3.15.0 aendert den Befund
+
+- `jobs` ist jetzt gebaut und listet im bash-Format (`[1]+  Running`), mit -n und
+  -p; fertige Jobs werden once gemeldet. `kill` kennt Job-Specs (%1, %%, %+, %-)
+  und bricht die Goroutine ab. Dazu kommen disown, umask, times, enable, help.
+- `fg` und `bg` melden im Quelltext bewusst `no job control` - ein Job ist eine
+  Goroutine, nichts wird angehalten. Prozessgruppen, tcsetpgrp und SIGTSTP
+  kommen in 3.15 nicht vor.
+- Damit bleiben fuer dieses Ticket: Prozessgruppe je Job, Terminal-Uebergabe,
+  Strg-Z und fg/bg am echten Terminal. Baustein 3 und 4 des Bauplans entfallen.
+- Upstreams kill nimmt keine PIDs (findJob: "no such job", TODO #171); die PID-
+  Haelfte bleibt in akmesh (internal/sh/kill_unix.go).
 
 ## Was fehlt, in vier Bausteinen
 

@@ -31,7 +31,7 @@ Unser `sh` war kein Login-faehiger Shell-Ersatz:
   ENV.
 - u-root-gosh hilft nicht weiter: `errNotImplemented` fuer den interaktiven
   Teil, ebenfalls keine Startdateien.
-- Die Bibliothek kann es: `interp.Interactive(true)` in mvdan.cc/sh/v3 v3.14.1,
+- Die Bibliothek kann es: `interp.Interactive(true)` in mvdan.cc/sh/v3 v3.15.0,
   dazu eine Leseschleife und x/term (schon Abhaengigkeit).
 
 Ohne diese Shell gibt es kein Login, und ohne Login greift keine Profildatei -

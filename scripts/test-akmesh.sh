@@ -1160,9 +1160,12 @@ check sh-joined-errexit "ja" "$(run sh -ec 'false; echo danach' 2>/dev/null | gr
 # A failing cd names the target first and without Go quotes (acmesh-u1ad).
 check sh-cd-message "cd: /nichtes: No such file or directory" "$(run sh -c 'cd /nichtes' 2>&1 | tr -d '\r')"
 # Job list and job kill come from mvdan 3.15; a job spec must reach its builtin
-# while a process id stays with our handler (acmesh-21i6).
-check sh-jobs "ja" "$(run sh -c 'sleep 30 & jobs' 2>/dev/null | grep -q Running && echo ja || echo nein)"
-check sh-job-kill "ja" "$(run sh -c 'sleep 30 & kill %1; sleep 1; jobs' 2>/dev/null | grep -q Running && echo nein || echo ja)"
+# while a process id stays with our handler (acmesh-21i6). The background
+# command is a shell loop, so the case also holds on Windows, where there is no
+# sleep. wait %1 answers 143 (128+SIGTERM) on both sides; jobs right after the
+# kill can still say Running, so the check waits (acmesh-21i6).
+check sh-jobs "ja" "$(run sh -c 'while true; do :; done & jobs' 2>/dev/null | grep -q Running && echo ja || echo nein)"
+check sh-job-kill "143" "$(run sh -c 'while true; do :; done & kill %1; wait %1; echo $?' 2>/dev/null | tr -d '\r')"
 # Pipes need Unix tools on PATH; a Windows binary would call the Windows ones.
 case "$BIN" in
 *.exe) ;;

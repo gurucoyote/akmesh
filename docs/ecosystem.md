@@ -322,9 +322,9 @@ sehen will.
 Frage war, ob sich POSIX-Rechtebits unter Windows nachruesten lassen, so wie es
 qiangli/sh in seinem Fork tut.
 
-Upstream bringt es nicht: mvdan.cc/sh/v3 steht bei v3.14.1, und diese Fassung
-hat kein winmode (geprueft ueber proxy.golang.org und die Dateiliste im Zip).
-Ein Versionssprung hilft also nicht.
+Upstream bringt es nicht: mvdan.cc/sh/v3 steht bei v3.15.0 (Stand 03.12.2026),
+und auch diese Fassung hat kein winmode (geprueft ueber proxy.golang.org und die
+Dateiliste im Zip). Ein Versionssprung hilft also nicht.
 
 Die Gabel bringt ein eigenes Paket mit, 627 Zeilen ohne Tests: winmode.go (273,
 ueberwiegend Begruendung, wie die DACL geordnet sein muss), winmode_windows.go

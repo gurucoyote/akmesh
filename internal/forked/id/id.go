@@ -107,6 +107,14 @@ func NewUser(flags *flags, username string, users *Users, groups *Groups) (*User
 
 	u := &User{groups: make(map[int]string)}
 	if len(username) == 0 { // no username provided, get current
+		// Windows has no uid and no gid. Ask the platform for its identity
+		// first, so that id names the same account the prompt and whoami name
+		// instead of printing the -1 the unix calls answer there.
+		if wuid, wgid, wuser, wgroup, ok := platformIdentity(); ok {
+			u.uid, u.gid, u.name = wuid, wgid, wuser
+			u.groups[wgid] = wgroup
+			return u, nil
+		}
 		if flags.real {
 			u.uid = syscall.Getuid()
 			u.gid = syscall.Getgid()

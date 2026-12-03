@@ -8131,3 +8131,46 @@ Zwei Nebenbefunde: `serve` lief nach dem Schließen seiner Konsole weiter und
 ließ sich nur per PID beenden (`taskkill /IM obscura.exe` meldete "Prozess
 nicht gefunden", der Port 9333 lauschte weiter); Port 9333 war danach von einem
 Chrome mit `--remote-debugging-port=9333` belegt, Obscuras Vorgabe ist 9222.
+
+## id auf Windows nennt den Windows-Benutzer (03.12.2026, Windows 11)
+
+Vorher (binaries vom 03.12., 17:45) meldete id nur die Leerstellen, die die
+Unix-Aufrufe auf Windows beantworten:
+
+    ./akmesh.exe id
+    uid=-1 gid=-1 groups=-1
+    ./akmesh.exe id -un
+    -1
+    id: cannot find name for user ID -1
+    ./akmesh.exe sh -c 'echo USER=$USER; echo LOGNAME=$LOGNAME'
+    USER=Spernau
+    LOGNAME=Spernau
+    (whoami ist das von Windows: BSNB67\Spernau)
+
+Nachher (aus dem Token: Benutzer-SID und primaere Gruppe, die Zahl ist die
+Relative ID, also der letzte Teil der SID, der Name kommt aus der
+Kontendatenbank):
+
+    ./akmesh.exe id
+    uid=3678(Spernau) gid=513 groups=513
+    ./akmesh.exe id -u
+    3678
+    ./akmesh.exe id -un
+    Spernau
+    ./akmesh.exe id -g
+    513
+
+Die Gruppe 513 bleibt ohne Namen, weil Windows selbst sie hier nicht aufloest
+(`whoami /groups` zeigt fuer die SID "Unbekannter SID-Typ"): 513 ist
+"Domain Users", und ohne erreichbare Domaene kommt kein Name. GNU druckt in
+diesem Fall ebenfalls nur die Zahl.
+
+Linux bleibt unveraendert (Vergleich mit GNU coreutils auf dem Host):
+
+    ./akmesh id
+    uid=0(root) gid=0(root) groups=0(root),1(bin),2(daemon),...
+    id
+    uid=0(root) gid=0(root) groups=0(root),0(root),1(bin),...
+
+Der einzige Unterschied ist die doppelte Grundgruppe, die GNU mitzaehlt und
+akmesh nicht - unveraendert seit dem Fork.

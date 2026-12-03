@@ -13,64 +13,96 @@ import (
 	"mvdan.cc/sh/v3/interp"
 )
 
-// killCall answers the kill builtin. mvdan/sh lists kill among the POSIX
-// builtins and then answers "unsupported builtin" - and because it is treated as
-// a builtin, the shell never looks for /bin/kill either, so a script could not
-// stop a process at all (acmesh-oxw). Answering it here keeps the process in the
-// shell and needs no external file.
-func killCall(out *switchWriter, stderr io.Writer) interp.CallHandlerFunc {
+// killCall answers the half of kill that mvdan/sh leaves open. Since 3.15 the
+// interpreter has its own kill builtin, but it only knows job specs (%1, %%,
+// %+, %-) and cancels the goroutine behind them; a process id is refused with
+// "no such job" (findJob, and TODO #171 in upstream). A harness kills processes
+// by pid, and a user kills jobs by spec, so the handler takes the pids and hands
+// the job specs to the builtin (acmesh-21i6).
+func killCall(stderr io.Writer) interp.CallHandlerFunc {
 	return func(ctx context.Context, args []string) ([]string, error) {
 		if len(args) == 0 || args[0] != "kill" {
 			return args, nil
 		}
-		if runKill(args[1:], out, stderr) {
+		sigArgs, targets, list, ok := splitKillArgs(args[1:])
+		if !ok || list || len(targets) == 0 {
+			// -l/-L, a broken flag and a bare "kill" all belong to the
+			// builtin: it lists signals and prints the usage.
+			return args, nil
+		}
+		var pids, jobs []string
+		for _, t := range targets {
+			if strings.HasPrefix(t, "%") {
+				jobs = append(jobs, t)
+			} else {
+				pids = append(pids, t)
+			}
+		}
+		if len(pids) == 0 {
+			return args, nil // only job specs: the builtin holds the job list
+		}
+		good := runKill(pids, sigArgs, stderr)
+		if len(jobs) > 0 {
+			// Mixed call: the pids are done, the specs go to the builtin.
+			// The exit status is then the builtin's, which is the limit of
+			// a mixed call and is written down in the ticket.
+			return append(append([]string{"kill"}, sigArgs...), jobs...), nil
+		}
+		if good {
 			return []string{"true"}, nil
 		}
 		return []string{"false"}, nil
 	}
 }
 
-// runKill understands what ash and bash understand for the common cases:
-// kill [-s sigspec | -n signum | -sigspec] pid ..., and kill -l [signum].
-func runKill(args []string, out *switchWriter, stderr io.Writer) bool {
-	var sig syscall.Signal = syscall.SIGTERM
-	var pids []string
+// splitKillArgs separates the signal flags from the targets, keeping the flags
+// as they were typed so that the builtin can read them again.
+func splitKillArgs(args []string) (sigArgs, targets []string, list, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "-l" || a == "-L":
-			return listSignals(args[i+1:], out, stderr)
+			return sigArgs, targets, true, true
 		case a == "-s" || a == "-n":
 			if i+1 >= len(args) {
-				fmt.Fprintf(stderr, "kill: %s needs a signal\n", a)
-				return false
+				return nil, nil, false, false
 			}
+			sigArgs = append(sigArgs, a, args[i+1])
 			i++
-			s, ok := parseSignal(args[i])
-			if !ok {
-				fmt.Fprintf(stderr, "kill: %s: invalid signal\n", args[i])
-				return false
-			}
-			sig = s
-		case len(a) > 1 && a[0] == '-' && (isNumber(a[1:]) || !isFlagLike(a[1:])):
-			// -TERM, -9 and -0 all arrive here as a bare flag: in kill a
-			// leading dash always means a signal, never a negative pid.
-			s, ok := parseSignal(a[1:])
-			if !ok {
-				fmt.Fprintf(stderr, "kill: %s: invalid signal\n", a[1:])
-				return false
-			}
-			sig = s
 		case a == "--":
-			pids = append(pids, args[i+1:]...)
+			targets = append(targets, args[i+1:]...)
 			i = len(args)
+		case len(a) > 1 && a[0] == '-' && (isNumber(a[1:]) || !isFlagLike(a[1:])):
+			// -TERM, -9 and -0 are signals: in kill a leading dash never
+			// means a negative pid, which needs -- first.
+			sigArgs = append(sigArgs, a)
 		default:
-			pids = append(pids, a)
+			targets = append(targets, a)
 		}
 	}
-	if len(pids) == 0 {
-		fmt.Fprintln(stderr, "kill: usage: kill [-s sigspec | -n signum | -sigspec] pid ...")
-		return false
+	return sigArgs, targets, false, true
+}
+
+// runKill sends the signal to the pids. 0 is the caller's process group and a
+// negative number is a process group, both passed through as ash does.
+func runKill(pids, sigArgs []string, stderr io.Writer) bool {
+	sig := syscall.SIGTERM
+	switch len(sigArgs) {
+	case 0:
+	case 1:
+		s, ok := parseSignal(sigArgs[0][1:])
+		if !ok {
+			fmt.Fprintf(stderr, "kill: %s: invalid signal\n", sigArgs[0][1:])
+			return false
+		}
+		sig = s
+	default:
+		s, ok := parseSignal(sigArgs[1])
+		if !ok {
+			fmt.Fprintf(stderr, "kill: %s: invalid signal\n", sigArgs[1])
+			return false
+		}
+		sig = s
 	}
 	ok := true
 	for _, p := range pids {
@@ -80,8 +112,6 @@ func runKill(args []string, out *switchWriter, stderr io.Writer) bool {
 			ok = false
 			continue
 		}
-		// 0 is the caller's process group, negative numbers are process
-		// groups: kill passes both through unchanged, as ash does.
 		if err := syscall.Kill(n, sig); err != nil {
 			if err == syscall.ESRCH {
 				fmt.Fprintf(stderr, "kill: %d: no such process\n", n)
@@ -117,53 +147,6 @@ var signalNumbers = map[string]int{
 	"ALRM": 14, "TERM": 15, "STKFLT": 16, "CHLD": 17, "CONT": 18, "STOP": 19,
 	"TSTP": 20, "TTIN": 21, "TTOU": 22, "URG": 23, "XCPU": 24, "XFSZ": 25,
 	"VTALRM": 26, "PROF": 27, "WINCH": 28, "IO": 29, "PWR": 30, "SYS": 31,
-}
-
-// signalNames is the reverse order for kill -l, indexed by number.
-var signalNames = []string{
-	0: "EXIT", 1: "HUP", 2: "INT", 3: "QUIT", 4: "ILL", 5: "TRAP", 6: "ABRT",
-	7: "BUS", 8: "FPE", 9: "KILL", 10: "USR1", 11: "SEGV", 12: "USR2",
-	13: "PIPE", 14: "ALRM", 15: "TERM", 16: "STKFLT", 17: "CHLD", 18: "CONT",
-	19: "STOP", 20: "TSTP", 21: "TTIN", 22: "TTOU", 23: "URG", 24: "XCPU",
-	25: "XFSZ", 26: "VTALRM", 27: "PROF", 28: "WINCH", 29: "IO", 30: "PWR",
-	31: "SYS",
-}
-
-func listSignals(args []string, out *switchWriter, stderr io.Writer) bool {
-	if len(args) == 0 {
-		var b strings.Builder
-		for n := 1; n < len(signalNames); n++ {
-			b.WriteString(strconv.Itoa(n))
-			b.WriteString(") SIG")
-			b.WriteString(signalNames[n])
-			if n%8 == 0 {
-				b.WriteString("\n")
-			} else {
-				b.WriteString("\t")
-			}
-		}
-		b.WriteString("\n")
-		out.WriteString(b.String())
-		return true
-	}
-	for _, a := range args {
-		if n, err := strconv.Atoi(a); err == nil {
-			if n < 0 || n >= len(signalNames) {
-				fmt.Fprintf(stderr, "kill: %s: invalid signal\n", a)
-				return false
-			}
-			fmt.Fprintf(stderr, "%s\n", signalNames[n])
-			continue
-		}
-		name := strings.ToUpper(strings.TrimPrefix(strings.ToUpper(a), "SIG"))
-		n, ok := signalNumbers[name]
-		if !ok {
-			fmt.Fprintf(stderr, "kill: %s: invalid signal\n", a)
-			return false
-		}
-		fmt.Fprintf(stderr, "%d\n", n)
-	}
-	return true
 }
 
 // isFlagLike reports whether the text after the dash could be an option rather

@@ -5,6 +5,7 @@ package sh
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -98,6 +99,70 @@ func TestKillOptions(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "invalid signal") {
 		t.Fatalf("no message for an invalid signal: %q", errb.String())
+	}
+}
+
+// TestKillJobSpecEndsTheJob: a job spec (%1) is mvdan's job, since 3.15 holds
+// the job list itself. Our handler must not swallow it (acmesh-21i6).
+func TestKillJobSpecEndsTheJob(t *testing.T) {
+	var out, errb bytes.Buffer
+	script := `sleep 30 & kill %1; sleep 0.3; jobs`
+	if code := RunAs("sh", []string{"-c", script}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	got := out.String()
+	if strings.Contains(got, "Running") {
+		t.Fatalf("job still running after kill %%1: %q (stderr %q)", got, errb.String())
+	}
+	if !strings.Contains(got, "Terminated") && !strings.Contains(got, "Done") {
+		t.Fatalf("jobs does not report the killed job: %q", got)
+	}
+}
+
+// TestKillJobSpecUnknownFails: the builtin's own message for a job that does not
+// exist must reach the user, so the spec has to go to it.
+func TestKillJobSpecUnknownFails(t *testing.T) {
+	var out, errb bytes.Buffer
+	code := RunAs("sh", []string{"-c", "kill %9"}, strings.NewReader(""), &out, &errb)
+	if code == 0 {
+		t.Fatalf("kill %%9 exited 0")
+	}
+	if !strings.Contains(errb.String(), "no such job") {
+		t.Fatalf("stderr %q, want no such job", errb.String())
+	}
+}
+
+// TestKillMixedPIDAndJob: one call can name a process id and a job at once; both
+// must be stopped (acmesh-21i6).
+func TestKillMixedPIDAndJob(t *testing.T) {
+	var out, errb bytes.Buffer
+	script := `sleep 30 & p=$!; sleep 30 & kill $p %2; sleep 0.3; jobs`
+	if code := RunAs("sh", []string{"-c", script}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	if strings.Contains(out.String(), "Running") {
+		t.Fatalf("a job survived a mixed kill: %q (stderr %q)", out.String(), errb.String())
+	}
+}
+
+// TestUmaskReachesChildren: the mask has to be the process property, so that a
+// program the shell starts creates its files with it. mvdan's own builtin keeps
+// the mask in the runner only; measured with a probe against pristine 3.15,
+// "umask 077; touch f" made 0644 (acmesh-21i6).
+func TestUmaskReachesChildren(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "probe.txt")
+	script := "umask 077; touch " + file
+	var out, errb bytes.Buffer
+	if code := RunAs("sh", []string{"-c", script}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	st, err := os.Stat(file)
+	if err != nil {
+		t.Fatalf("touch did not create the file: %v (stderr %q)", err, errb.String())
+	}
+	if got := st.Mode().Perm(); got != 0o600 {
+		t.Fatalf("mode %04o, want 0600 - the umask did not reach the child", got)
 	}
 }
 

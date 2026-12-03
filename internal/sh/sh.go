@@ -126,7 +126,7 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 	// and then reports "unsupported builtin": umask (a builtin in ash and in
 	// every /etc/profile) and kill (acmesh-oxw). CallHandler holds one
 	// function, so they are chained.
-	opts = append(opts, interp.CallHandler(chainCall(killCall(out, stderr), umaskCall(out, stderr))))
+	opts = append(opts, interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr))))
 	runner, err := interp.New(opts...)
 	curRunner = runner
 	if err != nil {
@@ -173,7 +173,7 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 				interp.Dir(old.Dir),
 				interp.Env(expand.ListEnviron(env...)),
 				interp.Interactive(true),
-				interp.CallHandler(chainCall(killCall(out, stderr), umaskCall(out, stderr))),
+				interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr))),
 			}
 			if len(old.Params) > 0 {
 				opts = append(opts, interp.Params(old.Params...))

@@ -13,13 +13,17 @@ import (
 	"mvdan.cc/sh/v3/interp"
 )
 
-// umaskCall answers the umask builtin. mvdan/sh has none, and the /etc/profile
-// of a normal Linux calls it on every login: without this, every profile run
-// printed "umask: unsupported builtin".
+// umaskCall answers the umask builtin.
+//
+// Since mvdan 3.15 the interpreter has its own umask builtin, but it keeps the
+// mask in the runner and never sets the process mask: measured, "umask 077; touch
+// f" created the file with 0644, while a real shell creates 0600. A shell that
+// runs external programs has to set the process property, so this handler stays
+// and answers the builtin itself (acmesh-21i6).
 //
 // It runs through CallHandler, which sees every simple command including
-// builtins, and lets the shell carry on with a harmless "true". The mask is a
-// process property, so it is set here and not in a child.
+// builtins, and lets the shell carry on with a harmless "true". Symbolic modes
+// and -S stay unimplemented and say so.
 func umaskCall(out *switchWriter, stderr io.Writer) interp.CallHandlerFunc {
 	return func(ctx context.Context, args []string) ([]string, error) {
 		if len(args) == 0 || args[0] != "umask" {

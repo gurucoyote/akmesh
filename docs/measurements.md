@@ -8041,3 +8041,6 @@ Lesecursor am Prompt mit dem getippten Befehl stehen.
 - Nebenbefund: `go test ./... -count=1` meldete FAIL in
   TestKillEndsAProcess (kill unter paralleler Last), allein gruen;
   Ticket acmesh-twjt.
+- Live-Compat-Suite nach dem Nachzug: `./scripts/test-narwal-compat.sh ./akmesh`
+  -> 37 Pruefungen, 0 Fehler, Referenz docker (podman 5.8.0 Shim); deckt pull,
+  tag, inspect, start, restart, exec, cp, save, load und ps live ab.

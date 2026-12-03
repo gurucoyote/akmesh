@@ -137,3 +137,72 @@ Alle Punkte in einer interaktiven Sitzung im akmesh-Image:
   `docs/design/patches/sh-*.patch`.
 - mvdan, Grundlage: `interp/api.go` (`Interactive`), `interp/builtin.go`
   (Liste mit bg/fg/jobs).
+
+### Messung der Vorbedingung (03.12.2026, abends)
+
+- Aus der Agent-Shell ohne Terminal (Pipe): `pid=1589545 ppid=1589544 pgrp=sess=1589544
+  tty=0`. Die Shell ist kein Sitzungsfuehrer und hat kein steuerndes Terminal.
+- Unter einem PTY, in dem das Kind `setsid` macht (so wie pty.fork, tmux oder
+  expect es tun): `pid=pgrp=sess=1589648 tty=34820`. akmesh-sh ist dann
+  Sitzungsfuehrer mit steuerndem Terminal - bash unter demselben PTY genauso.
+- `internal/login` ruft nirgends `Setsid` oder `TIOCSCTTY`, und ein getty gibt es
+  in der Befehlsliste nicht. Ein Login-Shell im Image erbt heute also die Sitzung
+  des Aufrufers.
+
+Folge fuer den Bau:
+
+- Der Terminal-Teil (tcsetpgrp) setzt voraus, dass der TTY unser kontrollierendes
+  Terminal und die Shell Sitzungsfuehrer ist. Das ist keine Eigenschaft von sh,
+  sondern des Startpfads: entweder der Aufrufer macht es (PTY mit setsid, wie
+  gemessen), oder login muss es tun, bevor es die Shell startet.
+- sh selbst darf nicht blind `setsid` rufen: von einem interaktiven bash aus
+  gestartet wuerde es dem bash das Terminal entziehen.
+
+Kollision, die beim Bauen von Baustein 1 auffaellt:
+
+- Prozessgruppe je Job braucht `SysProcAttr{Setpgid: true}`, also einen eigenen
+  ExecHandler - der Default-Handler von mvdan setzt das nicht.
+- Mit eigenem ExecHandler ist `r.execHandlerIsDefault` falsch, und damit
+  berichtet niemand mehr die PID fuer `$!`; der Patch sh-bg-pid haelt nur die
+  CallHandler-Bedingung offen. `$!` faellt dann auf "g1" zurueck.
+- Deshalb entweder: mvdan-Patch, der eine Option `JobControl` in den Default-
+  Handler traegt (SysProcAttr setzen, reportBgStart weiter bedienen), oder: die
+  Berichterstattung selbst uebernehmen. Das ist eine Entscheidung vor dem
+  ersten Code.
+
+## Entscheidung zur Bauform (03.12.2026, nach der Messung)
+
+Route: ein mvdan-Patch, kein eigener ExecHandler.
+
+- Grund: nur der Default-ExecHandler weiss, dass eine Anweisung im Hintergrund
+  laeuft, und nur er meldet die PID fuer `$!` (reportBgStart). Ein eigener Handler
+  muesste beides nachbauen und wuerde `$!` wieder zu "g1" machen.
+- Der Patch traegt eine RunnerOption `JobControl(true)` in den Runner und liest
+  sie im Default-ExecHandler (`HandlerCtx(ctx).runner`), um
+  `SysProcAttr{Setpgid: true}` zu setzen - plattformgetrennt, auf Windows bleibt
+  das Feld leer. Dazu wird der Start der Gruppe an den Aufrufer gemeldet
+  (Pgid + Vordergrund/Hintergrund), weil tcsetpgrp dazugehoert.
+- Setpgid allein waere ein Rueckschritt: ein Vordergrundprogramm in eigener
+  Gruppe bekaeme Strg-C nicht mehr, weil das Terminal die Signale an die
+  Vordergrundgruppe der Sitzung schickt - also an die Shell. Prozessgruppe und
+  Terminal-Uebergabe muessen zusammen landen, in einem Schritt.
+- In der Shell (`internal/sh`): JobControl nur einschalten, wenn `-i`, stdin ein
+  TTY ist und wir Sitzungsfuehrer sind (pid == sess aus /proc/self/stat). Sonst
+  bleibt alles wie heute, und `jobs`/`kill %n` funktionieren weiter, weil sie
+  nicht vom Terminal abhaengen.
+
+Schritte in dieser Reihenfolge, jeder mit Beleg:
+
+1. Test (rot) unter einem PTY: `akmesh sh -i`, darin `sleep 30` im Vordergrund;
+   waehrend es laeuft, ist seine Pgid eine eigene Gruppe (aus /proc/<pid>/stat),
+   und die Vordergrundgruppe des TTYs ist diese Pgid (tcgetpgrp).
+2. Patch sh-jobcontrol.patch: Option, SysProcAttr, Meldung der Gruppe.
+3. In internal/sh: Einschalten nach der Regel oben, tcsetpgrp vor dem Warten und
+   zurueck danach, SIGTTOU/SIGTTIN waehrend der Uebergabe ignorieren.
+4. Strg-Z: SIGTSTP anhalten, Job als Stopped in die Liste, fg/bg darauf.
+5. Abnahme wie im Memo (sleep 30, Strg-Z, fg, bg, kill %1, $?, Shell haelt nicht
+   an); Gegenprobe `sh -c` unveraendert.
+
+Abbruchkriterium unveraendert: bekommt ein Vordergrundprogramm das Terminal nicht
+zuverlaessig, wird nicht weitergebaut, sondern die Grenze in
+docs/design/akmesh.md festgehalten.

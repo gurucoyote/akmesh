@@ -348,3 +348,4 @@ Testdurchsicht: zwei neue Testdateien (Summen, Verteilungstabelle), drei zu lock
 02.12.2026: narwal tag (Alias ohne zweite Kopie), inspect als Docker-JSON, start und restart aus der Spec; run/start/restart laufen jetzt durch launchBox; compat-Suite 37/0.
 03.12.2026: narwal Doku (README 145 Befehle, Hilfe, Designseiten) und 8 Go-Tests plus 7 Batteriepruefungen nachgezogen; help-audit deckt per Bedingungszeile ergaenzte Linux-Befehle jetzt mit ab (acmesh-dnw7).
 Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotagen, Live-Suite 16/0.
+03.12.2026: ssh review against understudy (Apache-2.0, 176cd52); filed epic acmesh-lyd0 with four tasks: agent/keyboard-interactive auth, real accept-new, ProxyJump, command cancellation.

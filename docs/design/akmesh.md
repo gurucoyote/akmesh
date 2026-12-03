@@ -369,6 +369,13 @@ LICENSE-PCRE2 fuer das Original (PCRE2 selbst steht unter einer
 BSD-aehnlichen Lizenz der University of Cambridge). Beide Hinweise gehoeren in
 dasselbe NOTICE-Dokument, weil die Portierung den Originalcode abbildet.
 
+Neu dazugekommen (03.12.2026): github.com/vishvananda/netlink und
+github.com/vishvananda/netns, beide Apache-2.0 (Copyright Vishvananda Ishaya).
+Sie tragen das Box-Netz (Bridge, veth). Apache-2.0 verlangt den Lizenztext und
+den Hinweis auf Aenderungen; beides gehoert in dasselbe NOTICE-Dokument. Die
+Bibliothek lag bereits als Abhaengigkeit von u-root im Modulcache, wird aber
+erst jetzt direkt importiert.
+
 Ein ausgeliefertes Binary
 muss die Hinweise mitfuehren; dazu gehoert ein NOTICE-Dokument im Repo, bevor
 das erste Binary das Haus verlaesst.
@@ -455,10 +462,22 @@ Was Stufe 1 nicht hat, und was davon Absicht ist:
 
 - kein seccomp (ohne Cgo gibt es kein libseccomp; ein selbst geschriebener
   BPF-Filter ist die naechste Stufe), kein Compose, kein Dockersocket, kein
-  `build`, kein `push`. Netz gibt es nur als `--net none` (Loopback) und
-  `--net host` (gemeinsames Netz-Namespace, ehrlich: Sicht auf Host-localhost
-  und fremde Ports); ein Box-zu-Box-Netz mit Bridge, Adressvergabe und `-p`
-  steht im offenen Ticket acmesh-f6iy, nicht in diesem Stand.
+  `build`, kein `push`.
+- Netz: `--net none` (Loopback), `--net host` (gemeinsames Netz-Namespace,
+  ehrlich: Sicht auf Host-localhost und fremde Ports) und `--net boxnet`
+  (eigene Bridge, veth je Box, Adressvergabe aus dem Netz, Namen ueber
+  `/etc/hosts`, `-p` fuer einen TCP-Port). `net-init [--net NAME] [--subnet
+  CIDR] [--egress]` legt die Bridge einmal als root an (`--egress` zusaetzlich
+  die eine Masquerade-Regel) und verweigert ein Subnetz, das ein anderes Netz
+  schon nutzt, `net-down` nimmt sie samt veths wieder weg. `--network NAME`
+  waehlt das Netz (Vorgabe `narwal0`); die Konfiguration liegt unter
+  `<root>/net/<name>.json`. Die Box-Seite bekommt eine aus Netz und Boxname
+  abgeleitete, feste MAC, damit die ARP-Caches der anderen Boxen einen Neustart
+  ueberleben.
+  Die Grenzen: `boxnet` braucht root je Start (veth und Bridge im
+  Host-Namespace), `-p` ist TCP und bindet auf 0.0.0.0, Ports unter 1024
+  brauchen weiterhin Root. Der rootlose Weg per pasta ist die eigene Option
+  acmesh-vapx, kein Ersatz.
 
 Docker-Vertraeglichkeit (JSON, cp, Reihenfolge der naechsten Befehle) steht in
 narwal-docker-compat.md, samt der Referenzfrage: docker auf diesem Host ist

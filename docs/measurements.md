@@ -8044,3 +8044,50 @@ Lesecursor am Prompt mit dem getippten Befehl stehen.
 - Live-Compat-Suite nach dem Nachzug: `./scripts/test-narwal-compat.sh ./akmesh`
   -> 37 Pruefungen, 0 Fehler, Referenz docker (podman 5.8.0 Shim); deckt pull,
   tag, inspect, start, restart, exec, cp, save, load und ps live ab.
+
+## narwal Box-Netz gebaut (03.12.2026, WSL2 Alpine, als root)
+
+Entscheidung: Stufe 1 ist der klassische Host-Weg (Bridge, veth, eine
+Masquerade-Regel); narwal laeuft dafuer als root. pasta bleibt Option
+(acmesh-vapx).
+
+    GOTOOLCHAIN=auto ./scripts/build-bb.sh linux
+    report: akmesh is 21.9 MiB (22962403 bytes), dynamically linked, stripped
+
+    ./scripts/test-narwal-net.sh ./akmesh
+    Pruefungen: 16, Fehler: 0
+    (eigenes Netz bolt0, 10.77.0.0/16: net-init, zwei Boxen ping per Name und
+     per n2.box, -p 18099:8080 liefert "netz", Port nach dem Stopp zu,
+     stop gibt die Adresse frei, start nimmt sie wieder, net-down verweigert
+     bei laufenden Boxen und nimmt danach Bridge und veths weg,
+     Subnetz-Kollision wird abgelehnt)
+
+    ./scripts/test-akmesh.sh ./akmesh
+    542 checks, 0 failures
+    (fuenf neue Offline-Pruefungen fuer network ls, kaputtes Subnetz,
+     unbekannte net-init-Flagge und -p ohne boxnet)
+
+    ./scripts/test-narwal-compat.sh ./akmesh
+    37 checks, 0 failures
+
+    GOCACHE=/root/akmesh/.cache go test ./... -count=1
+    alle Pakete gruen
+
+    python3 sabotage_net.py
+    alle 11 Sabotagen wurden rot
+    (Adressvergabe bei .2, Broadcast, parseNet, hosts-Text, hosts-Datei per
+     offenem Handle, splitPort, Doppelvergabe ohne Lock, waitNetReady,
+     Gateway .1, Subnetz-Owner, MAC je Netz)
+
+    ./scripts/help-audit.sh --check ./akmesh
+    help-audit: every command answers --help except the documented u-root gap
+
+    ./akmesh narwal --help | wc -lc
+    21  1230
+
+Gemessen am Host (nur zur Einordnung, nicht Teil der Zusage): `podman version`
+5.8.0, `ip_unprivileged_port_start` = 1024, `/usr/bin/pasta` 2025_06_11.
+
+Grenzen des Stands: boxnet braucht root je Start, `-p` ist TCP und bindet auf
+0.0.0.0, Ports unter 1024 brauchen weiterhin Root oder ein niedrigeres
+`ip_unprivileged_port_start`. Kein DNS-Server: Namen kommen aus `/etc/hosts`.

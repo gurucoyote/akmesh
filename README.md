@@ -55,6 +55,8 @@ have them:
     akmesh any2md report.pdf > report.md
     akmesh md2pdf -o report.pdf report.md
     akmesh narwal run --rm alpine:3.20 /bin/echo hallo   (Linux only)
+    akmesh narwal net-init --egress                     (Linux, once, as root)
+    akmesh narwal run -d --net boxnet -p 8080:80 --name web nginx:alpine
     akmesh sh -c 'apk add --root ./rootfs busybox'      (Linux, needs root)
     akmesh strace -o trace.txt cat /etc/hostname        (Linux only)
 

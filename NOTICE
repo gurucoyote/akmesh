@@ -68,6 +68,18 @@ follows is the notice, not a replacement for the text.
    Copyright (c) 2015 Andrew Gallant. The module carries the full ripgrep
    notice in its own LICENSE-THIRD-PARTY; the copyright lines are these.
 
+7. vishvananda/netlink and vishvananda/netns (the box network)
+   Source:  https://github.com/vishvananda/netlink
+            https://github.com/vishvananda/netns
+   Pinned:  netlink v1.3.0, netns v0.0.4
+   Licence: Apache-2.0, Copyright (c) Vishvananda Ishaya
+   Used as: bridge, veth and address handling of "narwal run --net boxnet",
+            imported unmodified. Both modules were already pulled in by u-root;
+            akmesh now uses them directly.
+
+   Apache-2.0 asks for the licence text and for changes to be stated. There are
+   no changes here: the packages are used as published.
+
 What a distributed binary has to carry: the notices above with their
 copyright lines, and the licence texts. A build that ships akmesh without them
 is not distributable, which is why they live in the repository next to the code

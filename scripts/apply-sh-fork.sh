@@ -40,6 +40,12 @@ VER=$(go list -m -f '{{.Version}}' "$MOD" 2>/dev/null | head -n 1)
 [ -n "$VER" ] || { echo "fork: $MOD not resolved (run go mod download)" >&2; exit 1; }
 
 DIR=$(go list -m -f '{{.Dir}}' "$MOD" 2>/dev/null | head -n 1)
+if [ -z "$DIR" ] || [ ! -d "$DIR" ]; then
+	# A version bump means the build's own module cache (.gopath) has not seen
+	# the new version yet; fetch it instead of failing the build (acmesh-21i6).
+	go mod download "$MOD" >/dev/null 2>&1 || true
+	DIR=$(go list -m -f '{{.Dir}}' "$MOD" 2>/dev/null | head -n 1)
+fi
 [ -n "$DIR" ] && [ -d "$DIR" ] || { echo "fork: $MOD@$VER not in the module cache" >&2; exit 1; }
 
 SUM=""

@@ -1,29 +1,31 @@
-# akmesh fork of mvdan.cc/sh: cd names the folder it could not enter, and does
-# not put it in Go quotes (acmesh-u1ad). The interpreter printed
-#   cd: no such file or directory: "pr"
-# because it used %q. bash and ash print the target first and without quotes:
-#   cd: pr: No such file or directory
-#   cd: pr: Permission denied
-# Both messages of changeDir are corrected; "cd: empty directory path" stays as
-# it is, it names no target.
+# akmesh fork of mvdan.cc/sh: cd names the folder it could not enter, first and
+# without Go quotes, as bash and ash print it (acmesh-u1ad):
+#   cd: /x: No such file or directory
+#   cd: /x: Permission denied
+#
+# Neu aufgelegt gegen v3.15.0 (03.12.2026, acmesh-21i6): the messages moved into
+# checkDir, which changeDir and the Dir runner option both call - one place, two
+# callers, both corrected. "empty directory path" stays, it names no target.
 #
 # Why a patch and not a copy: AGENTS.md forbids a copy of a foreign project's
 # source here. Apply with scripts/apply-sh-fork.sh.
 --- a/interp/builtin.go
 +++ b/interp/builtin.go
-@@ -1116,13 +1116,13 @@
+@@ -1352,13 +1352,15 @@
+ 	if path == "" {
+ 		return "", errors.New("empty directory path")
  	}
  	apath := r.absPath(path)
- 	info, err := r.stat(ctx, apath)
- 	if err != nil || !info.IsDir() {
--		r.errf("%s: no such file or directory: %q\n", cmd, path)
-+		r.errf("%s: %s: No such file or directory\n", cmd, path)
- 		return 1
++	// akmesh: name the folder first and without Go quotes, as bash and ash
++	// do - "cd: /x: No such file or directory" (acmesh-u1ad).
+ 	if info, err := r.stat(ctx, apath); err != nil || !info.IsDir() {
+-		return "", fmt.Errorf("no such file or directory: %q", path)
++		return "", fmt.Errorf("%s: No such file or directory", path)
  	}
  	if r.access(ctx, apath, AccessExec) != nil {
--		r.errf("%s: permission denied: %q\n", cmd, path)
-+		r.errf("%s: %s: Permission denied\n", cmd, path)
- 		return 1
+-		return "", fmt.Errorf("permission denied: %q", path)
++		return "", fmt.Errorf("%s: Permission denied", path)
  	}
- 	r.Dir = apath
- 	r.setVarString("OLDPWD", r.envGet("PWD"))
+ 	return apath, nil
+ }
+ 

@@ -18,8 +18,8 @@ require (
 	github.com/yuin/goldmark v1.8.7
 	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
 	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.47.0
-	mvdan.cc/sh/v3 v3.14.1
+	golang.org/x/term v0.48.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (

@@ -1,132 +1,34 @@
-# akmesh fork of mvdan.cc/sh: $! is the process id of the last background
-# command, not a job number ("g1"), so that `cmd & p=$!; kill $p` works - the
-# pattern every harness uses to stop what it started (acmesh-tms).
+# akmesh fork of mvdan.cc/sh: $! must be the real process id of the last
+# background command, so that `cmd & p=$!; kill $p` works - the pattern every
+# harness uses to stop what it started (acmesh-tms).
+#
+# Neu aufgelegt gegen v3.15.0 (03.12.2026, acmesh-21i6): 3.15 does this itself.
+# The runner keeps a report channel (bg.started) and bgProcID turns the reported
+# pid into $! - but only when no call handler is set. akmesh sets one (kill and
+# umask, see internal/sh), so upstream's own work was switched off and $! fell
+# back to "g1". Dropping the call-handler condition is the whole patch: a call
+# handler does not start anything, it rewrites the command name at most, and the
+# exec handler stays the default one that does the reporting.
 #
 # Why a patch and not a copy: AGENTS.md forbids a copy of a foreign project's
 # source here. Apply with scripts/apply-sh-fork.sh.
-#
-# The interpreter starts a background statement in a goroutine, so the pid is
-# only known once the exec handler has started the child. The statement is
-# carried through the context (bgProcKey) and the handler stores the pid in a
-# cell shared by value copies; $! waits for that cell instead of answering a job
-# number, which keeps `sleep 30 & echo $!` correct without a sleep in between.
---- a/interp/api.go
-+++ b/interp/api.go
-@@ -23,6 +23,8 @@
- 	"runtime"
- 	"slices"
- 	"strconv"
-+	"sync"
-+	"sync/atomic"
- 	"time"
- 
- 	"mvdan.cc/sh/v3/expand"
-@@ -255,6 +257,36 @@
- 	done chan struct{}
- 
- 	exit *exitStatus
-+
-+	// pid is the OS process id of the command this background statement
-+	// started, so that $! can be a real pid instead of a job number. It is a
-+	// pointer because bgProc values are copied into the runner's slice: the
-+	// exec handler and the reader of $! must see the same cell.
-+	pid *atomic.Int64
-+
-+	// pidReady is closed as soon as that pid is known. $!  must not answer
-+	// before the process has been started: a shell that reads $!  right after
-+	// "cmd &" would otherwise see the job number.
-+	pidReady chan struct{}
-+	pidOnce  *sync.Once
-+}
-+
-+// bgProcKey carries the background statement through the context, so the exec
-+// handler can report the pid it started.
-+type bgProcKey struct{}
-+
-+// setBackgroundPID records the pid of a child started for a background
-+// statement. It does nothing when the command was not started in the
-+// background.
-+func setBackgroundPID(ctx context.Context, pid int) {
-+	bg, ok := ctx.Value(bgProcKey{}).(*bgProc)
-+	if !ok || pid <= 0 || bg.pid == nil {
-+		return
-+	}
-+	bg.pid.Store(int64(pid))
-+	if bg.pidOnce != nil {
-+		bg.pidOnce.Do(func() { close(bg.pidReady) })
-+	}
- }
- 
- type alias struct {
 --- a/interp/runner.go
 +++ b/interp/runner.go
-@@ -21,6 +21,7 @@
- 	"strconv"
- 	"strings"
- 	"sync"
-+	"sync/atomic"
- 	"time"
- 
- 	"mvdan.cc/sh/v3/expand"
-@@ -319,10 +320,14 @@
- 		bg := bgProc{
- 			done: make(chan struct{}),
- 			exit: new(exitStatus),
-+			pid:      new(atomic.Int64),
-+			pidReady: make(chan struct{}),
-+			pidOnce:  new(sync.Once),
+@@ -424,11 +424,15 @@
+ 		// A plain command call may amount to starting exactly one external
+ 		// program, in which case $! expands to its real PID like in other
+ 		// shells, which fork background statements as child processes.
+ 		// Only the default exec handler reports a started program; custom
+-		// call or exec handlers may run commands in arbitrary ways.
++		// exec handlers may run commands in arbitrary ways.
++		// akmesh: a call handler does not start anything itself - akmesh's
++		// answers the kill and umask builtins and returns the command
++		// unchanged otherwise - so $! must stay a real pid with one set
++		// (acmesh-tms).
+ 		if ce, ok := st.Cmd.(*syntax.CallExpr); ok && len(ce.Args) > 0 &&
+-			r.execHandlerIsDefault && r.callHandler == nil {
++			r.execHandlerIsDefault {
+ 			bg.started = make(chan int, 1)
+ 			r2.bgStarted = bg.started
  		}
  		r.bgProcs = append(r.bgProcs, bg)
-+		bgCtx := context.WithValue(ctx, bgProcKey{}, &bg)
- 		go func() {
--			r2.Run(ctx, &st2)
-+			r2.Run(bgCtx, &st2)
- 			r2.exit.exiting = false // subshells don't exit the parent shell
- 			*bg.exit = r2.exit
- 			close(bg.done)
---- a/interp/handler.go
-+++ b/interp/handler.go
-@@ -182,6 +182,7 @@
- 			return runScriptENOEXEC(ctx, hc, killTimeout, path, args)
- 		}
- 		if err == nil {
-+			setBackgroundPID(ctx, cmd.Process.Pid)
- 			err = cmd.Wait()
- 		}
- 
---- a/interp/vars.go
-+++ b/interp/vars.go
-@@ -14,6 +14,7 @@
- 	"runtime"
- 	"slices"
- 	"strconv"
-+	"time"
- 	"strings"
- 
- 	"mvdan.cc/sh/v3/expand"
-@@ -168,8 +169,24 @@
- 			vr.List = r.Params
- 		}
- 	case "!":
-+		// $! is the pid of the last background command, as in ash and bash.
-+		// mvdan/sh numbered background jobs instead ("g1"), which no script
-+		// can kill, and the exec handler now reports the real pid.
- 		if n := len(r.bgProcs); n > 0 {
--			vr.Kind, vr.Str = expand.String, "g"+strconv.Itoa(n)
-+			bg := r.bgProcs[n-1]
-+			if bg.pid.Load() == 0 && bg.pidReady != nil {
-+				// Starting the process is asynchronous: wait for the pid
-+				// instead of handing out a job number.
-+				select {
-+				case <-bg.pidReady:
-+				case <-time.After(2 * time.Second):
-+				}
-+			}
-+			if pid := bg.pid.Load(); pid > 0 {
-+				vr.Kind, vr.Str = expand.String, strconv.FormatInt(pid, 10)
-+			} else {
-+				vr.Kind, vr.Str = expand.String, "g"+strconv.Itoa(n)
-+			}
- 		}
- 	case "?":
- 		vr.Kind, vr.Str = expand.String, strconv.Itoa(int(r.lastExit.code))

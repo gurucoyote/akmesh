@@ -1,7 +1,19 @@
+# akmesh fork of mvdan.cc/sh: $0 is the name the shell was called with, not the
+# interpreter's default "gosh", so that a login shell can be "-sh" (acmesh-51b).
+# The environment carries the name in the variable "0" (internal/sh sets it from
+# argv0); this patch lets the interpreter use it.
+#
+# Neu aufgelegt gegen mvdan.cc/sh v3.15.0 (03.12.2026, acmesh-21i6): upstream
+# still answers "gosh" when no file name is known, the hunk is unchanged in
+# meaning, only its place moved.
+#
+# Why a patch and not a copy: AGENTS.md forbids a copy of a foreign project's
+# source here. Apply with scripts/apply-sh-fork.sh.
 --- a/interp/vars.go
 +++ b/interp/vars.go
-@@ -200,8 +200,14 @@
- 		vr.Kind, vr.List = expand.Indexed, r.dirStack
+@@ -369,10 +369,16 @@
+ 		vr.Kind, vr.List = expand.Indexed, slices.Clone(r.dirStack)
+ 		slices.Reverse(vr.List)
  	case "0":
  		vr.Kind = expand.String
 +		// akmesh: $0 is the name the shell was called with. The environment
@@ -15,3 +27,4 @@
  		} else {
  			vr.Str = "gosh"
  		}
+ 	default:

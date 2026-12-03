@@ -349,3 +349,4 @@ Testdurchsicht: zwei neue Testdateien (Summen, Verteilungstabelle), drei zu lock
 03.12.2026: narwal Doku (README 145 Befehle, Hilfe, Designseiten) und 8 Go-Tests plus 7 Batteriepruefungen nachgezogen; help-audit deckt per Bedingungszeile ergaenzte Linux-Befehle jetzt mit ab (acmesh-dnw7).
 Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotagen, Live-Suite 16/0.
 03.12.2026: ssh review against understudy (Apache-2.0, 176cd52); filed epic acmesh-lyd0 with four tasks: agent/keyboard-interactive auth, real accept-new, ProxyJump, command cancellation.
+03.12.2026: decision recorded (Martin): rebuild the four ssh gaps, understudy only as inspiration, no code copied, no Apache obligations; epic acmesh-lyd0 and tickets updated, new acmesh-lyd0.5 for the ignored config User; docs/ssh.md carries the decision and the accept-new correction.

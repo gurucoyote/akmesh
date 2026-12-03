@@ -1,5 +1,8 @@
 //go:build !windows
 
+// Local addition, no upstream source: the Windows identity comes from the
+// process token, which u-root's id never looked at (acmesh-1779).
+
 package id
 
 // platformIdentity is empty outside Windows: there the process already carries

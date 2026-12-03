@@ -50,6 +50,11 @@ TMP=$SCRATCH/out.txt
 # commands we keep (cmds.txt). The dispatcher does not print a list of its own.
 HERE=$(dirname "$0")
 OURS=$(sed -n 's/^OURS_ALL="\(.*\)"$/\1/p' "$HERE/build-bb.sh" 2>/dev/null)
+# Commands appended on a later line (the Linux-only block, e.g.
+# `[ "$GOOS" = linux ] && OURS_ALL="$OURS_ALL mount narwal"`) are part of the
+# binary all the same; without this they fall out of the gate silently.
+OURS_EXTRA=$(sed -n 's/.*OURS_ALL="\$OURS_ALL \([^"]*\)".*/\1/p' "$HERE/build-bb.sh" 2>/dev/null)
+OURS="$OURS $OURS_EXTRA"
 UROOT=$(sed 's/^[[:space:]]*linux:[[:space:]]*//' "$HERE/cmds.txt" 2>/dev/null | awk 'NF && $1 !~ /^#/ {print}' | tr ' ' '\n')
 CMDS=$(printf '%s\n%s\n' "$OURS" "$UROOT" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')
 if [ -z "$CMDS" ]; then

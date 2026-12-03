@@ -98,3 +98,33 @@ Offen und ausgelagert: winmode. Die Rechtebits in Windows-DACLs waeren der
 einzige Grund fuer die Gabel. Ticket: "winmode aus qiangli/sh einzeln pruefen
 (ohne den Fork zu erben)" - dort stehen drei Wege, vom Kopieren der
 winmode-Dateien bis zu einer eigenen Schicht um os.Chmod.
+
+## Nachtrag 03.12.2026: v3.15.0 und was gosh wirklich ist
+
+Zwei Befunde, die die Ersatzfrage beantworten.
+
+**gosh ist keine zweite Shell.** u-root's gosh (cmds/core/gosh/gosh.go, 132 Zeilen,
+Kopf: "Derived work from Daniel Marti") importiert mvdan.cc/sh/v3/interp und
+syntax und ist eine schlanke Huelle um denselben Interpreter; u-root pinnt dafuer
+v3.11.0. Was gosh nicht hat, hat akmesh selbst gebaut (Profile, Zeileneditor mit
+Vervollstaendigung, Abbruch, xtrace, Windows-Umgebung und Prompt, drei Patches).
+Ein Wechsel auf gosh waere ein Rueckbau unserer Huelle, kein Wechsel der Engine.
+
+**v3.15.0 (01.12.2026) bringt die fehlenden Builtins.** Gemessen im Quelltext der
+Version (interp/jobs.go, interp/builtin.go ab Zeile 205):
+
+- jobs mit bash-Format "[1]+  Running", -n und -p, fertige Jobs werden einmal
+  gemeldet und dann ausgeblendet
+- kill mit -s, -n, -SIG, -l/-L und Job-Specs %1, %%, %+, %-
+- disown, umask, times, enable, help
+- fg und bg melden bewusst "no job control": ein Job ist eine Goroutine, nichts
+  wird angehalten; Prozessgruppen, tcsetpgrp und SIGTSTP kommen in 3.15 nicht vor
+- $! bleibt eine Schein-Kennung ("g1"), nicht die PID - unser Patch bleibt noetig
+
+Folgen fuer die Tickets: acmesh-21i6 (Upgrade) traegt die Patch-Arbeit, acmesh-1255
+(Jobkontrolle) schrumpft auf den Terminal-Teil.
+
+Kompiliert ohne Codeaenderung: in einer Kopie go.mod auf v3.15.0, "go build ./..."
+fuer linux und windows, beide Exit 0. Gegen die unveraenderte 3.15 scheitern genau
+die drei Tests unserer Patches ($!, cd-Meldung, $0), sonst nichts; internal/net
+und internal/tools sind gruen.

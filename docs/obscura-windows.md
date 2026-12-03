@@ -58,6 +58,43 @@ rusty_v8-Release. Auf diesem Rechner fehlen dafür alle vier Werkzeuge (kein
 cargo, kein rustc, keine VS Build Tools, kein LLVM), das Zip ist der kürzere
 Weg.
 
+## Was winget liefert (und was nicht)
+
+Geprüft am 03.12.2026 mit winget 1.29.380, aufgerufen über `cmd.exe` aus dieser
+WSL-Shell, also gegen den echten Paketindex dieses Rechners:
+
+**Obscura selbst gibt es nicht in winget.** `winget search obscura` findet nur
+"Obscura Vault" aus dem msstore, ein fremdes Programm; eine Suche nach dem
+Herausgeber `h4ckf0r0day` liefert nichts. Bleibt das Release-Zip (oben). Im
+Repo liegt zwar ein Scoop-Manifest (`scoop/obscura.json`, Version 0.2.2), es
+steht aber nicht im offiziellen Bucket `ScoopInstaller/Extras` (dort 404) -
+ohne eigenen Bucket gibt es also auch kein `scoop install obscura`.
+
+**Die Rust-Kette ist vollständig in winget vorhanden:**
+
+    Rustlang.Rustup                          1.29.3      rustup, der Verteiler
+    Rustlang.Rust.MSVC                       1.100.1     rustc + cargo direkt, ohne rustup
+    LLVM.LLVM                                23.1.7      clang-cl, libclang
+    Kitware.CMake                            4.4.4
+    Microsoft.VisualStudio.2022.BuildTools   17.14.45    MSVC-Linker, Windows-SDK
+    Microsoft.VCRedist.2015+.x64             14.52.37029 Laufzeit (nur für Eigenbauten)
+    StrawberryPerl.StrawberryPerl            5.42.3.1    vermutlich für BoringSSL
+
+Damit ist der Eigenbau auf Windows eine Frage von vier Befehlen:
+
+    winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    winget install --id Rustlang.Rustup
+    winget install --id LLVM.LLVM
+    winget install --id Kitware.CMake
+
+Zwei Dinge dazu: die BuildTools bringen von sich aus nur den Kern mit, die
+C++-Werkzeuge kommen über den `--add`-Schalter des Visual-Studio-Installers
+(das ist dessen dokumentierte Schnittstelle, hier nicht selbst durchgeführt).
+Und `LIBCLANG_PATH` muss danach auf `C:\Program Files\LLVM\bin` zeigen, sonst
+stirbt bindgen im Stealth-Build. Ob der Stealth-Build zusätzlich Perl braucht,
+ist hier nicht gemessen; auf Alpine war es nötig, deshalb steht Strawberry Perl
+in der Liste.
+
 ## Aus der akmesh-Shell starten
 
 Die Shell reicht Windows-Pfade unverändert durch, also genügt der volle Pfad

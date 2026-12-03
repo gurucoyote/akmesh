@@ -374,6 +374,17 @@ case "$BIN" in
 	check narwal-union-refused "ja" "$(run narwal run -v /tmp:/x:rw alpine 2>&1 | grep -q 'ro or nothing' && echo ja)"
 	check narwal-version-json "0.1.0" "$(run narwal version --format json 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["Client"]["Version"])' 2>/dev/null)"
 	check narwal-ps-json-empty "" "$(run narwal ps --format json 2>/dev/null | tr -d '\r\n')"
+	# What the tool cannot do is refused, not silently downgraded. The net
+	# modes are the live contract from acmesh-f6iy, which is still open:
+	# until boxnet is built, anything but none/host is exit 2 with a sentence
+	# naming what is allowed.
+	check narwal-net-unsupported-msg "ja" "$(run narwal run --net boxnet alpine 2>&1 | grep -q 'none or host' && echo ja)"
+	checkcode narwal-net-unsupported 2 "$(run narwal run --net boxnet alpine >/dev/null 2>&1; echo $?)"
+	checkcode narwal-tag-noarg 2 "$(run narwal tag >/dev/null 2>&1; echo $?)"
+	checkcode narwal-inspect-noarg 2 "$(run narwal inspect >/dev/null 2>&1; echo $?)"
+	checkcode narwal-start-noarg 2 "$(run narwal start >/dev/null 2>&1; echo $?)"
+	checkcode narwal-save-noarg 2 "$(run narwal save >/dev/null 2>&1; echo $?)"
+	checkcode narwal-inspect-unknown-offline 1 "$(run narwal inspect gibtsnicht >/dev/null 2>&1; echo $?)"
 	if [ "${NARWAL_TEST_NET:-0}" = 1 ]; then
 		check narwal-net-echo "hallo" "$(run narwal run --rm alpine:3.20 /bin/echo hallo 2>/dev/null | tr -d '\r')"
 		check narwal-net-hostname "probe" "$(run narwal run --rm --hostname probe alpine:3.20 /bin/sh -c hostname 2>/dev/null | tr -d '\r')"

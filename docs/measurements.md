@@ -8019,3 +8019,25 @@ Lesecursor am Prompt mit dem getippten Befehl stehen.
   zwei kleinen Dateien (alias, ref); beide Namen zeigen dieselbe Image-ID.
 - start/restart: eine gestoppte Box kommt mit demselben Namen und derselben ID
   zurueck, das Log beginnt neu; start auf eine laufende Box endet mit 1.
+
+## narwal: Doku und Tests nachgezogen (03.12.2026)
+
+- Befehlszahl des Sammelbinarys: `./akmesh gibtsnicht` zaehlt 145 Namen
+  (Files and text 65, System 45, Documents 14, Network 10, Services 7,
+  Shell 2, Other 1, Containers 1); README sagte vorher 143 und kannte die
+  Containers-Gruppe nicht.
+- Go-Tests: `GOCACHE=/root/akmesh/.cache go test ./internal/narwal -count=1`
+  -> ok, 14 Testfunktionen (davon 8 neu in view_test.go). Die sieben neuen
+  Behauptungen wurden einzeln per Sabotage rot gesehen (splitRefLine,
+  humanSize, humanAge, statusParts, Alias-Aufloesung, ro-Mount, Netz-Ablehnung).
+- Batterie: `./scripts/test-akmesh.sh ./akmesh` -> 537 Pruefungen, 0 Fehler;
+  Gruppe narwal offline 17 Pruefungen (`./scripts/test-akmesh.sh ./akmesh -g narwal`).
+- Hilfe-Gate: `./scripts/help-audit.sh --check` -> exit 0, narwal jetzt
+  enthalten (`narwal --help` 1230 B / 21 Zeilen, `narwal -h` 2117 B / 45
+  Zeilen, beide Exit 0). Vorher las das Skript nur die erste OURS_ALL-Zeile,
+  also fielen mount und narwal still aus dem Gate.
+- Bau: `GOTOOLCHAIN=auto ./scripts/build-bb.sh linux` ->
+  report: akmesh 21.8 MiB (22884579 Bytes), dynamisch verlinkt, gestrippt.
+- Nebenbefund: `go test ./... -count=1` meldete FAIL in
+  TestKillEndsAProcess (kill unter paralleler Last), allein gruen;
+  Ticket acmesh-twjt.

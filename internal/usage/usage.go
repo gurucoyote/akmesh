@@ -230,9 +230,15 @@ var Texts = map[string]Entry{
 		"Run OCI images as short-lived boxes, without a daemon.\n" +
 			"  pull IMAGE            fetch an image and unpack it\n" +
 			"  images                list unpacked images\n" +
+			"  tag SOURCE TARGET     give an image a second name (no copy)\n" +
+			"  save IMAGE [-o FILE]  write an image as an archive docker can load\n" +
+			"  load [-i FILE]        import such an archive, or one from stdin\n" +
+			"  inspect NAME|IMAGE    print one object as JSON, like docker inspect\n" +
 			"  run [flags] IMAGE     start a box (--name, -d, --rm, -v, -e, -w,\n" +
 			"                        --net none|host, --hostname, --rootfs, --shell)\n" +
 			"  exec [-i] NAME CMD    run a command inside a running box\n" +
+			"  start NAME            start a stopped box again from its spec\n" +
+			"  restart NAME          stop a running box and start it again\n" +
 			"  ps [--all]            list running boxes (--all: stopped too)\n" +
 			"  cp SRC DST            copy between the host and a box or an image\n" +
 			"  logs NAME             print a box's output\n" +

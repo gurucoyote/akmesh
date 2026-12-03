@@ -346,3 +346,4 @@ Testdurchsicht: zwei neue Testdateien (Summen, Verteilungstabelle), drei zu lock
 02.12.2026: narwal spricht Docker-JSON (ps, images, version, eine Zeile je Objekt) und kann cp in beide Richtungen samt Tar-Strom; compat-Suite mit 16 Pruefungen gegen die Referenz.
 02.12.2026: narwal exec ueber nsenter (setns auf mnt scheitert aus Go, Threads teilen fs_struct), load fuer docker-save- und OCI-Archive, save als Ein-Schicht-Archiv, das docker load akzeptiert; compat-Suite 27/0.
 02.12.2026: narwal tag (Alias ohne zweite Kopie), inspect als Docker-JSON, start und restart aus der Spec; run/start/restart laufen jetzt durch launchBox; compat-Suite 37/0.
+03.12.2026: narwal Doku (README 145 Befehle, Hilfe, Designseiten) und 8 Go-Tests plus 7 Batteriepruefungen nachgezogen; help-audit deckt per Bedingungszeile ergaenzte Linux-Befehle jetzt mit ab (acmesh-dnw7).

@@ -409,8 +409,13 @@ ship"), exit 1. Im akmesh selbst laufen acht Module durch, exit 0.
 Ein Unterbefehl, der OCI-Images zieht und als kurzlebige Box startet. Kein
 Daemon, kein Dockersocket, keine Fremdbibliothek fuer den Registry-Zugriff.
 
-Aufruf: `narwal pull IMAGE`, `narwal run [Flags] IMAGE [ARGS...]`, `narwal ps`,
-`narwal logs NAME`, `narwal stop NAME`, `narwal rm NAME`, `narwal images`.
+Aufruf: `narwal pull IMAGE`, `narwal images`, `narwal tag SOURCE TARGET`,
+`narwal save IMAGE [-o DATEI]`, `narwal load [-i DATEI]`, `narwal inspect
+NAME|IMAGE`, `narwal run [Flags] IMAGE [ARGS...]`, `narwal exec NAME CMD`,
+`narwal ps [--all]`, `narwal cp SRC DST`, `narwal logs NAME`, `narwal stop
+NAME`, `narwal start NAME`, `narwal restart NAME`, `narwal rm NAME`,
+`narwal version`. `ps`, `images` und `version` sprechen auf `--format json`
+Docker-Form (ein Objekt je Zeile).
 
 Aufbau (internal/narwal):
 
@@ -428,12 +433,32 @@ Aufbau (internal/narwal):
   geerntet werden.
 - `box.go` haelt die Buchhaltung ohne Server: ein Verzeichnis je Box mit spec,
   log, exit-Code; lebendig nur solange die PID existiert.
+- `start.go` haelt `run`, `start` und `restart` in einem Weg (`launch`): eine
+  neu gestartete Box kann so nicht von einer frisch gestarteten abweichen. Die
+  Semantik ist ehrlich - eine Box ist ein Prozess, die Overlay-Schicht wird beim
+  Ende nicht aufbewahrt, start legt also eine frische Schicht aus demselben
+  Image an, unter demselben Namen und derselben ID.
+- `tag.go` legt fuer einen zweiten Namen nur ein Verzeichnis mit einer
+  `alias`-Datei auf den Schluessel der echten Daten und einer eigenen `ref`-Zeile
+  an. Jeder Leser geht ueber `imageDirResolved`; wer `imageDir(key)` direkt
+  oeffnet, sieht ein leeres Image. Beide Namen teilen die Image-ID, weil die ID
+  nur aus dem Digest kommt.
+- `inspect.go` druckt je Box oder Image ein JSON-Dokument wie `docker inspect`
+  (State, Config, Mounts, NetworkSettings.NetworkMode).
+- `save.go`/`load.go` schreiben und lesen `docker save`- und OCI-Archive;
+  geladene Schichten laufen durch denselben `extractLayer` mit Weissungen und
+  Pfadpruefung. `save` markiert die eine geschriebene Schicht als eigene
+  (`narwal-save`) und schreibt `rootfs.diff_ids` und `history` um, sonst
+  verweigert ein Docker-Loader das Archiv.
 
 Was Stufe 1 nicht hat, und was davon Absicht ist:
 
 - kein seccomp (ohne Cgo gibt es kein libseccomp; ein selbst geschriebener
-  BPF-Filter ist die naechste Stufe), kein Compose, kein Dockersocket, keine
-  JSON-Ausgabe, kein rootless-NAT (nur `--net none` und `--net host`).
+  BPF-Filter ist die naechste Stufe), kein Compose, kein Dockersocket, kein
+  `build`, kein `push`. Netz gibt es nur als `--net none` (Loopback) und
+  `--net host` (gemeinsames Netz-Namespace, ehrlich: Sicht auf Host-localhost
+  und fremde Ports); ein Box-zu-Box-Netz mit Bridge, Adressvergabe und `-p`
+  steht im offenen Ticket acmesh-f6iy, nicht in diesem Stand.
 
 Docker-Vertraeglichkeit (JSON, cp, Reihenfolge der naechsten Befehle) steht in
 narwal-docker-compat.md, samt der Referenzfrage: docker auf diesem Host ist

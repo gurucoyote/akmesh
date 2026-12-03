@@ -17,17 +17,18 @@ Everything it does is meant to be measured, and every number in
 
 ## What is in it
 
-One binary carries 143 commands:
+One binary carries 145 commands:
 
 | Group | Count | What |
 | --- | --- | --- |
 | Documents | 14 | any2md, pdf2md, docx2md, epub2md, rtf2md, html2md, pdf2html, epub2html, md2txt-l, and the writers md2pdf, md2docx, md2epub, html2docx, html2epub |
-| Files and text | 64 | awk, sed, grep (real PCRE2 for `grep -P`), diff, patch, tar, cpio, gzip, unzip, find, jq, iconv, rg, split, sort, tr, xargs and the rest of a small userland |
+| Files and text | 65 | awk, sed, grep (real PCRE2 for `grep -P`), diff, patch, tar, cpio, gzip, unzip, find, jq, iconv, rg, split, sort, tr, xargs and the rest of a small userland |
 | System | 45 | ps, kill, pgrep, pkill, df, du, free, mount, mknod, losetup, blkid, passwd, id, apk, apkbuild, mkcert, verify, certinfo, policy and friends |
 | Services | 7 | init, getty, login, crond, syslogd, logger, logread |
 | Network | 10 | curl, wget, ssh, scp, httpd, ping, ip, netcat, netstat, dhclient |
 | Shell | 2 | sh and gosh - mvdan/sh as a library, so the shell the agent gets is the shell the policy covers |
 | Other | 1 | strace (Linux only) |
+| Containers | 1 | narwal - pull an OCI image and run it as a short-lived box, no daemon (Linux only) |
 
 Two things are worth naming, because agents rely on them and busybox does not
 have them:
@@ -53,6 +54,7 @@ have them:
     akmesh sed -i 's/alt/neu/' datei.txt
     akmesh any2md report.pdf > report.md
     akmesh md2pdf -o report.pdf report.md
+    akmesh narwal run --rm alpine:3.20 /bin/echo hallo   (Linux only)
     akmesh sh -c 'apk add --root ./rootfs busybox'      (Linux, needs root)
     akmesh strace -o trace.txt cat /etc/hostname        (Linux only)
 

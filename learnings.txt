@@ -60,3 +60,4 @@
             Namen und eine zweite Image-ID, weil images und inspect den 'ref'
             aus dem aufgeloesten Verzeichnis lasen und die ID aus ref+Digest
             bildeten. ID nur aus dem Inhalt, Name aus dem eigenen Verzeichnis.
+help-audit.sh las nur die erste OURS_ALL-Zeile: ein Befehl, der in build-bb.sh per Bedingungszeile angehaengt wird (mount narwal), fiel still aus dem Hilfe-Gate. Beim Aendern solcher Skripte pruefen, welche Zeilen die Liste wirklich erzeugt - ein gruener Audit mit fehlendem Befehl sieht wie Erfolg aus.

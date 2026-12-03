@@ -95,23 +95,101 @@ stirbt bindgen im Stealth-Build. Ob der Stealth-Build zusätzlich Perl braucht,
 ist hier nicht gemessen; auf Alpine war es nötig, deshalb steht Strawberry Perl
 in der Liste.
 
-## Aus der akmesh-Shell starten
+## Selbst gemessen am 03.12.2026
 
-Die Shell reicht Windows-Pfade unverändert durch, also genügt der volle Pfad
-oder ein Eintrag im PATH:
+Windows 11, aufgerufen als `cmd.exe` aus der WSL-Shell, die Binaries liefen
+direkt vom WSL-Pfad (`\\wsl.localhost\golang\...`), also ohne Kopie auf `C:`.
+Jede Zeile unten ist ein ausgeführter Befehl, die Zahlen stehen mit ihrem
+Befehl in `docs/measurements.md`.
+
+    obscura.exe --version
+    obscura 0.2.8
 
     obscura.exe fetch https://example.com --dump text
-    obscura.exe fetch https://example.com --screenshot C:/temp/shot.png
-    obscura.exe --stealth fetch https://example.com --dump markdown
+    Page loaded: https://example.com/ - "Example Domain"
+    ... der Text der Seite, danach "Learn more"
+
+    obscura.exe fetch https://example.com --screenshot \\wsl.localhost\golang\...\shot.png
+    Screenshot written: ...shot.png (63715 bytes)
+    PNG-Kopf geprüft: 1280 x 720
+
+    obscura.exe scrape https://example.com -e "document.title" -q
+    JSON mit results[0].title = "Example Domain", total_time_ms 729
+
+`scrape` ohne `obscura-worker.exe` daneben (nur `obscura.exe` und die beiden
+DLLs im Ordner):
+
+    Error: Worker binary not found at ...\obscura-worker.exe. Build with: cargo build --release
+
+Damit ist die Zeile oben belegt: `fetch` und `serve` brauchen den Worker nicht,
+`scrape` bricht ohne ihn sofort ab. `--stealth` wird von diesem Default-Build
+angenommen (`--stealth fetch` lief durch); die TLS-Imitation und die
+Tracker-Sperre gehören laut `--help` aber nur zum `stealth`-Build-Feature, das
+im Default-Zip nicht steckt - hier ist Stealth also nur der einheitliche
+Fingerabdruck.
+
+## Private Adressen sind zu
+
+Ein Abruf von `http://127.0.0.1:9/` wird abgewiesen:
+
+    Error: Request blocked: Access to private/internal IP address 127.0.0.1 is not allowed
+    ... start Obscura with --allow-private-network or set OBSCURA_ALLOW_PRIVATE_NETWORK=1
+
+Das ist eine SSRF-Sperre für Loopback, RFC1918 und Link-Local. Gegen einen
+eigenen Dienst auf demselben Rechner (auch gegen einen lokal gestarteten
+`serve`) braucht es `--allow-private-network` oder die Umgebungsvariable.
+
+## serve und CDP
+
     obscura.exe serve --port 9333 --host 127.0.0.1
+    (Invoke-WebRequest http://127.0.0.1:9333/json/version).Content
+
+    {
+       "Browser": "Chrome/158.0.8127.108",
+       "File-Path-Style": "windows",
+       "Protocol-Version": "1.3",
+       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/158.0.0.0 ..."
+    }
+
+Ein Client, der CDP spricht, findet dort also einen Chrome 158 mit
+Windows-Pfaden. Zwei Dinge, die beim Messen aufgefallen sind:
+
+- `serve` überlebt das Schließen der Konsole, aus der es gestartet wurde. Es
+  läuft dann weiter und muss über seine PID beendet werden (`Stop-Process -Id
+  <pid>`); `taskkill /IM obscura.exe` meldete in diesem Zustand "Prozess nicht
+  gefunden", während der Port noch lauschte.
+- Port 9333 ist auf diesem Rechner schon belegt (ein Chrome mit
+  `--remote-debugging-port=9333`). Der Vorgabewert von Obscura ist 9222; wer
+  mehrere Browser gleichzeitig fährt, gibt den Port ausdrücklich an.
+
+## Aus der akmesh-Shell starten
+
+Die Shell reicht Windows-Pfade unverändert durch; der volle Pfad genügt:
+
+    ./akmesh.exe sh -c "//wsl.localhost/golang/root/.../obscura-win/obscura.exe --version"
+    obscura 0.2.8
+
+Als installiertes Werkzeug liegt der Ordner im PATH, und der Trenner ist auf
+Windows das Semikolon:
+
+    ./akmesh.exe sh -c 'export PATH="//wsl.localhost/golang/root/.../obscura-win;/mnt/c/Windows/System32"; obscura.exe fetch https://example.com --dump markdown'
+    Page loaded: https://example.com/ - "Example Domain" ...
+
+Wer den PATH dabei ersetzt statt ihn zu erweitern, verliert die Befehle der
+Shell selbst (`grep: executable file not found in $PATH`) - der PATH gehört
+angehängt, nicht überschrieben.
 
 Eine lokale Datei erreicht Obscura über den WSL-Pfad, den Windows ohnehin
-kennt: `//wsl.localhost/<Distro>/...`.
+kennt: `//wsl.localhost/<Distro>/...`. Ein Screenshot dorthin funktioniert
+(gemessen, siehe oben) - es muss also nichts nach `C:` kopiert werden.
 
 ## Grenze dieser Notiz
 
-Die Windows-Binaries wurden hier nicht gestartet; es gibt auf diesem Rechner
-keinen Windows-Rust-Stack, und `obscura.exe` lief auch nicht unter Wine. Belegt
-sind Release-Inhalt, Dateigrößen und Hash (oben) sowie der Smoke-Test der
-CI, der auf einem Windows-Runner je Variante `fetch` und für die
-Rendering-Varianten einen Screenshot ausführt und das PNG auf Inhalt prüft.
+Gemessen sind die Wege oben: Version, `fetch` als Text und als Screenshot,
+`scrape` mit und ohne Worker, die SSRF-Sperre, `serve` samt CDP-Antwort und der
+Aufruf aus der akmesh-Shell. Nicht gemessen: die Stealth-Varianten aus den
+eigenen Zips (`-stealth`, `-no-render`, `-no-render-stealth`), `mcp`, ein
+Eigenbau auf Windows (dafür fehlen hier cargo, rustc, MSVC und LLVM) und das
+Verhalten hinter einem Proxy. Der Browser selbst lief nur als
+`fetch`/`scrape`/`serve`, nicht gegen eine Seite, die JavaScript-Ausführung
+verlangt.

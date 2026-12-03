@@ -8091,3 +8091,43 @@ Gemessen am Host (nur zur Einordnung, nicht Teil der Zusage): `podman version`
 Grenzen des Stands: boxnet braucht root je Start, `-p` ist TCP und bindet auf
 0.0.0.0, Ports unter 1024 brauchen weiterhin Root oder ein niedrigeres
 `ip_unprivileged_port_start`. Kein DNS-Server: Namen kommen aus `/etc/hosts`.
+
+## Obscura unter Windows aus dem Release-Zip (03.12.2026, Windows 11)
+
+Binaries liefen direkt vom WSL-Pfad, keine Kopie auf `C:`; aufgerufen als
+`cmd.exe` aus der WSL-Shell. Bezug: `docs/obscura-windows.md`.
+
+    obscura.exe --version
+    obscura 0.2.8
+
+    obscura.exe fetch https://example.com --dump text
+    Page loaded: https://example.com/ - "Example Domain", danach der Seitentext
+
+    obscura.exe fetch https://example.com --screenshot \\wsl.localhost\golang\...\shot.png
+    Screenshot written: ... (63715 bytes); PNG-Kopf: 1280 x 720
+
+    obscura.exe scrape https://example.com -e "document.title" -q
+    JSON, results[0].title = "Example Domain", total_time_ms 729
+
+    obscura.exe scrape ... (Ordner nur mit obscura.exe und den zwei DLLs)
+    Error: Worker binary not found at ...\obscura-worker.exe. Build with: cargo build --release
+
+    obscura.exe fetch http://127.0.0.1:9/ --dump text
+    Error: Request blocked: Access to private/internal IP address 127.0.0.1 is not allowed
+    (Hinweis auf --allow-private-network / OBSCURA_ALLOW_PRIVATE_NETWORK=1)
+
+    obscura.exe serve --port 9333 --host 127.0.0.1
+    (Invoke-WebRequest http://127.0.0.1:9333/json/version).Content
+    {"Browser":"Chrome/158.0.8127.108","File-Path-Style":"windows",
+     "Protocol-Version":"1.3","User-Agent":"... Chrome/158.0.0.0 Safari/537.36"}
+
+    ./akmesh.exe sh -c "//wsl.localhost/golang/root/.../obscura-win/obscura.exe --version"
+    obscura 0.2.8
+
+    ./akmesh.exe sh -c 'export PATH="//wsl.localhost/.../obscura-win;/mnt/c/Windows/System32"; obscura.exe fetch https://example.com --dump markdown'
+    Page loaded: https://example.com/ - "Example Domain" ...
+
+Zwei Nebenbefunde: `serve` lief nach dem Schließen seiner Konsole weiter und
+ließ sich nur per PID beenden (`taskkill /IM obscura.exe` meldete "Prozess
+nicht gefunden", der Port 9333 lauschte weiter); Port 9333 war danach von einem
+Chrome mit `--remote-debugging-port=9333` belegt, Obscuras Vorgabe ist 9222.

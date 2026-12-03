@@ -1153,6 +1153,12 @@ checkcode timeout-expires 124 "$?"
 check sh-echo "hallo" "$(run sh -c 'echo hallo' | tr -d '\r')"
 check sh-var "7" "$(run sh -c 'x=3; y=4; echo $((x+y))' | tr -d '\r')"
 check sh-status "3" "$(run sh -c 'exit 3'; echo $?)"
+# Joined short flags: ash and bash take "sh -lc cmd", and CI recipes and WSL
+# calls are written that way (acmesh-q9am).
+check sh-joined-flags "hallo" "$(run sh -lc 'echo hallo' | tr -d '\r')"
+check sh-joined-errexit "ja" "$(run sh -ec 'false; echo danach' 2>/dev/null | grep -q danach && echo nein || echo ja)"
+# A failing cd names the target first and without Go quotes (acmesh-u1ad).
+check sh-cd-message "cd: /nichtes: No such file or directory" "$(run sh -c 'cd /nichtes' 2>&1 | tr -d '\r')"
 # Pipes need Unix tools on PATH; a Windows binary would call the Windows ones.
 case "$BIN" in
 *.exe) ;;

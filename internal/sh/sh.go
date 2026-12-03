@@ -31,6 +31,8 @@ type invocation struct {
 	positional  []string
 	interactive bool
 	login       bool
+	errexit     bool
+	xtrace      bool
 	showHelp    bool
 }
 
@@ -104,8 +106,16 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 		interp.Dir(workingDir()),
 		interp.Env(expand.ListEnviron(env...)),
 	}
-	if len(inv.positional) > 0 {
-		opts = append(opts, interp.Params(inv.positional...))
+	shellOpts := make([]string, 0, 2+len(inv.positional))
+	if inv.errexit {
+		shellOpts = append(shellOpts, "-e")
+	}
+	if inv.xtrace {
+		shellOpts = append(shellOpts, "-x")
+	}
+	shellOpts = append(shellOpts, inv.positional...)
+	if len(shellOpts) > 0 {
+		opts = append(opts, interp.Params(shellOpts...))
 	}
 	if inv.interactive {
 		// Interactive makes the shell behave like one: it keeps the last exit
@@ -197,10 +207,40 @@ func chainCall(handlers ...interp.CallHandlerFunc) interp.CallHandlerFunc {
 	}
 }
 
+// splitShortFlags expands a joined short-flag word ("-lc") into the flags it
+// holds ("-l", "-c"), the way ash and bash accept them (acmesh-q9am). Only the
+// letters this shell knows are split; a word with any other letter stays one
+// word, so the error still names it as the caller typed it.
+func splitShortFlags(args []string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if len(a) < 3 || a[0] != '-' || a[1] == '-' {
+			out = append(out, a)
+			continue
+		}
+		joined := true
+		for _, c := range a[1:] {
+			if !strings.ContainsRune("cilex", c) {
+				joined = false
+				break
+			}
+		}
+		if !joined {
+			out = append(out, a)
+			continue
+		}
+		for _, c := range a[1:] {
+			out = append(out, "-"+string(c))
+		}
+	}
+	return out
+}
+
 // parseArgs understands the flags a login shell is called with. Anything else
 // stays an error: a shell that swallows every typo hides what went wrong.
 func parseArgs(args []string, stdout, stderr io.Writer) (invocation, bool) {
 	var inv invocation
+	args = splitShortFlags(args)
 	for i := range args {
 		a := args[i]
 		switch {
@@ -216,6 +256,10 @@ func parseArgs(args []string, stdout, stderr io.Writer) (invocation, bool) {
 			inv.interactive = true
 		case a == "-l" || a == "--login":
 			inv.login = true
+		case a == "-e":
+			inv.errexit = true
+		case a == "-x":
+			inv.xtrace = true
 		case a == "--":
 			rest := args[i+1:]
 			if len(rest) > 0 && inv.scriptFile == "" {
@@ -245,8 +289,9 @@ func parseArgs(args []string, stdout, stderr io.Writer) (invocation, bool) {
 // usage answers --help. It also carries the one decision a reader will ask
 // about: which startup file this shell reads.
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: sh [-c COMMAND] [-i] [-l|--login] [SCRIPT [ARGS...]]")
+	fmt.Fprintln(w, "usage: sh [-c COMMAND] [-i] [-l|--login] [-e] [-x] [SCRIPT [ARGS...]]")
 	fmt.Fprintln(w, "runs mvdan/sh inside the policy of this process")
+	fmt.Fprintln(w, "short flags may be joined, as in sh -lc 'cmd' or sh -ec 'cmd'")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "  -c COMMAND   run COMMAND and exit")
 	fmt.Fprintln(w, "  -i           interactive: read one statement per line")
@@ -254,6 +299,8 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "               (.profile; .bash_profile only when called as bash)")
 	fmt.Fprintln(w, "               $0 is -sh then; the dispatcher cannot call the shell as -sh,")
 	fmt.Fprintln(w, "               so -l/--login is the way to a login shell")
+	fmt.Fprintln(w, "  -e           exit on the first failing command (errexit)")
+	fmt.Fprintln(w, "  -x           print each command to stderr before running it (xtrace)")
 }
 
 // systemProfile is the system-wide startup file. On a normal system that is

@@ -11,6 +11,8 @@
 #   sh-bg-pid.patch       $! is the process id of the last background command,
 #                         not a job number "g1", so `cmd & p=$!; kill $p` works
 #                         (acmesh-tms).
+#   sh-cd-errors.patch    a failing cd names the folder without Go quotes, as
+#                         bash and ash do (acmesh-u1ad).
 #
 # The script is idempotent: a patch already in the module is recognised by its
 # reverse applying cleanly, so a fresh module cache cannot quietly ship the old
@@ -23,7 +25,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 MOD="mvdan.cc/sh/v3"
-PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch"
+PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch"
 MARK=".build/sh-fork.applied"
 
 export GOTOOLCHAIN=auto

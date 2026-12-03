@@ -8174,3 +8174,43 @@ Linux bleibt unveraendert (Vergleich mit GNU coreutils auf dem Host):
 
 Der einzige Unterschied ist die doppelte Grundgruppe, die GNU mitzaehlt und
 akmesh nicht - unveraendert seit dem Fork.
+
+## sh: zusammengezogene Kurzflags und die cd-Meldung (03.12.2026)
+
+Zwei Bugs aus dem Shell-Bestand, beide am gebauten Binary gemessen.
+
+Zusammengezogene Kurzflags (acmesh-q9am). Vorher:
+
+    ./akmesh sh -lc 'echo hallo'
+    sh: unsupported option "-lc"        (Exit 2)
+
+Jetzt werden nur Buchstaben, die die Shell kennt (c, i, l, e, x), aus einem
+zusammengezogenen Wort in Einzelflags zerlegt; ein Wort mit fremdem Buchstaben
+bleibt eins und wird weiter als Ganzes gemeldet:
+
+    ./akmesh sh -lc 'echo hallo'      -> hallo
+    ./akmesh sh -ec 'false; echo danach'  -> nichts, Exit 1 (errexit greift)
+    ./akmesh sh -exc 'true'           -> stderr zeigt "+ true", Exit 0
+    ./akmesh sh -lZ                   -> sh: unsupported option "-lZ", Exit 2
+
+-e und -x gab es vorher gar nicht auf der Kommandozeile; sie gehen jetzt als
+interp.Params("-e")/-x an mvdan, ebenso wie die Positionsparameter.
+
+cd-Meldung (acmesh-u1ad). Vorher kam der Pfad in Go-Anfuehrungszeichen und
+hinten:
+
+    ./akmesh sh -c 'cd /nichtes'
+    cd: no such file or directory: "/nichtes"
+
+Jetzt, wie bash und ash (Ziel zuerst, ohne Anfuehrungszeichen):
+
+    ./akmesh sh -c 'cd /nichtes'
+    cd: /nichtes: No such file or directory        (Exit 1)
+
+Die Korrektur steckt in mvdan's changeDir, also als dritter Patch im Fork:
+docs/design/patches/sh-cd-errors.patch, angewendet von
+scripts/apply-sh-fork.sh. "cd: empty directory path" bleibt, weil es kein Ziel
+nennt.
+
+Batterien: Linux 545 Pruefungen 0 Fehler und Windows 397 Pruefungen 0 Fehler,
+je drei neue Faelle (sh-joined-flags, sh-joined-errexit, sh-cd-message).

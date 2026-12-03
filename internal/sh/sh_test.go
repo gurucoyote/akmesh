@@ -189,6 +189,77 @@ func TestUnsupportedOptionStillFails(t *testing.T) {
 	}
 }
 
+// TestCombinedShortFlags: ash and bash take "-lc" as "-l -c", and CI recipes
+// and WSL calls write it that way (acmesh-q9am). A shell that refuses the
+// joined form makes those invocations look broken.
+func TestCombinedShortFlags(t *testing.T) {
+	withProfiles(t)
+	var out, errb bytes.Buffer
+	if code := RunAs("sh", []string{"-lc", "echo hi"}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatalf("sh -lc exit %d, stderr %q", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "hi") {
+		t.Fatalf("sh -lc printed %q, want hi", out.String())
+	}
+}
+
+// TestCombinedFlagsCarryErrexit: -e in a joined word must still stop the script
+// after a failing command, otherwise "sh -ec" runs on after an error.
+func TestCombinedFlagsCarryErrexit(t *testing.T) {
+	withProfiles(t)
+	var out, errb bytes.Buffer
+	code := RunAs("sh", []string{"-ec", "false; echo danach"}, strings.NewReader(""), &out, &errb)
+	if code == 0 {
+		t.Fatalf("sh -ec exit 0, want non-zero after a failing command")
+	}
+	if strings.Contains(out.String(), "danach") {
+		t.Fatalf("sh -ec kept going after an error, output %q", out.String())
+	}
+}
+
+// TestCombinedFlagsCarryXtrace: -x prints the commands to stderr, also when it
+// arrives joined with other flags.
+func TestCombinedFlagsCarryXtrace(t *testing.T) {
+	withProfiles(t)
+	var out, errb bytes.Buffer
+	if code := RunAs("sh", []string{"-exc", "true"}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatalf("sh -exc exit %d, stderr %q", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "+") {
+		t.Fatalf("sh -exc traced nothing, stderr %q", errb.String())
+	}
+}
+
+// TestCDNamesTheTargetWithoutQuotes: a failing cd must name the folder the way
+// bash and ash do - target first, no Go quotes (acmesh-u1ad).
+func TestCDNamesTheTargetWithoutQuotes(t *testing.T) {
+	withProfiles(t)
+	var out, errb bytes.Buffer
+	code := RunAs("sh", []string{"-c", "cd /gibt/es/nicht"}, strings.NewReader(""), &out, &errb)
+	if code == 0 {
+		t.Fatalf("cd into a missing folder exited 0")
+	}
+	msg := errb.String()
+	if strings.Contains(msg, `"`) {
+		t.Fatalf("cd message carries quotes: %q", msg)
+	}
+	if !strings.Contains(msg, "cd: /gibt/es/nicht: No such file or directory") {
+		t.Fatalf("cd message is %q, want cd: /gibt/es/nicht: No such file or directory", msg)
+	}
+}
+
+// TestUnknownLetterInJoinedFlagsFails: a joined word with a letter the shell
+// does not know stays an error, and the message names the word as typed.
+func TestUnknownLetterInJoinedFlagsFails(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := RunAs("sh", []string{"-lZ"}, strings.NewReader(""), &out, &errb); code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if !strings.Contains(errb.String(), "-lZ") {
+		t.Fatalf("stderr %q does not name the word as typed", errb.String())
+	}
+}
+
 // TestInteractiveKeepsShellState: variables set on one line must still be there
 // on the next. A reset between lines would silently wipe them.
 func TestInteractiveKeepsShellState(t *testing.T) {

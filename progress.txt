@@ -352,3 +352,5 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 03.12.2026: decision recorded (Martin): rebuild the four ssh gaps, understudy only as inspiration, no code copied, no Apache obligations; epic acmesh-lyd0 and tickets updated, new acmesh-lyd0.5 for the ignored config User; docs/ssh.md carries the decision and the accept-new correction.
 03.12.2026: Obscura unter Windows am laufenden Binary gemessen (Version, fetch text/Screenshot, scrape mit und ohne Worker, SSRF-Sperre, serve mit CDP-Antwort, Aufruf aus der akmesh-Shell); Doku und Messungen nachgezogen (acmesh-aa1y).
 03.12.2026: id nennt auf Windows den Windows-Benutzer aus dem Token (Relative ID plus Name, primaere Gruppe als gid) statt -1; Linux unveraendert, Batterien 542/0 und 394/0 (acmesh-1779).
+03.12.2026: Auftrag fuer Jobkontrolle im sh aus dem Memo angelegt, Memo eingecheckt (acmesh-1255).
+03.12.2026: sh nimmt zusammengezogene Kurzflags (-lc, -ec, -exc), -e und -x auch auf der Kommandozeile; cd-Meldung nennt das Ziel ohne Anfuehrungszeichen (dritter mvdan-Patch); Batterien 545/0 und Windows nachgezogen (acmesh-q9am, acmesh-u1ad).

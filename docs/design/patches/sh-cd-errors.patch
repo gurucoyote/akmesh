@@ -1,0 +1,29 @@
+# akmesh fork of mvdan.cc/sh: cd names the folder it could not enter, and does
+# not put it in Go quotes (acmesh-u1ad). The interpreter printed
+#   cd: no such file or directory: "pr"
+# because it used %q. bash and ash print the target first and without quotes:
+#   cd: pr: No such file or directory
+#   cd: pr: Permission denied
+# Both messages of changeDir are corrected; "cd: empty directory path" stays as
+# it is, it names no target.
+#
+# Why a patch and not a copy: AGENTS.md forbids a copy of a foreign project's
+# source here. Apply with scripts/apply-sh-fork.sh.
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -1116,13 +1116,13 @@
+ 	}
+ 	apath := r.absPath(path)
+ 	info, err := r.stat(ctx, apath)
+ 	if err != nil || !info.IsDir() {
+-		r.errf("%s: no such file or directory: %q\n", cmd, path)
++		r.errf("%s: %s: No such file or directory\n", cmd, path)
+ 		return 1
+ 	}
+ 	if r.access(ctx, apath, AccessExec) != nil {
+-		r.errf("%s: permission denied: %q\n", cmd, path)
++		r.errf("%s: %s: Permission denied\n", cmd, path)
+ 		return 1
+ 	}
+ 	r.Dir = apath
+ 	r.setVarString("OLDPWD", r.envGet("PWD"))

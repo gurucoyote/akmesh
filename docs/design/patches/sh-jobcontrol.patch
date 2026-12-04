@@ -32,9 +32,9 @@
 +
 +	// jobStart and jobDone report a started program and its end to the shell,
 +	// which hands the terminal over and takes it back.
-+	jobStart func(pid, pgid int, foreground bool)
++	jobStart func(pid, pgid int, foreground bool, name string)
 +	jobDone  func(pgid int)
-+	jobStop  func(pid int)
++	jobStop  func(pid int, name string)
 +
  	// openHandler is a function responsible for opening files. It must not be nil.
  	openHandler OpenHandlerFunc
@@ -61,7 +61,7 @@
 +// JobHooks sets the functions the interpreter calls when an external program
 +// starts and when it ends. start receives the process id, its process group and
 +// whether it runs in the foreground; done receives the process group.
-+func JobHooks(start func(pid, pgid int, foreground bool), done func(pgid int)) RunnerOption {
++func JobHooks(start func(pid, pgid int, foreground bool, name string), done func(pgid int)) RunnerOption {
 +	return func(r *Runner) error {
 +		r.jobStart = start
 +		r.jobDone = done
@@ -72,7 +72,7 @@
 +// JobStopHook sets the function the interpreter calls when a program it started
 +// was stopped by a signal, such as Ctrl-Z. The terminal is handed back before
 +// the shell sees this, so it can print a prompt and a job line (acmesh-1255).
-+func JobStopHook(stop func(pid int)) RunnerOption {
++func JobStopHook(stop func(pid int, name string)) RunnerOption {
 +	return func(r *Runner) error {
 +		r.jobStop = stop
 +		return nil
@@ -145,7 +145,7 @@
 +			if hc.runner.jobControl && hc.runner.jobStart != nil {
 +				// Setpgid(0, 0) makes the program the leader of its own
 +				// group, so pid and pgid are the same.
-+				hc.runner.jobStart(pid, pid, !hc.runner.background)
++				hc.runner.jobStart(pid, pid, !hc.runner.background, strings.Join(args, " "))
 +			}
 +			if hc.runner.jobControl {
 +				// waitJob reports a stop without reaping the program, so the
@@ -162,7 +162,7 @@
 +					err = cmd.Wait() // no WUNTRACED support: normal path
 +				case stopped:
 +					if hc.runner.jobStop != nil {
-+						hc.runner.jobStop(pid)
++						hc.runner.jobStop(pid, strings.Join(args, " "))
 +					}
 +					return ExitStatus(128 + 20) // stopped by SIGTSTP, as bash says
 +				default:

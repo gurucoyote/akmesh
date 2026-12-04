@@ -8341,3 +8341,12 @@ Offen: der Handler liefert 148 (128+SIGTSTP), in der Shell steht `$?` = 0.
 Batterien mit diesem Stand: Linux 547 Pruefungen 0 Fehler, Windows 399
 Pruefungen 0 Fehler. Groesse: Shell-Block Linux 8.9 MiB (9371875 Bytes),
 Windows 9.2 MiB (9638400 Bytes).
+
+## Das Prompt verschluckte $? (04.12.2026, acmesh-1255)
+
+`false`, dann `echo $?` auf der naechsten Zeile: **0** statt 1. Ursache:
+`promptString` fuehrt `printf '%s' "$PS1"` und `pwd; printf ...` im selben Runner
+aus; deren Status blieb als `$?` stehen. Behoben mit `holdStatus` (Status merken,
+nach dem Prompt per `(exit N)` zuruecksetzen). Danach: 1 wie erwartet, und nach
+Strg-Z 148 (128+SIGTSTP). Tests: `TestStatusSurvivesThePrompt`,
+`TestJobControlCtrlZReturnsThePrompt`.

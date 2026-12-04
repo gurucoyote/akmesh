@@ -302,10 +302,37 @@ Gemessen im PTY-Test: `sleep 30`, Strg-Z, danach ist der Prompt zurueck und die
 Shell antwortet wieder (`echo` liefert seine Ausgabe). Vorher fror die Shell ein,
 weil `cmd.Wait` auf ein Ende wartete, das nie kommt.
 
-Offen und im Test als Log vermerkt: der Handler gibt 148 (128 plus SIGTSTP)
-zurueck, in der Shell kommt `$?` = 0 an. Naechster Schritt ist, dieser Spur zu
-folgen; erst danach lohnt fg/bg, weil beide den Status und die Jobliste brauchen.
+Der Status war zunaechst 0 statt 148. Ursache war nicht der Patch, sondern das
+Prompt: `promptString` baut PS1, indem es `printf` und `pwd` im selben Runner
+ausfuehrt, und deren Status blieb als `$?` stehen. Das traf jede interaktive
+Statusabfrage - `false`, dann `echo $?` auf der naechsten Zeile, ergab 0.
+Behoben mit `holdStatus`: Status vorher merken, nach dem Prompt per
+`(exit N)` zuruecksetzen. Test `TestStatusSurvivesThePrompt` haelt es fest,
+`TestJobControlCtrlZReturnsThePrompt` verlangt jetzt 148.
 
 Noch nicht gebaut: Jobliste mit Stopped-Zustand, `fg` (SIGCONT plus erneute
 Uebergabe), `bg` (SIGCONT ohne Terminal). Die Uebergabe bleibt opt-in.
+
+## Naechster Schritt: Jobliste, fg, bg (Entwurf)
+
+Die Hooks liefern heute pid, pgid und vorn/hinten, aber keinen Befehlstext. Fuer
+`jobs` braucht die Liste beides. Deshalb im Patch:
+
+1. `JobHooks` um den Befehlsnamen erweitern (das Argument, das der Handler
+   ohnehin hat), damit ein Job als "sleep 30" erscheint und nicht als Zahl.
+2. Registry in der Shell: pgid -> {name, zustand running/stopped, pid}. Gefuellt
+   aus jobStart, jobStop, jobDone.
+3. `fg` und `bg` sind mvdan-Builtins und antworten heute "no job control". Im
+   Patch sollen sie bei gesetztem jobControl ueber Hooks laufen
+   (`JobFgHook`, `JobBgHook`) und die Job-Spec (%1, %% , ohne Argument den
+   letzten) mitgeben; ohne gesetzten Hook bleibt das alte Verhalten.
+4. `fg`: Terminal an die Gruppe des Jobs, SIGCONT, warten wie im Vordergrund
+   (Wait4 mit WUNTRACED, Stop erneut melden), Terminal zurueck.
+   `bg`: SIGCONT, Zustand running, kein Terminal.
+5. `jobs` in mvdan listet nur seine eigenen Hintergrundjobs. Entweder wir
+   erweitern es im Patch um unsere Registry, oder wir ersetzen es wie fg/bg
+   durch einen Hook. Erst entscheiden, wenn fg/bg laufen.
+
+Reihenfolge: 1 und 2 (Liste mit Stopped-Zustand, `jobs`-Ausgabe), dann 3 und 4,
+dann entscheiden, ob die Uebergabe zum Standard wird.
 

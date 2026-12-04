@@ -229,6 +229,11 @@ func TestJobControlCtrlZReturnsThePrompt(t *testing.T) {
 	if _, err := master.WriteString("echo STOP-STATUS-$?; echo AFTER-STOP\n"); err != nil {
 		t.Fatal(err)
 	}
+	// The line bash prints, with job number and command, comes first.
+	jobLine := rd.until(t, 5*time.Second, regexp.MustCompile(`\[(\d+)\][^\n]*Stopped[^\n]*sleep 30`))
+	if jobLine != "1" {
+		t.Fatalf("first job is number %s, want 1", jobLine)
+	}
 	status := rd.until(t, 5*time.Second, regexp.MustCompile(`STOP-STATUS-(\d+)`))
 	rd.until(t, 5*time.Second, regexp.MustCompile(`AFTER-STOP`))
 	if status != "148" {

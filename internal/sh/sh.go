@@ -129,7 +129,7 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 	opts = append(opts, interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr))))
 	// Hand the terminal to a foreground program, when this shell leads the
 	// session of a real terminal; otherwise this adds nothing (acmesh-1255).
-	opts = append(opts, jobControlOptions(shellIn)...)
+	opts = append(opts, jobControlOptions(shellIn, stderr)...)
 	runner, err := interp.New(opts...)
 	curRunner = runner
 	if err != nil {
@@ -178,7 +178,7 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 				interp.Interactive(true),
 				interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr))),
 			}
-			opts = append(opts, jobControlOptions(shellIn)...)
+			opts = append(opts, jobControlOptions(shellIn, stderr)...)
 			if len(old.Params) > 0 {
 				opts = append(opts, interp.Params(old.Params...))
 			}

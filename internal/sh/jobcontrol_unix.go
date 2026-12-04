@@ -3,9 +3,11 @@
 package sh
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -65,7 +67,7 @@ func setForegroundGroup(fd, pgid int) error {
 // jobControlOptions starts each external program in its own process group and
 // hands the terminal to the foreground one, the way a shell must for Ctrl-C to
 // reach the program and not the shell. Returns nil where that cannot hold.
-func jobControlOptions(stdin io.Reader) []interp.RunnerOption {
+func jobControlOptions(stdin io.Reader, stderr io.Writer) []interp.RunnerOption {
 	// Not on by default yet: a program stopped with Ctrl-Z never ends, and Go's
 	// os/exec cannot be told to report a stop, so the shell would wait for an
 	// exit that does not come. Until the stop is handled (step 4 of
@@ -77,13 +79,9 @@ func jobControlOptions(stdin io.Reader) []interp.RunnerOption {
 	if !ok {
 		return nil
 	}
-	// Taking the terminal back happens while the shell sits in the background
-	// group, and that raises SIGTTOU. A Go signal handler keeps the shell
-	// running and is reset to the default disposition in children; SIG_IGN
-	// would be inherited by them and swallow the stop they should get.
-	toIgnore := make(chan os.Signal, 1)
-	signal.Notify(toIgnore, syscall.SIGTTOU)
-	start := func(pid, pgid int, foreground bool) {
+	jobs := &jobTable{}
+	start := func(pid, pgid int, foreground bool, name string) {
+		jobs.add(pid, pgid, name)
 		if !foreground {
 			return
 		}
@@ -92,5 +90,45 @@ func jobControlOptions(stdin io.Reader) []interp.RunnerOption {
 	done := func(pgid int) {
 		_ = setForegroundGroup(fd, shellPgid)
 	}
-	return []interp.RunnerOption{interp.JobControl(true), interp.JobHooks(start, done)}
+	stop := func(pid int, name string) {
+		// The line bash prints, so a reader recognises it without learning
+		// something new: [1]+  Stopped                 sleep 30
+		if n := jobs.number(pid); n > 0 {
+			fmt.Fprintf(stderr, "[%d]+  Stopped                 %s\n", n, name)
+		}
+	}
+	return []interp.RunnerOption{
+		interp.JobControl(true),
+		interp.JobHooks(start, done),
+		interp.JobStopHook(stop),
+	}
+}
+
+// jobTable numbers the jobs the shell started, so a stopped one can be named the
+// way bash names it. It is small on purpose: the number is the order of start,
+// and the entry lives as long as the program runs.
+type jobTable struct {
+	mu    sync.Mutex
+	next  int
+	byPid map[int]int
+}
+
+func (t *jobTable) add(pid, pgid int, name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.byPid == nil {
+		t.byPid = make(map[int]int)
+	}
+	if _, ok := t.byPid[pid]; ok {
+		return
+	}
+	t.next++
+	t.byPid[pid] = t.next
+}
+
+// number returns the job number of pid, or 0 when the shell does not know it.
+func (t *jobTable) number(pid int) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.byPid[pid]
 }

@@ -181,6 +181,13 @@ func Init(args []string, stdout, stderr io.Writer) int {
 		dir = filepath.Join(base, "wsl", o.name)
 	}
 
+	// wsl --import does not create the install directory; without it the import
+	// fails with ERROR_PATH_NOT_FOUND, which reads like a wrong tar path
+	// (measured 04.12.2026).
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(stderr, "wsl-init: cannot create %s: %v\n", dir, err)
+		return 1
+	}
 	fmt.Fprintf(stdout, "wsl-init: importing %q into %s\n", o.name, dir)
 	if code := wsl.Import(o.name, dir, tar, o.version, stdout, stderr); code != 0 {
 		fmt.Fprintf(stderr, "wsl-init: wsl --import ended with %d\n", code)

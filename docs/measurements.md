@@ -8578,3 +8578,34 @@ Reihenfolge der Datei, die erste, die den Namen kennt, gewinnt.
   dann wsl-init). Erst danach sind `narwal ps`, `pull` und ein Bind-Mount mit
   C:-Pfad messbar.
 
+## narwal durchreichen: Abnahme am echten Ziel (04.12.2026, acmesh-4uu2)
+
+Gemessen mit einer Test-Distribution `akmesh-test2`, die `wsl-init` selbst
+angelegt hat; danach wieder entfernt (`wsl-delete --yes`).
+
+- `./akmesh.exe wsl-init --name akmesh-test2 --tar C:\...\akmesh-wsl.tar` legt an:
+  Import, `/bin/akmesh wslconf` als root darin, `wsl --terminate`. Danach
+  `wsl -d akmesh-test2 -u root -- id` = `uid=0(root)`, `/etc/wsl.conf` enthaelt
+  `[user] default=akmesh`.
+- `akmesh.exe narwal ps` (mit `AKMESH_WSL_DISTRO=akmesh-test2`, durch `WSLENV`
+  an die Windows-Seite gereicht) druckt die leere Containertabelle, Exit 0.
+  Ohne WSLENV sieht der exe die Variable nicht - das ist WSL-Interop, kein Fehler.
+- `narwal pull alpine` laedt durch die Distribution (eine Schicht, entpackt);
+  `narwal run --rm alpine echo hallo` gibt `hallo`.
+- Bind-Mount ueber einen Windows-Pfad: `-v C:\Users\...\akmount:/daten` mit
+  `cat /daten/hallo.txt` gibt `durch den mount` - die Uebersetzung nach `/mnt/c`
+  greift.
+- `akmesh.exe ls C:/Windows/System32/drivers/etc` bleibt auf der Windows-Seite.
+- `narwal run -it alpine`: Exit 2, Meldung nennt die Grenze und den Weg ueber
+  `wsl -d akmesh-test2`.
+
+Drei Fehler, die erst am echten Ziel sichtbar wurden (alle behoben):
+
+1. `wsl --import` scheitert mit ERROR_PATH_NOT_FOUND, wenn das Install-Verzeichnis
+   nicht existiert; wsl-init legt es jetzt an.
+2. wsl.exe schreibt eigene Meldungen in UTF-16, reicht aber die Ausgabe des
+   Kindes unveraendert durch. Ein pauschaler Decoder zerlegte `hallo` in
+   Mojibake, ein pauschales Durchreichen die Fehlermeldungen in `D\0a\0s\0`.
+   Jetzt entscheiden die ersten Bytes (NUL-lastig = UTF-16).
+3. Windows-Exitcode 0xFFFFFFFF kam als 4294967295 an; alles ueber 255 wird jetzt 1.
+

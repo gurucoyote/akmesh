@@ -113,3 +113,43 @@ func TestRunPassesThrough(t *testing.T) {
 		t.Fatalf("call: %q", logged)
 	}
 }
+
+// TestDecodeWriter: wsl.exe streams UTF-16LE, and a raw pass-through is what made
+// its error messages unreadable (measured 04.12.2026).
+func TestDecodeWriter(t *testing.T) {
+	var out bytes.Buffer
+	d := newDecodeWriter(&out)
+	// UTF-16, split in the middle of a character, like a pipe does.
+	pair := []byte{'a', 0, 'b', 0}
+	for i := 0; i < 200; i++ {
+		if _, err := d.Write(pair); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Write([]byte{';', 0, 'c'}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	d.Flush()
+	got := out.String()
+	if !strings.HasPrefix(got, "abab") || !strings.HasSuffix(got, ";c") {
+		t.Fatalf("decode = %q", got)
+	}
+	if strings.ContainsRune(got, 0) {
+		t.Fatalf("NUL bytes survived: %q", got)
+	}
+
+	// A child's UTF-8 must come through untouched: wsl.exe relays it as is.
+	var raw bytes.Buffer
+	r := newDecodeWriter(&raw)
+	text := strings.Repeat("Zeile mit Umlauten: äöü\n", 40)
+	if _, err := r.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	r.Flush()
+	if raw.String() != text {
+		t.Fatalf("UTF-8 was changed: %q", raw.String()[:40])
+	}
+}

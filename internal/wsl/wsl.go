@@ -193,17 +193,124 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "wsl: cannot start %s: %v\n", command, err)
 		return 127
 	}
+	out := newDecodeWriter(stdout)
+	errOut := newDecodeWriter(stderr)
 	c := exec.Command(exe, argv...)
-	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
-	if err := c.Run(); err != nil {
+	c.Stdin, c.Stdout, c.Stderr = stdin, out, errOut
+	runErr := c.Run()
+	out.Flush()
+	errOut.Flush()
+	if runErr != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return ee.ExitCode()
+		if errors.As(runErr, &ee) {
+			code := ee.ExitCode()
+			// Windows reports -1 as 0xFFFFFFFF (and this build sees it as a
+			// large positive number); a shell wants 1 for "failed".
+			if code < 0 || code > 255 {
+				code = 1
+			}
+			return code
 		}
-		fmt.Fprintf(stderr, "wsl: %v\n", err)
+		fmt.Fprintf(stderr, "wsl: %v\n", runErr)
 		return 1
 	}
 	return 0
+}
+
+// decodeWriter passes wsl.exe's output through - but wsl.exe writes its OWN
+// messages in UTF-16LE while relaying a child's output unchanged. A blanket
+// decode turned the second into mojibake, a blanket pass-through turned the first
+// into "D\0a\0s\0 ..." (both measured 04.12.2026). So the first bytes decide:
+// NUL-heavy means UTF-16, anything else is passed through.
+type decodeWriter struct {
+	w      io.Writer
+	mode   int // 0 unknown, 1 raw, 2 utf16
+	buf    []byte
+	odd    byte
+	hasOdd bool
+}
+
+const (
+	modeUnknown = 0
+	modeRaw     = 1
+	modeUTF16   = 2
+)
+
+func newDecodeWriter(w io.Writer) *decodeWriter { return &decodeWriter{w: w} }
+
+func (d *decodeWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if d.mode == modeRaw {
+		return d.w.Write(p)
+	}
+	d.buf = append(d.buf, p...)
+	if d.mode == modeUnknown && len(d.buf) < 512 {
+		return n, nil
+	}
+	if err := d.flushMode(); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func (d *decodeWriter) flushMode() error {
+	if d.mode == modeUnknown {
+		odd := 0
+		for i := 1; i < len(d.buf) && i < 2048; i += 2 {
+			if d.buf[i] == 0 {
+				odd++
+			}
+		}
+		if odd > len(d.buf)/8 {
+			d.mode = modeUTF16
+		} else {
+			d.mode = modeRaw
+		}
+	}
+	if d.mode == modeRaw {
+		_, err := d.w.Write(d.buf)
+		d.buf = nil
+		return err
+	}
+	return d.writeUTF16()
+}
+
+func (d *decodeWriter) writeUTF16() error {
+	p := d.buf
+	d.buf = nil
+	if d.hasOdd {
+		p = append([]byte{d.odd}, p...)
+		d.hasOdd = false
+	}
+	if len(p)%2 == 1 {
+		d.odd = p[len(p)-1]
+		d.hasOdd = true
+		p = p[:len(p)-1]
+	}
+	if len(p) == 0 {
+		return nil
+	}
+	var sb strings.Builder
+	for i := 0; i+1 < len(p); i += 2 {
+		r := rune(p[i]) | rune(p[i+1])<<8
+		if r == 0 {
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	_, err := io.WriteString(d.w, sb.String())
+	return err
+}
+
+// Flush writes what is left: the undecided first block, or a lone last byte.
+func (d *decodeWriter) Flush() {
+	if err := d.flushMode(); err != nil {
+		return
+	}
+	if d.mode == modeUTF16 && d.hasOdd && d.w != nil {
+		fmt.Fprintf(d.w, "%c", d.odd)
+		d.hasOdd = false
+	}
 }
 
 // Import takes a rootfs tar and registers it as a new distribution.

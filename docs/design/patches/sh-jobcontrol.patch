@@ -16,7 +16,7 @@
 # Apply with scripts/apply-sh-fork.sh.
 --- a/interp/api.go
 +++ b/interp/api.go
-@@ -128,8 +128,22 @@
+@@ -128,8 +128,23 @@
  	// with no middleware, in which case background statements can expect it
  	// to report a started process via [Runner.reportBgStart].
  	execHandlerIsDefault bool
@@ -34,12 +34,13 @@
 +	// which hands the terminal over and takes it back.
 +	jobStart func(pid, pgid int, foreground bool)
 +	jobDone  func(pgid int)
++	jobStop  func(pid int)
 +
  	// openHandler is a function responsible for opening files. It must not be nil.
  	openHandler OpenHandlerFunc
  
  	// readDirHandler is a function responsible for reading directories during
-@@ -734,8 +748,32 @@
+@@ -734,8 +749,42 @@
  		return nil
  	}
  }
@@ -68,11 +69,21 @@
 +	}
 +}
 +
++// JobStopHook sets the function the interpreter calls when a program it started
++// was stopped by a signal, such as Ctrl-Z. The terminal is handed back before
++// the shell sees this, so it can print a prompt and a job line (acmesh-1255).
++func JobStopHook(stop func(pid int)) RunnerOption {
++	return func(r *Runner) error {
++		r.jobStop = stop
++		return nil
++	}
++}
++
  // CallHandler sets the call handler. See [CallHandlerFunc] for more info.
  func CallHandler(f CallHandlerFunc) RunnerOption {
  	return func(r *Runner) error {
  		r.callHandler = f
-@@ -1152,8 +1190,11 @@
+@@ -1152,8 +1201,12 @@
  		umask:                0o022,
  		callHandler:          r.callHandler,
  		execHandler:          r.execHandler,
@@ -80,11 +91,12 @@
 +		jobControl:           r.jobControl,
 +		jobStart:             r.jobStart,
 +		jobDone:              r.jobDone,
++		jobStop:              r.jobStop,
  		openHandler:          r.openHandler,
  		readDirHandler:       r.readDirHandler,
  		statHandler:          r.statHandler,
  		accessHandler:        r.accessHandler,
-@@ -1456,8 +1497,11 @@
+@@ -1456,8 +1509,12 @@
  		Params:               r.Params,
  		callHandler:          r.callHandler,
  		execHandler:          r.execHandler,
@@ -92,6 +104,7 @@
 +		jobControl:           r.jobControl,
 +		jobStart:             r.jobStart,
 +		jobDone:              r.jobDone,
++		jobStop:              r.jobStop,
  		openHandler:          r.openHandler,
  		readDirHandler:       r.readDirHandler,
  		statHandler:          r.statHandler,
@@ -122,20 +135,48 @@
  		// On Unix, a concurrently forked process may briefly hold a write
  		// file descriptor for the file inherited before its exec, making
  		// our exec fail with ETXTBSY; see https://go.dev/issue/22315.
-@@ -217,9 +220,18 @@
+@@ -217,9 +220,45 @@
  		}
  		if err == nil {
  			hc.runner.reportBgStart(cmd.Process.Pid)
  			hc.runner.execStarted()
+-			err = cmd.Wait()
 +			pid := cmd.Process.Pid
 +			if hc.runner.jobControl && hc.runner.jobStart != nil {
 +				// Setpgid(0, 0) makes the program the leader of its own
 +				// group, so pid and pgid are the same.
 +				hc.runner.jobStart(pid, pid, !hc.runner.background)
 +			}
- 			err = cmd.Wait()
-+			if hc.runner.jobControl && hc.runner.jobDone != nil {
-+				hc.runner.jobDone(pid)
++			if hc.runner.jobControl {
++				// waitJob reports a stop without reaping the program, so the
++				// shell can print a prompt while the job is stopped; a program
++				// that ends is reaped here, and cmd.Wait must not run after
++				// (ECHILD). Both cases hand the terminal back first
++				// (acmesh-1255).
++				status, stopped, werr := waitJob(pid)
++				if hc.runner.jobDone != nil {
++					hc.runner.jobDone(pid)
++				}
++				switch {
++				case werr != nil:
++					err = cmd.Wait() // no WUNTRACED support: normal path
++				case stopped:
++					if hc.runner.jobStop != nil {
++						hc.runner.jobStop(pid)
++					}
++					return ExitStatus(128 + 20) // stopped by SIGTSTP, as bash says
++				default:
++					cmd.Process.Release()
++					if code := jobExitStatus(status); code != 0 {
++						return ExitStatus(code)
++					}
++					return nil
++				}
++			} else {
++				err = cmd.Wait()
++				if hc.runner.jobDone != nil {
++					hc.runner.jobDone(pid)
++				}
 +			}
  		}
  
@@ -153,7 +194,7 @@
  	"errors"
  	"os/user"
  	"strconv"
-@@ -53,4 +54,10 @@
+@@ -53,4 +54,40 @@
  
  // isETXTBSY reports whether the kernel refused to execute a file
  // with ETXTBSY, i.e. a process holds it open for writing.
@@ -164,18 +205,49 @@
 +func setJobPgid(cmd *exec.Cmd) {
 +	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 +}
++
++// waitJob waits for a program started in its own process group. A stop (as from
++// Ctrl-Z) is reported without reaping it, so it can be resumed later; an exit
++// is reaped here, which rules out calling [os/exec.Cmd.Wait] afterwards.
++func waitJob(pid int) (syscall.WaitStatus, bool, error) {
++	var st syscall.WaitStatus
++	for {
++		_, err := syscall.Wait4(pid, &st, syscall.WUNTRACED, nil)
++		switch {
++		case err == syscall.EINTR:
++			continue
++		case err != nil:
++			return st, false, err
++		case st.Stopped():
++			return st, true, nil
++		}
++		return st, false, nil
++	}
++}
++
++// jobExitStatus turns a reaped wait status into the shell's exit status.
++func jobExitStatus(st syscall.WaitStatus) int {
++	switch {
++	case st.Exited():
++		return st.ExitStatus()
++	case st.Signaled():
++		return 128 + int(st.Signal())
++	}
++	return 0
++}
 --- a/interp/os_windows.go
 +++ b/interp/os_windows.go
-@@ -1,7 +1,8 @@
+@@ -1,7 +1,9 @@
  package interp
  
  import (
++	"errors"
 +	"os/exec"
  	"io/fs"
  	"syscall"
  	"time"
  )
-@@ -12,4 +13,7 @@
+@@ -12,4 +14,15 @@
  		return info.ModTime()
  	}
  	return time.Unix(0, stat.LastAccessTime.Nanoseconds())
@@ -183,13 +255,22 @@
 +
 +// setJobPgid has nothing to do where there are no POSIX process groups.
 +func setJobPgid(cmd *exec.Cmd) {}
++
++// waitJob and jobExitStatus exist so the exec handler compiles where there are
++// no POSIX wait statuses; job control is off there, so they never run.
++func waitJob(pid int) (int, bool, error) { return 0, false, errNoJobControl }
++
++func jobExitStatus(st int) int { return 0 }
++
++var errNoJobControl = errors.New("job control is not available on this platform")
 --- a/interp/os_other.go
 +++ b/interp/os_other.go
-@@ -2,11 +2,15 @@
+@@ -2,11 +2,24 @@
  
  package interp
  
  import (
++	"errors"
 +	"os/exec"
  	"io/fs"
  	"time"
@@ -201,3 +282,11 @@
 +
 +// setJobPgid has nothing to do where there are no POSIX process groups.
 +func setJobPgid(cmd *exec.Cmd) {}
++
++// waitJob and jobExitStatus exist so the exec handler compiles where there are
++// no POSIX wait statuses; job control is off there, so they never run.
++func waitJob(pid int) (int, bool, error) { return 0, false, errNoJobControl }
++
++func jobExitStatus(st int) int { return 0 }
++
++var errNoJobControl = errors.New("job control is not available on this platform")

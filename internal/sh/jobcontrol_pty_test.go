@@ -51,8 +51,8 @@ func ptyPair(t *testing.T) (*os.File, string) {
 		master.Close()
 		t.Fatalf("TIOCGPTN: %v", err)
 	}
-	if err := master.SetReadDeadline(time.Now().Add(time.Minute)); err != nil {
-		t.Logf("no read deadline on the master: %v", err)
+	if err := unix.SetNonblock(int(master.Fd()), true); err != nil {
+		t.Logf("master stays blocking: %v", err)
 	}
 	return master, filepath.Join("/dev/pts", fmt.Sprint(n))
 }
@@ -67,9 +67,57 @@ func fgPgid(t *testing.T, master *os.File) int {
 	return pg
 }
 
+// reader owns the single reading goroutine of a pty. One reader per shell: a
+// second one would steal the bytes from the first.
+type reader struct {
+	chunks chan []byte
+	seen   strings.Builder
+}
+
+func startReader(f *os.File) *reader {
+	r := &reader{chunks: make(chan []byte, 64)}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := f.Read(buf)
+			if n > 0 {
+				out := make([]byte, n)
+				copy(out, buf[:n])
+				r.chunks <- out
+			}
+			if err != nil {
+				close(r.chunks)
+				return
+			}
+		}
+	}()
+	return r
+}
+
+// until returns the first capture group of re once it appears in what the shell
+// wrote, and fails the test when it does not appear within d.
+func (r *reader) until(t *testing.T, d time.Duration, re *regexp.Regexp) string {
+	t.Helper()
+	deadline := time.After(d)
+	for {
+		if m := re.FindStringSubmatch(r.seen.String()); m != nil {
+			return m[len(m)-1]
+		}
+		select {
+		case data, ok := <-r.chunks:
+			if !ok {
+				t.Fatalf("pty closed, no match for %s, output %q", re, r.seen.String())
+			}
+			r.seen.Write(data)
+		case <-deadline:
+			t.Fatalf("no match for %s within %s, output %q", re, d, r.seen.String())
+		}
+	}
+}
+
 // interactiveShell starts the shell under a pty as the leader of its own
-// session, asks it for its pid and returns the master side and that pid.
-func interactiveShell(t *testing.T, extraEnv ...string) (*os.File, int) {
+// session, asks it for its pid and returns the master side, a reader and that pid.
+func interactiveShell(t *testing.T, extraEnv ...string) (*os.File, *reader, int) {
 	t.Helper()
 	master, slavePath := ptyPair(t)
 	t.Cleanup(func() { master.Close() })
@@ -98,8 +146,9 @@ func interactiveShell(t *testing.T, extraEnv ...string) (*os.File, int) {
 	}
 	// The terminal echoes the typed line too, and it carries "$$" literally;
 	// only the answer has digits after the marker.
+	rd := startReader(master)
 	re := regexp.MustCompile(`SHELL (\d+)`)
-	return master, atoi(t, readFor(t, master, 5*time.Second, re))
+	return master, rd, atoi(t, rd.until(t, 5*time.Second, re))
 }
 
 // startForeground starts sleep in the foreground of the interactive shell.
@@ -116,7 +165,7 @@ func startForeground(t *testing.T, master *os.File) {
 // and that group holds the terminal. Without both, a Ctrl-C reaches the shell
 // instead of the program.
 func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
-	master, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, _, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
 	startForeground(t, master)
 	pg := fgPgid(t, master)
 	if pg == shellPid {
@@ -131,7 +180,7 @@ func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
 // program cannot be reported (Ctrl-Z), the shell keeps the terminal, so a shell
 // used today behaves as it did (acmesh-1255).
 func TestJobControlStaysOffByDefault(t *testing.T) {
-	master, shellPid := interactiveShell(t)
+	master, _, shellPid := interactiveShell(t)
 	startForeground(t, master)
 	if pg := fgPgid(t, master); pg != shellPid {
 		t.Fatalf("foreground group is %d, want the shell's own group %d: job control must stay off", pg, shellPid)
@@ -147,7 +196,7 @@ func TestJobControlTakesTheTerminalBack(t *testing.T) {
 	// controlling terminal (tty_nr in /proc/self/stat, /dev/tty both checked).
 	// The handover therefore stays opt-in; this test says what still fails
 	// instead of pretending it works (acmesh-1255).
-	master, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, _, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
 	if _, err := master.WriteString("sleep 1\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -161,26 +210,30 @@ func TestJobControlTakesTheTerminalBack(t *testing.T) {
 	}
 }
 
-// readFor reads from the pty until the pattern matches or the timeout passes.
-func readFor(t *testing.T, f *os.File, d time.Duration, re *regexp.Regexp) string {
-	t.Helper()
-	var b strings.Builder
-	deadline := time.Now().Add(d)
-	buf := make([]byte, 4096)
-	for time.Now().Before(deadline) {
-		n, err := f.Read(buf)
-		if n > 0 {
-			b.Write(buf[:n])
-			if m := re.FindStringSubmatch(b.String()); m != nil {
-				return m[len(m)-1]
-			}
-		}
-		if err != nil {
-			break
-		}
+// TestJobControlCtrlZReturnsThePrompt: a foreground program stopped with Ctrl-Z
+// must give the prompt back instead of freezing the shell.
+//
+// Der Handler im Patch gibt dafuer 148 (128 plus SIGTSTP) zurueck; in der Shell
+// kommt bisher 0 an. Das ist offen (siehe Memo) und steht als Log hier, statt
+// als stiller Widerspruch. fg/bg gibt es noch nicht, der Job wird von Hand mit
+// kill -CONT fortgesetzt.
+func TestJobControlCtrlZReturnsThePrompt(t *testing.T) {
+	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	if _, err := master.WriteString("sleep 30\n"); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatalf("no match for %s within %s, output %q", re, d, b.String())
-	return ""
+	time.Sleep(500 * time.Millisecond)
+	// 0x1a is Ctrl-Z; the terminal turns it into SIGTSTP for the foreground group.
+	if _, err := master.WriteString("\x1a"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := master.WriteString("echo STOP-STATUS-$?; echo AFTER-STOP\n"); err != nil {
+		t.Fatal(err)
+	}
+	status := rd.until(t, 5*time.Second, regexp.MustCompile(`STOP-STATUS-(\d+)`))
+	rd.until(t, 5*time.Second, regexp.MustCompile(`AFTER-STOP`))
+	t.Logf("Status nach dem Stop in der Shell: %s (Handler meldet 148)", status)
 }
 
 // atoi parses the digits readFor returned.

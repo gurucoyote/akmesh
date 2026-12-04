@@ -42,6 +42,17 @@ Belegt:
     -t / -T         Terminal erzwingen / keins
     -v              ausführlich
 
+## Anmeldung
+
+Reihenfolge wie bei OpenSSH: ssh-agent, dann die genannten Schlüssel (-i,
+IdentityFile), dann die Standardschlüssel (~/.ssh/id_ed25519, id_ecdsa, id_rsa),
+dann das Passwort, dann keyboard-interactive mit demselben Passwort. Der Agent
+wird über SSH_AUTH_SOCK gefunden und nur benutzt, wenn kein Schlüssel ausdrücklich
+genannt ist (IdentitiesOnly-Verhalten, acmesh-lyd0.1). Eine Passphrase für eine
+verschlüsselte Schlüsseldatei wird weiterhin nicht abgefragt; ein solcher
+Schlüssel wird mit Hinweis übersprungen. `-v` nennt am Ende, welche Methode
+gegriffen hat.
+
 Aus der Konfiguration gelesen werden HostName, Port, User, IdentityFile,
 StrictHostKeyChecking, UserKnownHostsFile und ConnectTimeout. Unbekannte
 Schlüssel werden ignoriert, nicht als Fehler behandelt.

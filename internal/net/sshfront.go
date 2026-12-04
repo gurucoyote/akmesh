@@ -12,9 +12,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 	"golang.org/x/term"
 )
@@ -142,12 +144,67 @@ func configFor(blocks []sshConfigKey, host string) *sshConfigKey {
 	return nil
 }
 
+// authTracer records which method the server accepted last. ssh tries the
+// methods in order and only returns on success, so the last one asked is the one
+// that worked; -v names it (acmesh-lyd0.1).
+type authTracer struct {
+	mu   sync.Mutex
+	last string
+}
+
+func (t *authTracer) use(name string) {
+	t.mu.Lock()
+	t.last = name
+	t.mu.Unlock()
+}
+
+func (t *authTracer) winner() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.last
+}
+
+// agentAuths offers the keys held by ssh-agent, if SSH_AUTH_SOCK points at one.
+// The agent answers with its own prompts for a passphrase, which is why nothing
+// is asked here.
+func agentAuths(trace *authTracer, stderr *os.File, verbose bool) []ssh.AuthMethod {
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if sock == "" {
+		return nil
+	}
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		if verbose {
+			fmt.Fprintf(stderr, "ssh: ssh-agent at %s: %v\n", sock, err)
+		}
+		return nil
+	}
+	ag := agent.NewClient(conn)
+	return []ssh.AuthMethod{
+		ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			trace.use("ssh-agent")
+			return ag.Signers()
+		}),
+	}
+}
+
 // buildSSHClient assembles authentication and host key checking. The result is
 // the same for ssh and for every scp transfer.
+//
+// Order as in OpenSSH: ssh-agent, the named keys, the default keys, the
+// password, then keyboard-interactive with the same password. Are -i or
+// IdentityFile given, only those keys are offered (IdentitiesOnly) and the agent
+// stays out of the way.
 func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
+	trace := &authTracer{}
 	var auths []ssh.AuthMethod
+
+	explicit := len(opts.Keys) > 0
+	if !explicit {
+		auths = append(auths, agentAuths(trace, stderr, opts.Verbose)...)
+	}
 	keys := opts.Keys
-	if len(keys) == 0 {
+	if !explicit {
 		home, _ := os.UserHomeDir()
 		for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
 			path := filepath.Join(home, ".ssh", name)
@@ -171,21 +228,36 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 			fmt.Fprintf(stderr, "ssh: key %s needs a passphrase and is skipped\n", path)
 			continue
 		}
-		auths = append(auths, ssh.PublicKeys(signer))
+		keyPath := path
+		auths = append(auths, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			trace.use(keyPath)
+			return []ssh.Signer{signer}, nil
+		}))
 	}
-	if opts.Password != "" {
-		auths = append(auths, ssh.Password(opts.Password))
+
+	password := opts.Password
+	if password == "" && !opts.BatchMode && term.IsTerminal(int(os.Stdin.Fd())) {
+		// Ask once, then try the answer as a password and as keyboard-
+		// interactive, which is what a server with PasswordAuthentication no and
+		// KbdInteractiveAuthentication yes wants.
+		password = askPassword(stderr)
 	}
-	if len(auths) == 0 && !opts.BatchMode {
-		// Only reached with a terminal; a script gets a clear error instead.
-		if term.IsTerminal(int(os.Stdin.Fd())) {
-			auths = append(auths, ssh.PasswordCallback(func() (string, error) {
-				fmt.Fprint(stderr, "password: ")
-				b, err := term.ReadPassword(int(os.Stdin.Fd()))
-				fmt.Fprintln(stderr)
-				return string(b), err
-			}))
-		}
+	if password != "" {
+		pw := password
+		auths = append(auths,
+			ssh.PasswordCallback(func() (string, error) {
+				trace.use("password")
+				return pw, nil
+			}),
+			ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+				trace.use("keyboard-interactive")
+				answers := make([]string, len(questions))
+				for i := range answers {
+					answers[i] = pw
+				}
+				return answers, nil
+			}),
+		)
 	}
 	if len(auths) == 0 {
 		return nil, fmt.Errorf("no usable key and no password; a non-interactive run cannot ask for one")
@@ -203,7 +275,25 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 		Timeout:         opts.ConnectTime,
 	}
 	addr := net.JoinHostPort(opts.Host, opts.Port)
-	return ssh.Dial("tcp", addr, cfg)
+	client, err := ssh.Dial("tcp", addr, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Verbose {
+		fmt.Fprintf(stderr, "ssh: authenticated with %s\n", trace.winner())
+	}
+	return client, nil
+}
+
+// askPassword reads one password from the terminal.
+func askPassword(stderr *os.File) string {
+	fmt.Fprint(stderr, "password: ")
+	b, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Fprintln(stderr)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // hostKeyCallback implements the three modes that matter: strict, no check, and

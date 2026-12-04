@@ -102,6 +102,23 @@ EOF
 check ssh-config-user "ssh: deploy@127.0.0.1:$PORT" "$("$BIN" ssh -v -F sshcfg cfguser true </dev/null 2>&1 | head -1 | tr -d '\r')"
 check ssh-config-user-override "ssh: cfgroot@127.0.0.1:$PORT" "$("$BIN" ssh -v -F sshcfg -l cfgroot cfguser true </dev/null 2>&1 | head -1 | tr -d '\r')"
 
+# ssh-agent: a key the agent holds is offered without -i and without a key file
+# in HOME, which is what a loaded agent is for (acmesh-lyd0.1). The Windows build
+# cannot reach a unix socket, so it skips this one.
+case "$BIN" in
+*.exe) ;;
+*)
+	if command -v ssh-agent >/dev/null 2>&1 && command -v ssh-add >/dev/null 2>&1; then
+		mkdir -p "$WORK/emptyhome"
+		eval "$(ssh-agent -s)" >/dev/null 2>&1
+		AGENT_PID=$SSH_AGENT_PID
+		ssh-add "$WORK/clientkey" >/dev/null 2>&1
+		check ssh-agent-key "durch den Agent" "$(HOME="$WORK/emptyhome" "$BIN" ssh -o StrictHostKeyChecking=no -p "$PORT" root@127.0.0.1 'echo durch den Agent' </dev/null 2>&1 | tr -d '\r')"
+		kill "$AGENT_PID" 2>/dev/null
+	fi
+	;;
+esac
+
 mkdir -p "$WORK/src/sub"
 echo eins > "$WORK/src/a.txt"
 echo zwei > "$WORK/src/sub/b.txt"

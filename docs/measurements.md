@@ -8415,3 +8415,15 @@ Batterien zum Umschalt-Commit ffc4162: Linux 547 Pruefungen, 0 Fehler
   `FAIL ssh-config-user  want: ssh: deploy@127.0.0.1:2313  got: ssh: BUSYS\Spernau@127.0.0.1:2313`
   - der Standardbenutzer schlug den Config-User, genau der Fehler aus dem Ticket.
 - `go test ./internal/net/`: ok (2.296s), vier neue Unit-Tests zur Aufloesung.
+
+## ssh: Anmeldung ueber ssh-agent und keyboard-interactive (04.12.2026, acmesh-lyd0.1)
+
+- `go test ./internal/net/` mit drei neuen Tests gegen einen ssh-Server im
+  Testprozess: keyboard-interactive meldet sich an; ein Schluessel, den nur der
+  Agent haelt (HOME leer), meldet sich an; mit -i bleibt der Agent draussen; ohne
+  alles kommt weiterhin "no usable key".
+- `scripts/test-ssh.sh ./akmesh`: 21 checks, 0 failures (neu: ssh-agent-key gegen
+  einen echten sshd mit echtem ssh-agent; die Pruefung ueberspringt das
+  Windows-Binary, weil es keinen unix-Socket erreicht).
+- `akmesh` Linux 22.2 MiB (23285987 Bytes), statisch nicht: dynamisch gelinkt,
+  gestrippt, wie die anderen Bloecke.

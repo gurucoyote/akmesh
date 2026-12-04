@@ -290,3 +290,22 @@ Ein angehaltener Prozess ist also sichtbar. Folge fuer den Bau:
 
 Erst wenn das steht, wird `AKMESH_JOB_CONTROL=1` zum Standard.
 
+## Strg-Z, erster Teil (04.12.2026)
+
+Gebaut: Im jobControl-Zweig wartet der Handler nicht mehr mit `cmd.Wait`,
+sondern mit `Wait4(WUNTRACED)` (neues `waitJob` im Patch, mit `jobExitStatus`).
+Ein Stop wird gemeldet, ohne den Prozess zu ernten - er bleibt also spaeter
+fortsetzbar. Vorher geht das Terminal zurueck an die Shell (`jobDone`), dann
+kommt der Stop-Hook (`JobStopHook`), dann 148 als Status.
+
+Gemessen im PTY-Test: `sleep 30`, Strg-Z, danach ist der Prompt zurueck und die
+Shell antwortet wieder (`echo` liefert seine Ausgabe). Vorher fror die Shell ein,
+weil `cmd.Wait` auf ein Ende wartete, das nie kommt.
+
+Offen und im Test als Log vermerkt: der Handler gibt 148 (128 plus SIGTSTP)
+zurueck, in der Shell kommt `$?` = 0 an. Naechster Schritt ist, dieser Spur zu
+folgen; erst danach lohnt fg/bg, weil beide den Status und die Jobliste brauchen.
+
+Noch nicht gebaut: Jobliste mit Stopped-Zustand, `fg` (SIGCONT plus erneute
+Uebergabe), `bg` (SIGCONT ohne Terminal). Die Uebergabe bleibt opt-in.
+

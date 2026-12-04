@@ -51,23 +51,44 @@ if [ -z "$DIR" ] || [ ! -d "$DIR" ]; then
 fi
 [ -n "$DIR" ] && [ -d "$DIR" ] || { echo "fork: $MOD@$VER not in the module cache" >&2; exit 1; }
 
-SUM=""
-for PATCH in $PATCHES; do
-	[ -f "$PATCH" ] || { echo "fork: patch $PATCH missing" >&2; exit 1; }
-	if patch -p1 --dry-run --silent -R -d "$DIR" < "$PATCH" >/dev/null 2>&1; then
-		# Already in the module: the reverse patch applies.
+# A patch can fail when the module in the cache still carries an older version
+# of it (a rebase): start from a clean copy once instead of stopping the build.
+reset_module() {
+	chmod -R u+w "$DIR" 2>/dev/null || true
+	rm -rf "$DIR"
+	go mod download "$MOD" >/dev/null 2>&1 || true
+	DIR=$(go list -m -f '{{.Dir}}' "$MOD" 2>/dev/null | head -n 1)
+	[ -n "$DIR" ] && [ -d "$DIR" ] || { echo "fork: $MOD@$VER not in the module cache" >&2; exit 1; }
+}
+
+apply_all() {
+	SUM=""
+	for PATCH in $PATCHES; do
+		[ -f "$PATCH" ] || { echo "fork: patch $PATCH missing" >&2; exit 1; }
+		if patch -p1 --dry-run --silent -R -d "$DIR" < "$PATCH" >/dev/null 2>&1; then
+			# Already in the module: the reverse patch applies.
+			SUM="$SUM $(sha256sum "$PATCH" | cut -d' ' -f1)"
+			continue
+		fi
+		if ! patch -p1 --dry-run --silent -d "$DIR" < "$PATCH" >/dev/null 2>&1; then
+			return 1
+		fi
+		chmod -R u+w "$DIR"
+		patch -p1 --silent -d "$DIR" < "$PATCH"
 		SUM="$SUM $(sha256sum "$PATCH" | cut -d' ' -f1)"
-		continue
-	fi
-	if ! patch -p1 --dry-run --silent -d "$DIR" < "$PATCH" >/dev/null 2>&1; then
-		echo "fork: $PATCH does not apply to $MOD@$VER - the module was updated, the fork has to be rebased" >&2
+		echo "fork: applied $PATCH to $MOD@$VER"
+	done
+	return 0
+}
+
+if ! apply_all; then
+	echo "fork: a patch does not apply - resetting $MOD@$VER and retrying once" >&2
+	reset_module
+	apply_all || {
+		echo "fork: the fork does not apply even to a clean $MOD@$VER - it has to be rebased" >&2
 		exit 1
-	fi
-	chmod -R u+w "$DIR"
-	patch -p1 --silent -d "$DIR" < "$PATCH"
-	SUM="$SUM $(sha256sum "$PATCH" | cut -d' ' -f1)"
-	echo "fork: applied $PATCH to $MOD@$VER"
-done
+	}
+fi
 
 mkdir -p .build
 printf '%s %s\n' "$VER" "$SUM" > "$MARK"

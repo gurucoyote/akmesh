@@ -8324,3 +8324,16 @@ sie zeigt - die Helfer des Patches sitzen deshalb in `os_unix.go`,
 `os_windows.go`, `os_other.go`. Und: die beiden Ziele nie parallel bauen, beide
 Builds benutzen git im gepinnten u-root-Checkout ("Another git process seems to
 be running").
+
+## Strg-Z im jobControl-Zweig (04.12.2026, acmesh-1255)
+
+Probelauf ausserhalb des Repos (eigenes Modul): `sleep 30` mit
+`SysProcAttr{Setpgid}`, dann `SIGTSTP`, dann
+`Wait4(pid, &st, WUNTRACED|WNOHANG, nil)` -> pid zurueck, err nil,
+`st.Stopped()` wahr. Ein Stop ist in Go also sichtbar.
+
+Im PTY-Test danach: `sleep 30`, Strg-Z (0x1a), Shell antwortet wieder
+(`echo` kommt an). Vorher blockierte `cmd.Wait` bis zum Programmende, die Shell
+fror ein.
+
+Offen: der Handler liefert 148 (128+SIGTSTP), in der Shell steht `$?` = 0.

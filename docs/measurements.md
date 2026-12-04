@@ -8337,3 +8337,7 @@ Im PTY-Test danach: `sleep 30`, Strg-Z (0x1a), Shell antwortet wieder
 fror ein.
 
 Offen: der Handler liefert 148 (128+SIGTSTP), in der Shell steht `$?` = 0.
+
+Batterien mit diesem Stand: Linux 547 Pruefungen 0 Fehler, Windows 399
+Pruefungen 0 Fehler. Groesse: Shell-Block Linux 8.9 MiB (9371875 Bytes),
+Windows 9.2 MiB (9638400 Bytes).

@@ -264,3 +264,29 @@ Weiterhin offen und der Grund, warum die Uebergabe opt-in bleibt: Strg-Z. Ein
 angehaltenes Programm endet nie, und `os/exec` kann einen Stop nicht melden; die
 Shell wartete also auf ein Ende, das nicht kommt. Das braucht einen eigenen
 Wartezyklus (wait4 mit WUNTRACED) - naechster Schritt.
+
+## Naechster Schritt: Strg-Z, Voraussetzung gemessen (04.12.2026)
+
+Probelauf ausserhalb des Repos (eigenes kleines Modul, mvdan 3.15 als Nachbar):
+
+    sleep 30 mit SysProcAttr{Setpgid: true} starten,
+    syscall.Kill(pid, SIGTSTP),
+    syscall.Wait4(pid, &st, WUNTRACED|WNOHANG, nil)
+    -> pid zurueck, err nil, st.Stopped() == true
+
+Ein angehaltener Prozess ist also sichtbar. Folge fuer den Bau:
+
+- `os/exec.Cmd.Wait` blockiert bis zum Ende und kann einen Stop nicht melden.
+  Im jobControl-Zweig des Patches muss der Handler selbst warten
+  (Wait4 mit WUNTRACED), den Stop ueber einen weiteren Hook an die Shell melden
+  und den Exit-Status aus dem rohen WaitStatus bilden (die Umrechnung sitzt
+  ohnehin im Interpreter).
+- Nach dem Reap darf `cmd.Wait()` nicht mehr laufen (ECHILD). Fuer den
+  Vordergrundfall ohne Pipes ist das unkritisch; Pipelines und Umleitungen
+  brauchen einen eigenen Weg, sonst bleiben Roehren offen.
+- Die Shell bekommt damit: Prompt zurueck, Job als Stopped in der Liste,
+  `fg` setzt SIGCONT und uebergibt das Terminal erneut, `bg` setzt SIGCONT und
+  laesst den Job im Hintergrund.
+
+Erst wenn das steht, wird `AKMESH_JOB_CONTROL=1` zum Standard.
+

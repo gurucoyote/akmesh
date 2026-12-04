@@ -8609,3 +8609,26 @@ Drei Fehler, die erst am echten Ziel sichtbar wurden (alle behoben):
    Jetzt entscheiden die ersten Bytes (NUL-lastig = UTF-16).
 3. Windows-Exitcode 0xFFFFFFFF kam als 4294967295 an; alles ueber 255 wird jetzt 1.
 
+## pasta als Netz der Box: Stand der Messung (04.12.2026, acmesh-vapx)
+
+Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
+
+- `narwal run --rm --net pasta alpine wget -qO- http://example.com` gibt die
+  Seite: DNS ueber `--dns-forward 10.0.2.3` und ausgehender Verkehr laufen.
+- `ip rule` ist vor und nach einem Lauf gleich; pasta braucht keine Regel und
+  keinen Root. Der Kindprozess startet als `pasta --netns /proc/<pid>/ns/net
+  --config-net --dns-forward 10.0.2.3 --runas 0:0`; die Befehlszeile steht in
+  `pasta.log` der Box, die PID in `pasta.pid`, `narwal stop` beendet sie mit.
+- Ohne `--config-net` hat die Box nur `lo` (gemessen: keine Adresse, kein Weg
+  nach draussen). Mit `--config-net` uebernimmt sie Adresse und Namen der
+  Host-Schnittstelle (gesehen: `eth2 192.168.178.59/24`) - das ist fuer ein
+  privates 10.0.2.x falsch und noch offen.
+- Root-Verhalten: als root gestartet wechselt pasta sonst zu `nobody` und kann
+  den Namespace nicht oeffnen ("Permission denied"); deshalb `--runas 0:0`, wenn
+  der Aufrufer root ist. Ein Lauf als normaler Benutzer ist noch nicht gemessen.
+- **Port-Weiterleitung ist nicht belegt.** `-p 18090:8080` mit einem `nc` in der
+  Box ergab keinen Listener auf dem Host. Ob die Spezifikation, die Reihenfolge
+  der Flags oder das Fehlen von `--tcp-ns` die Ursache ist, ist offen; ohne
+  Listener-Nachweis (BusyBox hat kein `ss`, `netstat` schon) wird das nicht als
+  erledigt gezaehlt.
+

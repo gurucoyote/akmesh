@@ -90,6 +90,16 @@ check ssh-stdin "durchgereicht" "$(echo durchgereicht | r root@127.0.0.1 'cat' 2
 "$BIN" ssh -i clientkey -p "$PORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
 check ssh-untrusted-host "255" "$?"
 
+# StrictHostKeyChecking=accept-new learns the key once and writes it; the second
+# contact must not add a line (acmesh-lyd0.2).
+KH="$WORK/known_hosts_new"
+"$BIN" ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" -i clientkey -p "$PORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
+check ssh-accept-new-first "0" "$?"
+check ssh-accept-new-one-line "1" "$(grep -c . "$KH" 2>/dev/null || echo 0)"
+"$BIN" ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" -i clientkey -p "$PORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
+check ssh-accept-new-second "0" "$?"
+check ssh-accept-new-still-one-line "1" "$(grep -c . "$KH" 2>/dev/null || echo 0)"
+
 # A user from ~/.ssh/config must be used, and the command line must still win
 # (acmesh-lyd0.5). The verbose line names the resolved user before connecting,
 # so a config user the sshd would reject is enough to prove the resolution.

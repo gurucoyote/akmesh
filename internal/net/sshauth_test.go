@@ -113,12 +113,12 @@ func TestKeyboardInteractiveAuth(t *testing.T) {
 		}
 	})
 	opts := sshOptions{
-		User:        "test",
-		Host:        "127.0.0.1",
-		Port:        port,
-		AcceptHosts: true,
-		BatchMode:   true,
-		Password:    password,
+		User:      "test",
+		Host:      "127.0.0.1",
+		Port:      port,
+		HostKeys:  hostKeyInsecure,
+		BatchMode: true,
+		Password:  password,
 	}
 	client, err := buildSSHClient(opts, os.Stderr)
 	if err != nil {
@@ -166,7 +166,7 @@ func TestAgentKeyIsOffered(t *testing.T) {
 
 	t.Setenv("SSH_AUTH_SOCK", sock)
 	t.Setenv("HOME", t.TempDir())
-	opts := sshOptions{User: "test", Host: "127.0.0.1", Port: port, AcceptHosts: true, BatchMode: true}
+	opts := sshOptions{User: "test", Host: "127.0.0.1", Port: port, HostKeys: hostKeyInsecure, BatchMode: true}
 	client, err := buildSSHClient(opts, os.Stderr)
 	if err != nil {
 		t.Fatalf("agent login failed: %v", err)
@@ -188,7 +188,7 @@ func TestAgentKeyIsOffered(t *testing.T) {
 func TestNoAuthMethodsIsAClearError(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "")
 	t.Setenv("HOME", t.TempDir())
-	opts := sshOptions{User: "test", Host: "127.0.0.1", Port: "22", AcceptHosts: true, BatchMode: true}
+	opts := sshOptions{User: "test", Host: "127.0.0.1", Port: "22", HostKeys: hostKeyInsecure, BatchMode: true}
 	_, err := buildSSHClient(opts, os.Stderr)
 	if err == nil || !strings.Contains(err.Error(), "no usable key") {
 		t.Fatalf("want the clear no-auth error, got %v", err)

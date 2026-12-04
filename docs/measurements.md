@@ -8427,3 +8427,16 @@ Batterien zum Umschalt-Commit ffc4162: Linux 547 Pruefungen, 0 Fehler
   Windows-Binary, weil es keinen unix-Socket erreicht).
 - `akmesh` Linux 22.2 MiB (23285987 Bytes), statisch nicht: dynamisch gelinkt,
   gestrippt, wie die anderen Bloecke.
+
+## ssh: StrictHostKeyChecking=accept-new (04.12.2026, acmesh-lyd0.2)
+
+- `go test ./internal/net/`: vier neue Tests - erster Kontakt schreibt genau eine
+  Zeile, zweiter Kontakt laesst die Datei unveraendert, abweichender Key bricht mit
+  "does not match" und dem ssh-keygen-Hinweis ab, "no" schreibt nichts, streng
+  bleibt streng.
+- `scripts/test-ssh.sh ./akmesh`: 25 checks, 0 failures (neu: accept-new schreibt
+  beim ersten Kontakt eine Zeile, beim zweiten keine weitere).
+- Gegenprobe mit dem alten Windows-Binary:
+  `FAIL ssh-accept-new-one-line  want: 1  got: 0` (und dieselbe Zeile noch einmal
+  nach dem zweiten Kontakt) - das alte Binary schrieb nichts, wie im Ticket beschrieben.
+- `akmesh` Linux 22.2 MiB (23294179 Bytes), dynamisch gelinkt, gestrippt.

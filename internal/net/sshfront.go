@@ -4,6 +4,7 @@ package net
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -21,6 +22,15 @@ import (
 	"golang.org/x/term"
 )
 
+// hostKeyPolicy is StrictHostKeyChecking.
+type hostKeyPolicy int
+
+const (
+	hostKeyStrict hostKeyPolicy = iota
+	hostKeyAcceptNew
+	hostKeyInsecure
+)
+
 // sshOptions is what a command line can set. It exists so ssh and scp share the
 // same connection rules and the same config parsing.
 type sshOptions struct {
@@ -28,13 +38,15 @@ type sshOptions struct {
 	// userSet is true when the command line named the user (-l, -o User or
 	// user@host). Only then does it win over User in ~/.ssh/config; a default
 	// user must not (acmesh-lyd0.5).
-	userSet     bool
-	Host        string
-	Port        string
-	Keys        []string
-	ConfigFile  string
-	KnownHosts  []string
-	AcceptHosts bool // StrictHostKeyChecking=no / accept-new
+	userSet    bool
+	Host       string
+	Port       string
+	Keys       []string
+	ConfigFile string
+	KnownHosts []string
+	// HostKeys is the StrictHostKeyChecking policy: strict by default,
+	// accept-new learns a host on first contact, insecure trusts blindly.
+	HostKeys    hostKeyPolicy
 	BatchMode   bool
 	ConnectTime time.Duration
 	Verbose     bool
@@ -296,23 +308,82 @@ func askPassword(stderr *os.File) string {
 	return string(b)
 }
 
-// hostKeyCallback implements the three modes that matter: strict, no check, and
-// accept-new (learn on first contact, complain if the key changes later).
+// hostKeyCallback applies the StrictHostKeyChecking policy.
 func hostKeyCallback(opts sshOptions, stderr *os.File) (ssh.HostKeyCallback, error) {
-	if opts.AcceptHosts {
-		return ssh.InsecureIgnoreHostKey(), nil
-	}
 	files := opts.KnownHosts
 	if len(files) == 0 {
 		home, _ := os.UserHomeDir()
 		files = []string{filepath.Join(home, ".ssh", "known_hosts")}
 	}
+	switch opts.HostKeys {
+	case hostKeyInsecure:
+		return ssh.InsecureIgnoreHostKey(), nil
+	case hostKeyAcceptNew:
+		return acceptNewHostKeys(files, stderr), nil
+	}
 	for _, name := range files {
 		if _, err := os.Stat(name); err != nil {
-			return nil, fmt.Errorf("known_hosts %s: %v (use -o StrictHostKeyChecking=no for a first contact, or -o UserKnownHostsFile=...)", name, err)
+			return nil, fmt.Errorf("known_hosts %s: %v (use -o StrictHostKeyChecking=accept-new to learn the first key, or -o UserKnownHostsFile=...)", name, err)
 		}
 	}
 	return knownhosts.New(files...)
+}
+
+// acceptNewHostKeys learns a host key on first contact and writes it to the first
+// known_hosts file, as StrictHostKeyChecking=accept-new does in OpenSSH. A key
+// that differs from the stored one is an error, never a silent rewrite
+// (acmesh-lyd0.2).
+func acceptNewHostKeys(files []string, stderr *os.File) ssh.HostKeyCallback {
+	var existing []string
+	for _, name := range files {
+		if _, err := os.Stat(name); err == nil {
+			existing = append(existing, name)
+		}
+	}
+	var check ssh.HostKeyCallback
+	if len(existing) > 0 {
+		if cb, err := knownhosts.New(existing...); err == nil {
+			check = cb
+		}
+	}
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		if check != nil {
+			err := check(hostname, remote, key)
+			if err == nil {
+				return nil
+			}
+			var keyErr *knownhosts.KeyError
+			if !errors.As(err, &keyErr) {
+				return err
+			}
+			if len(keyErr.Want) > 0 {
+				return fmt.Errorf("host key for %s does not match the one in %s (if the host really changed, remove the old line with ssh-keygen -R %s)",
+					hostname, files[0], knownhosts.Normalize(hostname))
+			}
+		}
+		if err := writeKnownHost(files[0], hostname, key); err != nil {
+			return fmt.Errorf("host key for %s is unknown and could not be stored: %v", hostname, err)
+		}
+		fmt.Fprintf(stderr, "ssh: learned host key for %s\n", hostname)
+		return nil
+	}
+}
+
+// writeKnownHost appends one line to the file, creating it with 0600 and its
+// directory if needed. O_APPEND keeps parallel runs from overwriting each other,
+// and existing lines are never touched.
+func writeKnownHost(path, hostname string, key ssh.PublicKey) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	line := knownhosts.Line([]string{knownhosts.Normalize(hostname)}, key)
+	_, err = f.WriteString(line + "\n")
+	return err
 }
 
 // runSSH is the ssh front: options, a destination and an optional remote command.
@@ -536,13 +607,16 @@ func applyConfig(opts *sshOptions) error {
 			opts.Keys = append(opts.Keys, path)
 		}
 	}
-	if block.Strict != "" && (block.Strict == "no" || block.Strict == "accept-new") {
-		opts.AcceptHosts = true
+	switch strings.ToLower(block.Strict) {
+	case "no", "off", "false":
+		opts.HostKeys = hostKeyInsecure
+	case "accept-new":
+		opts.HostKeys = hostKeyAcceptNew
 	}
 	if block.KnownFile != "" && len(opts.KnownHosts) == 0 {
 		for item := range strings.FieldsSeq(block.KnownFile) {
 			if item == "/dev/null" {
-				opts.AcceptHosts = true
+				opts.HostKeys = hostKeyInsecure
 				continue
 			}
 			opts.KnownHosts = append(opts.KnownHosts, item)
@@ -567,13 +641,18 @@ func applyOverrides(opts *sshOptions, overrides map[string]string, stderr *os.Fi
 		case "user":
 			opts.User = value
 		case "stricthostkeychecking":
-			if value == "no" || value == "accept-new" {
-				opts.AcceptHosts = true
+			switch strings.ToLower(value) {
+			case "no", "off", "false":
+				opts.HostKeys = hostKeyInsecure
+			case "accept-new":
+				opts.HostKeys = hostKeyAcceptNew
+			default:
+				opts.HostKeys = hostKeyStrict
 			}
 		case "userknownhostsfile":
 			for item := range strings.FieldsSeq(value) {
 				if item == "/dev/null" {
-					opts.AcceptHosts = true
+					opts.HostKeys = hostKeyInsecure
 					continue
 				}
 				opts.KnownHosts = append(opts.KnownHosts, item)

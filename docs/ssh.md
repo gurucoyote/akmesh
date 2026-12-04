@@ -62,9 +62,17 @@ ersten Kontakt gibt es `-o StrictHostKeyChecking=no` oder
 `-o StrictHostKeyChecking=accept-new`.
 
 Korrektur 03.12.2026: accept-new wird derzeit wie "no" behandelt
-(InsecureIgnoreHostKey). Es lernt keinen Host-Key und schreibt nichts in
-known_hosts; ein später geänderter Host-Key fällt damit nicht auf. Der Kommentar
-im Code behauptet das Gegenteil. Behoben wird das in acmesh-lyd0.2.
+(InsecureIgnoreHostKey) und schreibt nichts.
+
+`StrictHostKeyChecking=accept-new` ist seit acmesh-lyd0.2 ein eigener Modus: beim
+ersten Kontakt wird der Host-Key gelernt und als eine Zeile an die erste
+beschreibbare known_hosts-Datei angehängt (Datei 0600, O_APPEND, Verzeichnis wird
+angelegt, bestehende Zeilen bleiben unberührt); OpenSSH-artig meldet stderr
+"ssh: learned host key for ...". Beim nächsten Kontakt zählt der gespeicherte
+Eintrag und es wird nichts geschrieben. Weicht der Key ab, bricht die Verbindung
+mit Hinweis auf `ssh-keygen -R` ab, statt still zu überschreiben. Fehlt die
+known_hosts-Datei im strengen Modus, nennt die Meldung jetzt accept-new als
+Ausweg.
 
 Zweiter Befund derselben Prüfung: ein `User` aus ~/.ssh/config kam nie an,
 weil applyDestination vorher immer einen Benutzer setzte. Behoben in

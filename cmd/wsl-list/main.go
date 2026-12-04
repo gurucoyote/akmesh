@@ -1,15 +1,19 @@
-// Command wsl-list is the list of registered WSL distributions, reachable as its own command inside the akmesh
-// binary.
+// Command wsl-list is part of the WSL management, reachable as its own command
+// inside the akmesh binary.
 package main
 
 import (
 	"os"
 
 	"github.com/gurucoyote/akmesh/internal/policy"
+	"github.com/gurucoyote/akmesh/internal/usage"
 	"github.com/gurucoyote/akmesh/internal/wslcmd"
 )
 
 func main() {
 	policy.Enter()
-	os.Exit(wslcmd.List(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(usage.Run("wsl-list", os.Args[1:], os.Stdin, os.Stdout, os.Stderr,
+		func(args []string, stdin, stdout, stderr *os.File) int {
+			return wslcmd.List(args, os.Stdout, os.Stderr)
+		}))
 }

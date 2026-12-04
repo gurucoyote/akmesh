@@ -8634,11 +8634,13 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
 
 ## Batterien nach WSL und pasta (04.12.2026, acmesh-4uu2, acmesh-vapx)
 
-- Linux: 559 Pruefungen, 0 Fehler; `akmesh` 22.3 MiB (23376099 Bytes),
+- Linux: 559 Pruefungen, 0 Fehler; `akmesh` 22.3 MiB (23380195 Bytes),
   dynamisch gelinkt, gestrippt.
-- Windows: 408 Pruefungen, 0 Fehler; `akmesh.exe` 20.2 MiB (21166080 Bytes),
+- Windows: 408 Pruefungen, 0 Fehler; `akmesh.exe` 20.2 MiB (21171712 Bytes),
   Windows PE, gestrippt.
+- Die fuenf WSL-Namen stehen in der Befehlstabelle (internal/tools) und in der
+  Hilfetabelle; ohne den Eintrag faellt TestCommandTableMatchesEntryPoints um
+  ("cmd/wsl-default exists but the table has no ...").
 - `go test ./...` ohne Fehler; `scripts/help-audit.sh --check` sauber.
 - wsl-list wird in der Batterie nur geprueft, wenn `wsl.exe` im PATH liegt; auf
   einem Linux ohne WSL wird stattdessen die Meldung "not available" geprueft.
-

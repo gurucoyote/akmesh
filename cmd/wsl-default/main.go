@@ -1,15 +1,19 @@
-// Command wsl-default is the command that picks the default WSL distribution, reachable as its own command inside the akmesh
-// binary.
+// Command wsl-default is part of the WSL management, reachable as its own command
+// inside the akmesh binary.
 package main
 
 import (
 	"os"
 
 	"github.com/gurucoyote/akmesh/internal/policy"
+	"github.com/gurucoyote/akmesh/internal/usage"
 	"github.com/gurucoyote/akmesh/internal/wslcmd"
 )
 
 func main() {
 	policy.Enter()
-	os.Exit(wslcmd.Default(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(usage.Run("wsl-default", os.Args[1:], os.Stdin, os.Stdout, os.Stderr,
+		func(args []string, stdin, stdout, stderr *os.File) int {
+			return wslcmd.Default(args, os.Stdout, os.Stderr)
+		}))
 }

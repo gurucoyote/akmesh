@@ -236,6 +236,33 @@ var Texts = map[string]Entry{
 		"",
 		"Print the host name. Setting the name is not supported.",
 	},
+	"wsl-init": {
+		"[--name akmesh] [--dir DIR] [--tar FILE] [--user akmesh] [--hostname NAME] [--version 2] [--no-interop] [--no-automount] [--systemd]",
+		"Register a WSL distribution from a rootfs tar and write its /etc/wsl.conf.\n" +
+			"  --tar       the rootfs, default akmesh-wsl.tar next to the binary\n" +
+			"  --dir       where Windows keeps the disk, default %LOCALAPPDATA%\\wsl\\<name>\n" +
+			"  --version   2 only; version 1 has no real kernel, boxes cannot run there\n" +
+			"This creates state on the Windows host (a registry entry and a VHD).\n" +
+			"Nothing else in akmesh ever does that.",
+	},
+	"wsl-list": {
+		"",
+		"Print the registered WSL distributions: name, state, version.\n" +
+			"A star marks the one a bare \"wsl\" starts.",
+	},
+	"wsl-default": {
+		"[NAME]",
+		"Make NAME the distribution a bare \"wsl\" starts.",
+	},
+	"wsl-delete": {
+		"[--name akmesh] [--yes]",
+		"Unregister the distribution and delete its disk. Without --yes it asks.",
+	},
+	"wslconf": {
+		"[--path FILE] [--user NAME] [--hostname NAME] [--no-interop] [--no-automount] [--systemd]",
+		"Write /etc/wsl.conf inside a running distribution. wsl-init calls this there\n" +
+			"as root; typing it by hand works too.",
+	},
 	"narwal": {
 		"COMMAND [ARGS...]",
 		"Run OCI images as short-lived boxes, without a daemon.\n" +

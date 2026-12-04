@@ -1,0 +1,203 @@
+# akmesh fork of mvdan.cc/sh: Jobkontrolle, erster Schritt (acmesh-1255).
+#
+# Ein Vordergrundprogramm laeuft heute in der Prozessgruppe der Shell, also
+# bekommt bei Strg-C die Shell das Signal statt das Programm. Gemessen im PTY:
+# TIOCGPGRP zeigt die Gruppe der Shell, waehrend `sleep 30` vorn laeuft.
+#
+# Der Patch setzt je externem Programm SysProcAttr{Setpgid} und meldet der
+# Shell Start und Ende samt Gruppe, damit sie das Terminal uebergeben und
+# zuruecknehmen kann. Der Terminal-Teil selbst bleibt in akmesh
+# (internal/sh), weil er die Bildschirmdatei braucht.
+#
+# Warum im Default-ExecHandler und nicht als Middleware: nur dieser Handler
+# weiss, dass eine Anweisung im Hintergrund laeuft, und nur er meldet die PID
+# fuer $!. Mit ExecHandlers faellt beides weg (execHandlerIsDefault).
+#
+# Apply with scripts/apply-sh-fork.sh.
+--- a/interp/api.go
++++ b/interp/api.go
+@@ -128,8 +128,22 @@
+ 	// with no middleware, in which case background statements can expect it
+ 	// to report a started process via [Runner.reportBgStart].
+ 	execHandlerIsDefault bool
+ 
++	// jobControl starts each external program in its own process group, so
++	// that the shell can hand the terminal to it. See [JobControl].
++	jobControl bool
++
++	// background is set on the runner of a background statement, so the exec
++	// handler can tell the shell whether the program it starts holds the
++	// terminal (acmesh-1255).
++	background bool
++
++	// jobStart and jobDone report a started program and its end to the shell,
++	// which hands the terminal over and takes it back.
++	jobStart func(pid, pgid int, foreground bool)
++	jobDone  func(pgid int)
++
+ 	// openHandler is a function responsible for opening files. It must not be nil.
+ 	openHandler OpenHandlerFunc
+ 
+ 	// readDirHandler is a function responsible for reading directories during
+@@ -734,8 +748,32 @@
+ 		return nil
+ 	}
+ }
+ 
++// JobControl starts every external program in its own process group and reports
++// the start and the end of each one through [JobHooks], so that a shell can hand
++// the terminal to a foreground job (acmesh-1255).
++//
++// Only the default exec handler does this; with custom handlers the option has
++// no effect, because they decide themselves how a program is started.
++func JobControl(enabled bool) RunnerOption {
++	return func(r *Runner) error {
++		r.jobControl = enabled
++		return nil
++	}
++}
++
++// JobHooks sets the functions the interpreter calls when an external program
++// starts and when it ends. start receives the process id, its process group and
++// whether it runs in the foreground; done receives the process group.
++func JobHooks(start func(pid, pgid int, foreground bool), done func(pgid int)) RunnerOption {
++	return func(r *Runner) error {
++		r.jobStart = start
++		r.jobDone = done
++		return nil
++	}
++}
++
+ // CallHandler sets the call handler. See [CallHandlerFunc] for more info.
+ func CallHandler(f CallHandlerFunc) RunnerOption {
+ 	return func(r *Runner) error {
+ 		r.callHandler = f
+@@ -1152,8 +1190,11 @@
+ 		umask:                0o022,
+ 		callHandler:          r.callHandler,
+ 		execHandler:          r.execHandler,
+ 		execHandlerIsDefault: r.execHandlerIsDefault,
++		jobControl:           r.jobControl,
++		jobStart:             r.jobStart,
++		jobDone:              r.jobDone,
+ 		openHandler:          r.openHandler,
+ 		readDirHandler:       r.readDirHandler,
+ 		statHandler:          r.statHandler,
+ 		accessHandler:        r.accessHandler,
+@@ -1456,8 +1497,11 @@
+ 		Params:               r.Params,
+ 		callHandler:          r.callHandler,
+ 		execHandler:          r.execHandler,
+ 		execHandlerIsDefault: r.execHandlerIsDefault,
++		jobControl:           r.jobControl,
++		jobStart:             r.jobStart,
++		jobDone:              r.jobDone,
+ 		openHandler:          r.openHandler,
+ 		readDirHandler:       r.readDirHandler,
+ 		statHandler:          r.statHandler,
+ 		accessHandler:        r.accessHandler,
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -434,8 +434,9 @@
+ 			r.execHandlerIsDefault {
+ 			bg.started = make(chan int, 1)
+ 			r2.bgStarted = bg.started
+ 		}
++		r2.background = true // a background statement never holds the terminal
+ 		r.bgProcs = append(r.bgProcs, bg)
+ 		r.bgJobs.Go(func() {
+ 			r2.Run(bgCtx, &st2)
+ 			r2.reportBgStart(0) // in case we didn't get to start a program
+--- a/interp/handler.go
++++ b/interp/handler.go
+@@ -196,8 +196,11 @@
+ 			}
+ 			return cmd
+ 		}
+ 		cmd := newCmd()
++		if hc.runner.jobControl {
++			setJobPgid(cmd)
++		}
+ 		err = cmd.Start()
+ 		// On Unix, a concurrently forked process may briefly hold a write
+ 		// file descriptor for the file inherited before its exec, making
+ 		// our exec fail with ETXTBSY; see https://go.dev/issue/22315.
+@@ -217,9 +220,18 @@
+ 		}
+ 		if err == nil {
+ 			hc.runner.reportBgStart(cmd.Process.Pid)
+ 			hc.runner.execStarted()
++			pid := cmd.Process.Pid
++			if hc.runner.jobControl && hc.runner.jobStart != nil {
++				// Setpgid(0, 0) makes the program the leader of its own
++				// group, so pid and pgid are the same.
++				hc.runner.jobStart(pid, pid, !hc.runner.background)
++			}
+ 			err = cmd.Wait()
++			if hc.runner.jobControl && hc.runner.jobDone != nil {
++				hc.runner.jobDone(pid)
++			}
+ 		}
+ 
+ 		switch err := err.(type) {
+ 		case *exec.ExitError:
+--- a/interp/os_unix.go
++++ b/interp/os_unix.go
+@@ -5,8 +5,9 @@
+ 
+ package interp
+ 
+ import (
++	"os/exec"
+ 	"context"
+ 	"errors"
+ 	"os/user"
+ 	"strconv"
+@@ -53,4 +54,10 @@
+ 
+ // isETXTBSY reports whether the kernel refused to execute a file
+ // with ETXTBSY, i.e. a process holds it open for writing.
+ func isETXTBSY(err error) bool { return errors.Is(err, syscall.ETXTBSY) }
++
++// setJobPgid starts the program as the leader of its own process group, so the
++// shell can hand it the terminal (acmesh-1255).
++func setJobPgid(cmd *exec.Cmd) {
++	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
++}
+--- a/interp/os_windows.go
++++ b/interp/os_windows.go
+@@ -1,7 +1,8 @@
+ package interp
+ 
+ import (
++	"os/exec"
+ 	"io/fs"
+ 	"syscall"
+ 	"time"
+ )
+@@ -12,4 +13,7 @@
+ 		return info.ModTime()
+ 	}
+ 	return time.Unix(0, stat.LastAccessTime.Nanoseconds())
+ }
++
++// setJobPgid has nothing to do where there are no POSIX process groups.
++func setJobPgid(cmd *exec.Cmd) {}
+--- a/interp/os_other.go
++++ b/interp/os_other.go
+@@ -2,11 +2,15 @@
+ 
+ package interp
+ 
+ import (
++	"os/exec"
+ 	"io/fs"
+ 	"time"
+ )
+ 
+ func getAtime(info fs.FileInfo) time.Time {
+ 	return info.ModTime()
+ }
++
++// setJobPgid has nothing to do where there are no POSIX process groups.
++func setJobPgid(cmd *exec.Cmd) {}

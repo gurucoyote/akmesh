@@ -13,6 +13,9 @@
 #                         (acmesh-tms).
 #   sh-cd-errors.patch    a failing cd names the folder without Go quotes, as
 #                         bash and ash do (acmesh-u1ad).
+#   sh-jobcontrol.patch   each external program starts in its own process group
+#                         and the shell is told, so it can hand over the
+#                         terminal (acmesh-1255).
 #
 # The script is idempotent: a patch already in the module is recognised by its
 # reverse applying cleanly, so a fresh module cache cannot quietly ship the old
@@ -25,7 +28,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 MOD="mvdan.cc/sh/v3"
-PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch"
+PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch docs/design/patches/sh-jobcontrol.patch"
 MARK=".build/sh-fork.applied"
 
 export GOTOOLCHAIN=auto

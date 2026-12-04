@@ -8350,3 +8350,11 @@ aus; deren Status blieb als `$?` stehen. Behoben mit `holdStatus` (Status merken
 nach dem Prompt per `(exit N)` zuruecksetzen). Danach: 1 wie erwartet, und nach
 Strg-Z 148 (128+SIGTSTP). Tests: `TestStatusSurvivesThePrompt`,
 `TestJobControlCtrlZReturnsThePrompt`.
+
+### Batterien nach dem Strg-Z-Schritt (04.12.2026)
+
+- Linux: 547 Pruefungen, 0 Fehler; Shell-Block 8.9 MiB (9375971 Bytes).
+- Windows: 399 Pruefungen, 0 Fehler; Shell-Block 9.2 MiB (9639936 Bytes),
+  Meldung `"id": executable file not found in $PATH` ist die dokumentierte
+  Windows-Luecke.
+

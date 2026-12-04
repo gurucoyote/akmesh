@@ -165,7 +165,7 @@ func startForeground(t *testing.T, master *os.File) {
 // and that group holds the terminal. Without both, a Ctrl-C reaches the shell
 // instead of the program.
 func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
-	master, _, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, _, shellPid := interactiveShell(t)
 	startForeground(t, master)
 	pg := fgPgid(t, master)
 	if pg == shellPid {
@@ -176,14 +176,13 @@ func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
 	}
 }
 
-// TestJobControlStaysOffByDefault pins the safe default: as long as a stopped
-// program cannot be reported (Ctrl-Z), the shell keeps the terminal, so a shell
-// used today behaves as it did (acmesh-1255).
-func TestJobControlStaysOffByDefault(t *testing.T) {
-	master, _, shellPid := interactiveShell(t)
+// TestJobControlOffWhenDisabled pins the switch: AKMESH_JOB_CONTROL=0 gives the
+// old behaviour back, one process without a job list, for a caller that wants it.
+func TestJobControlOffWhenDisabled(t *testing.T) {
+	master, _, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=0")
 	startForeground(t, master)
 	if pg := fgPgid(t, master); pg != shellPid {
-		t.Fatalf("foreground group is %d, want the shell's own group %d: job control must stay off", pg, shellPid)
+		t.Fatalf("foreground group is %d, want the shell's own group %d: AKMESH_JOB_CONTROL=0 must switch it off", pg, shellPid)
 	}
 }
 
@@ -196,7 +195,7 @@ func TestJobControlTakesTheTerminalBack(t *testing.T) {
 	// controlling terminal (tty_nr in /proc/self/stat, /dev/tty both checked).
 	// The handover therefore stays opt-in; this test says what still fails
 	// instead of pretending it works (acmesh-1255).
-	master, _, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, _, shellPid := interactiveShell(t)
 	if _, err := master.WriteString("sleep 1\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +215,7 @@ func TestJobControlTakesTheTerminalBack(t *testing.T) {
 // Der Status ist 148, also 128 plus SIGTSTP, wie bash es meldet. fg/bg gibt es
 // noch nicht; ein von Hand gesendetes kill -CONT setzt den Job fort.
 func TestJobControlCtrlZReturnsThePrompt(t *testing.T) {
-	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, rd, _ := interactiveShell(t)
 	if _, err := master.WriteString("sleep 30\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +260,7 @@ func TestStatusSurvivesThePrompt(t *testing.T) {
 // TestJobControlFgResumes: after a stop, fg gives the job the terminal again and
 // waits for it; when it ends, the prompt is back and $? is its status.
 func TestJobControlFgResumes(t *testing.T) {
-	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, rd, _ := interactiveShell(t)
 	if _, err := master.WriteString("sleep 1\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +284,7 @@ func TestJobControlFgResumes(t *testing.T) {
 // TestJobControlBgThenFg: bg sends the job on in the background, fg brings it
 // back to the terminal, and Ctrl-C then reaches the job instead of the shell.
 func TestJobControlBgThenFg(t *testing.T) {
-	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, rd, _ := interactiveShell(t)
 	if _, err := master.WriteString("sleep 30\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +316,7 @@ func TestJobControlBgThenFg(t *testing.T) {
 // TestJobControlJobsListsStopped: jobs has to show the stopped program and its
 // state, which is what the interpreter's own list cannot do.
 func TestJobControlJobsListsStopped(t *testing.T) {
-	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	master, rd, _ := interactiveShell(t)
 	if _, err := master.WriteString("sleep 30\n"); err != nil {
 		t.Fatal(err)
 	}

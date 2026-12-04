@@ -68,13 +68,14 @@ func setForegroundGroup(fd, pgid int) error {
 
 // jobControlOptions starts each external program in its own process group and
 // hands the terminal to the foreground one, the way a shell must for Ctrl-C to
-// reach the program and not the shell. Returns nil where that cannot hold.
+// reach the program and not the shell. Returns nil where that cannot hold:
+// stdin must be a terminal and the shell must lead the session, so a pipeline,
+// a script or a shell under another shell is untouched.
+//
+// Job control is the default, as in bash. AKMESH_JOB_CONTROL=0 turns it off, for
+// a caller that wants the old behaviour: one process, no job list.
 func jobControlOptions(stdin io.Reader, stderr io.Writer) []interp.RunnerOption {
-	// Not on by default yet: a program stopped with Ctrl-Z never ends, and Go's
-	// os/exec cannot be told to report a stop, so the shell would wait for an
-	// exit that does not come. Until the stop is handled (step 4 of
-	// acmesh-1255) the handover is opt-in, and the default stays as it was.
-	if os.Getenv("AKMESH_JOB_CONTROL") != "1" {
+	if os.Getenv("AKMESH_JOB_CONTROL") == "0" {
 		return nil
 	}
 	fd, shellPgid, ok := jobControlTerminal(stdin)

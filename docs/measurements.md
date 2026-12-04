@@ -8391,3 +8391,15 @@ Stand nach dem jobs-Einbau, Commit 829d487:
 - Windows: 399 Pruefungen, 0 Fehler; Shell-Block 9.2 MiB (9640448 Bytes);
   Meldungen `"hostname"/"id": executable file not found in $PATH` sind die
   dokumentierten Windows-Luecken.
+
+## Jobkontrolle als Standard, am echten Binary geprueft (04.12.2026)
+
+`akmesh sh -i` unter einem echten PTY (pty.fork, Kind ist Sitzungsfuehrer),
+Skript `/root/.hermes/cache/scratch/jc_probe.py`:
+
+- Standard (keine Variable): Strg-Z haelt an und meldet `Stopped ... sleep 30`,
+  `jobs` zeigt `[1]+  Stopped  sleep 30`, `bg` meldet `[1]+ sleep 30 &`,
+  `fg` holt den Job zurueck, Strg-C beendet ihn, `$?` = 130, danach ist die
+  Jobliste leer.
+- `AKMESH_JOB_CONTROL=0`: keine Stop-Zeile, `jobs` leer, `bg` ohne Wirkung -
+  das alte Verhalten.

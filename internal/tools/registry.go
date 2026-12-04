@@ -46,6 +46,7 @@ var Commands = map[string]Func{
 	"find":      runFind,
 	"grep":      runGrep,
 	"head":      runHead,
+	"ln":        runLn,
 	"hostname":  runHostname,
 	"du":        runDu,
 	"free":      runFree,

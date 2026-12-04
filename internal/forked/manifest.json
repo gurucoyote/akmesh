@@ -127,6 +127,15 @@
           "upstream": "cmds/core/xargs/xargs.go"
         }
       ]
+    },
+    "ln": {
+      "commit": "869f00f6b224ce02b1db51806159d6cd9c246f76",
+      "files": [
+        {
+          "sha256": "986d2bbcb38d8ab4e8964323ceb0938149bec88bcc46b577710766cafdb82a5b",
+          "upstream": "cmds/core/ln/ln.go"
+        }
+      ]
     }
   }
 }

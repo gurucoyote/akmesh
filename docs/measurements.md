@@ -8520,3 +8520,23 @@ Zwei Pruefungen, die nur Linux fahren duerfen, mit Grund:
 Batterien nach den zwei Testfixen (Commit d857d0e): Linux 547 Pruefungen,
 0 Fehler, `akmesh` 22.2 MiB (23318755 Bytes); Windows 399 Pruefungen, 0 Fehler,
 `akmesh.exe` 20.1 MiB (21109248 Bytes).
+
+## ln: gebuendelte Kurzflags (04.12.2026, acmesh-kf91)
+
+Vorher: `./akmesh ln -sf /tmp/ziel /tmp/verknuepfung` -> "flag provided but not
+defined: -sf", Status 2, Hilfe statt Link (u-roots ln las seine Flags mit dem
+flag-Paket). Jetzt eigener Fork (internal/forked/ln).
+
+- `./akmesh ln -sf /tmp/nichtda /tmp/lnprobe` setzt den Symlink, Status 0;
+  `ln -sf` auf einen vorhandenen Namen ersetzt ihn.
+- Sieben Go-Tests in internal/forked/ln: Buendel -sf/-sv, Ersetzen nur mit -f,
+  -t DIR, -r (relativ "../ziel"), -r ohne -s abgelehnt, fehlender Operand und
+  unbekannter Schalter Status 2, harter Link, baumelnder Symlink.
+- Batterie: Linux 555 Pruefungen, 0 Fehler (vorher 547); `akmesh` 22.2 MiB
+  (23318755 Bytes). Windows 403 Pruefungen, 0 Fehler (vorher 399); `akmesh.exe`
+  20.1 MiB (21111296 Bytes).
+- Windows-Grenze: ein Link braucht NTFS und fuer Symlinks ein Privileg; das
+  /tmp der Batterie unter WSL ist keins von beiden ("Die Anforderung wird nicht
+  unterstuetzt"). Was das .exe beweist: das Buendel kommt bis zum Link-Aufruf
+  durch (Status 1 aus dem System, nicht 2 aus dem Parser), die Meldung lautet
+  "failed to create link".

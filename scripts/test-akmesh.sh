@@ -265,6 +265,30 @@ case "$BIN" in
 	check chmod-verbose "ja" "$(run chmod -v 755 cdir/sub/f.txt 2>&1 | grep -q "changed from 0644 (rw-r--r--) to 0755 (rwxr-xr-x)" && echo ja)"
 	;;
 esac
+
+# ln: -sf is the spelling every man page uses, and it was refused before
+# (acmesh-kf91). Symlinks need a privilege on Windows, so the .exe proves the
+# bundled flags with a hard link instead.
+mkdir -p lndir && printf x > lndir/eins && printf x > lndir/zwei
+case "$BIN" in
+*.exe)
+	# A link needs NTFS and, for symlinks, a privilege; /tmp under WSL is neither.
+	# What the .exe can prove is that the bundle reached the link call at all:
+	# exit 1 from the OS, not 2 from the parser.
+	checkcode ln-bundled-parsed 1 "$(run ln -sf lndir/eins lndir/verknuepfung >/dev/null 2>&1; echo $?)"
+	check ln-bundled-message "ja" "$(run ln -sf lndir/eins lndir/verknuepfung 2>&1 | grep -q 'failed to create link' && echo ja)"
+	;;
+*)
+	checkcode ln-bundled-flags 0 "$(run ln -sf lndir/eins lndir/verknuepfung >/dev/null 2>&1; echo $?)"
+	check ln-bundled-target "lndir/eins" "$(run readlink lndir/verknuepfung 2>/dev/null | tr -d '\r')"
+	checkcode ln-bundled-replace 0 "$(run ln -sf zwei lndir/verknuepfung >/dev/null 2>&1; echo $?)"
+	check ln-bundled-replaced "zwei" "$(run readlink lndir/verknuepfung 2>/dev/null | tr -d '\r')"
+	checkcode ln-separate-flags 0 "$(run ln -s -f eins lndir/verknuepfung >/dev/null 2>&1; echo $?)"
+	check ln-verbose "lndir/verknuepfung -> lndir/eins" "$(run ln -sfv lndir/eins lndir/verknuepfung 2>&1 | tr -d '\r')"
+	;;
+esac
+checkcode ln-missing-operand 2 "$(run ln >/dev/null 2>&1; echo $?)"
+checkcode ln-unknown-flag 2 "$(run ln -Z a b >/dev/null 2>&1; echo $?)"
 rm -rf cdir
 # cp und tar laufen in Go seit acmesh-qiz (internal/tools/files_test.go):
 #   -a, verschachtelt        -> TestCpArchiveCopiesTheTree

@@ -199,6 +199,17 @@ var Texts = map[string]Entry{
 			"  -q, --quiet       never print a file name header\n" +
 			"  -v, --verbose     always print a file name header",
 	},
+	"ln": {
+		"[-sfivrT] [-t DIR] TARGET... [LINK]",
+		"  -s, --symbolic         make symbolic links instead of hard links\n" +
+			"  -f, --force            remove existing destination files\n" +
+			"  -i, --interactive      ask before removing a destination\n" +
+			"  -v, --verbose          print each link as \"link -> target\"\n" +
+			"  -r, --relative         with -s: link relative to the link's directory\n" +
+			"  -t, --target-directory=DIR  put every link into DIR\n" +
+			"  -T, --no-target-directory   never treat LINK as a directory\n" +
+			"  Short flags may be bundled: -sf sets a link and replaces the name.",
+	},
 	"certinfo": {
 		"[-j] [--resolve HOST:PORT:ADDR] FILE | HOST[:PORT]",
 		"  -j, --json  machine-readable output\n" +

@@ -363,3 +363,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 04.12.2026: Jobkontrolle ist Standard (AKMESH_JOB_CONTROL=0 schaltet ab), am echten PTY belegt, Batterien Linux 547/0 und Windows 399/0 (acmesh-1255).
 04.12.2026: ssh-Tickets lyd0.1/.2/.3/.4/.5 fertig, Epic lyd0 geschlossen; Batterien Linux 547/0 und ssh 34/0, Windows 399/0 und ssh 29/0.
 04.12.2026: akinit-Endstatus nach Startreihenfolge, kill-Test wartet auf den Zustand; Batterien Linux 547/0, Windows 399/0 (acmesh-mwnr, acmesh-twjt).
+04.12.2026: eigenes ln mit gebuendelten Kurzflags (-sf), u-root gibt den Namen ab; Batterien Linux 555/0, Windows 403/0 (acmesh-kf91).

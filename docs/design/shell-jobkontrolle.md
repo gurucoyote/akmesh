@@ -350,10 +350,19 @@ Prozess angehalten wurde (`jobDone(pid, stopped)`), statt nur die Gruppe.
 
 Alle acht Tests der Jobkontrolle sind gruen, die ganze Suite ebenfalls.
 
-## Was noch fehlt, bevor der Standard umschaltet
+## Die Uebergabe ist jetzt der Standard (04.12.2026)
 
-- Entscheidung mit Martin: `AKMESH_JOB_CONTROL` soll entfallen und die Uebergabe
-  Standard werden, sobald stdin ein TTY ist und die Shell die Sitzung fuehrt.
-  Das aendert das Verhalten interaktiver Sitzungen, deshalb nicht stillschweigend.
-- Pruefen, ob ein getty oder ein Login-Weg die Vorbedingung (Sitzungsfuehrer)
-  herstellt; heute tut das niemand in akmesh selbst.
+Martin hat entschieden, dass die Jobkontrolle ohne Umweg gilt. `jobControlOptions`
+fragt keine Variable mehr ab, sondern prueft nur noch die Vorbedingung: stdin ist
+ein Terminal und die Shell fuehrt die Sitzung. Ein Aufruf ueber eine Pipe, ein
+Skript oder eine Shell unter einer anderen Shell bleibt damit unveraendert.
+`AKMESH_JOB_CONTROL=0` schaltet die Jobkontrolle aus, fuer einen Aufrufer, der
+das alte Verhalten will: ein Prozess, keine Jobliste.
+
+Tests: `TestJobControlForegroundOwnsTheTerminal` laeuft ohne Variable (Standard
+an), `TestJobControlOffWhenDisabled` mit `AKMESH_JOB_CONTROL=0` und erwartet,
+dass die Shell das Terminal behaelt. Die uebrigen sechs laufen ohne Variable.
+
+Was ein getty oder ein Login-Weg noch tun muesste: die Sitzung fuehren
+(setsid plus CTTY). Heute tut das in akmesh niemand selbst; wer interaktiv
+arbeitet, kommt aus einem Programm, das die Sitzung schon fuehrt.

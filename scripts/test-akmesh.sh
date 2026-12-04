@@ -433,6 +433,10 @@ case "$BIN" in
 	checkcode narwal-net-unsupported 2 "$(run narwal run --net quatsch alpine >/dev/null 2>&1; echo $?)"
 	checkcode narwal-pasta-port-refused 2 "$(run narwal run --net pasta -p 18140:80 alpine true >/dev/null 2>&1; echo $?)"
 	check narwal-pasta-port-message "ja" "$(run narwal run --net pasta -p 18140:80 alpine true 2>&1 | grep -q 'does not work with --net pasta yet' && echo ja)"
+	# A detached run must return at once even when the caller pipes its output;
+	# a forwarder that kept the caller's stderr open made the pipeline hang
+	# (measured 04.12.2026).
+	check narwal-detach-pipe-endet "ja" "$(timeout 25 sh -c "$BIN narwal run -d --rm --name akmesh-bat-pipe alpine true 2>&1 | cat >/dev/null" && echo ja || echo nein)"
 	checkcode narwal-tag-noarg 2 "$(run narwal tag >/dev/null 2>&1; echo $?)"
 	checkcode narwal-inspect-noarg 2 "$(run narwal inspect >/dev/null 2>&1; echo $?)"
 	checkcode narwal-start-noarg 2 "$(run narwal start >/dev/null 2>&1; echo $?)"

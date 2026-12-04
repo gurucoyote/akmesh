@@ -8690,3 +8690,38 @@ Gemessen auf diesem Host, Dienst in der Box jeweils ein lauschender `nc`.
   `narwal run --net testnet` antwortet `--net "testnet" is not supported (none,
   host, boxnet or pasta)` - die angelegten Netze sind fuer `run` nicht nutzbar.
 
+## Netze in Ordnung gebracht (04.12.2026, acmesh-vapx)
+
+- **Verteilter Port war kaputt, jetzt belegt:** der Weiterleiter schloss die
+  Verbindung zum Ziel, sobald der Client fertig gesendet hatte, statt nur die
+  Schreibseite (TCP half-close). Gemessen vorher: durch den Weiterleiter kam
+  nichts zurueck, direkt am Ziel schon; nachher `curl http://127.0.0.1:18270/`
+  gegen eine Box, deren `nc` eine HTTP-Antwort schickt: `hallo`.
+- **`narwal run -d | ...` haengt nicht mehr:** der Weiterleiter bekam die
+  Standardausgabe des Aufrufers, und der abgesetzte Kindprozess hielt die Pipe
+  offen; jeder Lauf in einer Pipe lief in den Timeout. Jetzt schreibt der
+  Weiterleiter in `forward-<port>.log` der Box, und eine abgesetzte Box bekommt
+  `/dev/null` als stdin. Batteriepruefung `narwal-detach-pipe-endet`.
+- **Eigenes Netz bekommt ein freies Subnetz:** `network create testnet2` ohne
+  `--subnet` vergab vorher narwal0s `10.42.0.0/16` mit demselben Gateway
+  `10.42.0.1`; zwei Bruecken mit gleicher Adresse, Boxen mit doppelten IPs.
+  Jetzt sucht `freeSubnet` das naechste freie (vorhandene Konfigurationen und
+  die Adressen der Host-Schnittstellen zaehlen mit): `testnet2` bekommt
+  `10.43.0.0/16`, Gateway `10.43.0.1`.
+- **`network create` als root baut die Bruecke gleich mit**, sonst nennt es den
+  `net-init`-Schritt. Gemessen: `ip -o a show nwtestnet2` zeigt sofort
+  `10.43.0.1/16`.
+- **Netze sind getrennt:** mit `ip_forward=1` routete der Host zwischen den
+  Bruecken, eine Box aus narwal0 erreichte eine Box in testnet2. Jetzt je
+  Brueckenpaar eine DROP-Regel in beide Richtungen
+  (`-A FORWARD -i nwnarwal0 -o nwtestnet2 -j DROP` und umgekehrt), beim
+  Entfernen eines Netzes wieder abgeraeumt. Gemessen: gleiche Netzverbindung
+  `von-r1`, aus dem anderen Netz `nicht-erreichbar`.
+- **Zwei Boxen im eigenen Netz** erreichen sich per Name nach der
+  Hosts-Datei: `nc -w 3 <ip> 9000` liefert `von-r1`.
+- **pasta bleibt bei `-p` abgelehnt:** `-t` steht in der pasta-Befehlszeile, der
+  Host-Listener existiert, aber in der Box kommt nichts an - ein `nc` ohne `-e`
+  in der Box mit `curl -X POST -d SPUR-IM-LOG` auf den veroeffentlichten Port
+  fand keine Spur im Box-Log, und `pasta --debug` meldet kein eingehendes
+  Ereignis. Ports veroeffentlicht `--net boxnet`.
+

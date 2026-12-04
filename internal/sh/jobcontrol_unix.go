@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -90,6 +91,41 @@ func jobControlOptions(stdin io.Reader, stderr io.Writer) []interp.RunnerOption 
 	done := func(pgid int) {
 		_ = setForegroundGroup(fd, shellPgid)
 	}
+	resume := func(name string, args []string) int {
+		j, err := jobs.lookup(args)
+		if err != nil || j == nil {
+			fmt.Fprintf(stderr, "%s: %v\n", name, err)
+			return 2
+		}
+		if name == "bg" {
+			if err := unix.Kill(-j.pgid, unix.SIGCONT); err != nil {
+				fmt.Fprintf(stderr, "bg: %v\n", err)
+				return 1
+			}
+			fmt.Fprintf(stderr, "[%d]+ %s &\n", j.num, j.name)
+			return 0
+		}
+		// fg: the job gets the terminal back, runs on, and is waited for again.
+		fmt.Fprintf(stderr, "%s\n", j.name)
+		_ = setForegroundGroup(fd, j.pgid)
+		if err := unix.Kill(-j.pgid, unix.SIGCONT); err != nil {
+			_ = setForegroundGroup(fd, shellPgid)
+			fmt.Fprintf(stderr, "fg: %v\n", err)
+			return 1
+		}
+		st, stopped, werr := waitGroup(j.pgid)
+		_ = setForegroundGroup(fd, shellPgid)
+		switch {
+		case werr != nil:
+			jobs.remove(j)
+			return 1
+		case stopped:
+			fmt.Fprintf(stderr, "[%d]+  Stopped                 %s\n", j.num, j.name)
+			return 148
+		}
+		jobs.remove(j)
+		return exitCodeOf(st)
+	}
 	stop := func(pid int, name string) {
 		// The line bash prints, so a reader recognises it without learning
 		// something new: [1]+  Stopped                 sleep 30
@@ -101,34 +137,123 @@ func jobControlOptions(stdin io.Reader, stderr io.Writer) []interp.RunnerOption 
 		interp.JobControl(true),
 		interp.JobHooks(start, done),
 		interp.JobStopHook(stop),
+		interp.JobResumeHook(resume),
 	}
 }
 
-// jobTable numbers the jobs the shell started, so a stopped one can be named the
-// way bash names it. It is small on purpose: the number is the order of start,
-// and the entry lives as long as the program runs.
+// job is one program the shell started, as far as fg and bg need it.
+type job struct {
+	num  int
+	pid  int
+	pgid int
+	name string
+}
+
+// jobTable numbers the jobs the shell started and finds them again for fg and
+// bg. Numbers are the order of start, like bash.
 type jobTable struct {
 	mu    sync.Mutex
 	next  int
-	byPid map[int]int
+	byNum map[int]*job
+	byPid map[int]*job
 }
 
 func (t *jobTable) add(pid, pgid int, name string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byPid == nil {
-		t.byPid = make(map[int]int)
+		t.byPid = make(map[int]*job)
+		t.byNum = make(map[int]*job)
 	}
 	if _, ok := t.byPid[pid]; ok {
 		return
 	}
 	t.next++
-	t.byPid[pid] = t.next
+	j := &job{num: t.next, pid: pid, pgid: pgid, name: name}
+	t.byNum[j.num] = j
+	t.byPid[pid] = j
 }
 
 // number returns the job number of pid, or 0 when the shell does not know it.
 func (t *jobTable) number(pid int) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.byPid[pid]
+	if j, ok := t.byPid[pid]; ok {
+		return j.num
+	}
+	return 0
+}
+
+func (t *jobTable) remove(j *job) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.byNum, j.num)
+	delete(t.byPid, j.pid)
+}
+
+// lookup finds the job a spec names. No argument, "%%" and "%+" mean the newest
+// job, as in bash; "%N" means job number N.
+func (t *jobTable) lookup(args []string) (*job, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(args) == 0 {
+		return t.newest(), nil
+	}
+	spec := args[0]
+	switch spec {
+	case "%", "%%", "%+":
+		return t.newest(), nil
+	}
+	if len(spec) > 1 && spec[0] == '%' {
+		n, err := strconv.Atoi(spec[1:])
+		if err == nil {
+			if j, ok := t.byNum[n]; ok {
+				return j, nil
+			}
+			return nil, fmt.Errorf("%s: no such job", spec)
+		}
+	}
+	// A command name or a pid is not something this shell ever promised to
+	// support; say so instead of guessing.
+	return nil, fmt.Errorf("%s: no such job", spec)
+}
+
+// newest must be called with the lock held.
+func (t *jobTable) newest() *job {
+	var newest *job
+	for _, j := range t.byNum {
+		if newest == nil || j.num > newest.num {
+			newest = j
+		}
+	}
+	return newest
+}
+
+// exitCodeOf turns a reaped wait status into a shell exit status.
+func exitCodeOf(st syscall.WaitStatus) int {
+	switch {
+	case st.Exited():
+		return st.ExitStatus()
+	case st.Signaled():
+		return 128 + int(st.Signal())
+	}
+	return 0
+}
+
+// waitGroup waits for the job's whole process group, the way a foreground job
+// ends. A stop is reported without reaping, so fg can be run again.
+func waitGroup(pgid int) (syscall.WaitStatus, bool, error) {
+	var st syscall.WaitStatus
+	for {
+		_, err := syscall.Wait4(-pgid, &st, syscall.WUNTRACED, nil)
+		switch {
+		case err == syscall.EINTR:
+			continue
+		case err != nil:
+			return st, false, err
+		case st.Stopped():
+			return st, true, nil
+		}
+		return st, false, nil
+	}
 }

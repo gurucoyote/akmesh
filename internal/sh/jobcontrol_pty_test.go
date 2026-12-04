@@ -258,6 +258,62 @@ func TestStatusSurvivesThePrompt(t *testing.T) {
 	}
 }
 
+// TestJobControlFgResumes: after a stop, fg gives the job the terminal again and
+// waits for it; when it ends, the prompt is back and $? is its status.
+func TestJobControlFgResumes(t *testing.T) {
+	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	if _, err := master.WriteString("sleep 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := master.WriteString("\x1a"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`Stopped[^\n]*sleep 1`))
+	if _, err := master.WriteString("fg\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := master.WriteString("echo FG-STATUS-$?\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rd.until(t, 5*time.Second, regexp.MustCompile(`FG-STATUS-(\d+)`)); got != "0" {
+		t.Fatalf("status after fg is %s, want 0; output %q", got, rd.seen.String())
+	}
+}
+
+// TestJobControlBgThenFg: bg sends the job on in the background, fg brings it
+// back to the terminal, and Ctrl-C then reaches the job instead of the shell.
+func TestJobControlBgThenFg(t *testing.T) {
+	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	if _, err := master.WriteString("sleep 30\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := master.WriteString("\x1a"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`Stopped[^\n]*sleep 30`))
+	if _, err := master.WriteString("bg\n"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`\[1\]\+ sleep 30`))
+	if _, err := master.WriteString("fg\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if _, err := master.WriteString("\x03"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if _, err := master.WriteString("echo BG-STATUS-$?\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rd.until(t, 5*time.Second, regexp.MustCompile(`BG-STATUS-(\d+)`)); got != "130" {
+		t.Fatalf("status after Ctrl-C on the resumed job is %s, want 130", got)
+	}
+}
+
 // atoi parses the digits readFor returned.
 func atoi(t *testing.T, s string) int {
 	t.Helper()

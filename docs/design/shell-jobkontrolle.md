@@ -313,26 +313,30 @@ Behoben mit `holdStatus`: Status vorher merken, nach dem Prompt per
 Noch nicht gebaut: Jobliste mit Stopped-Zustand, `fg` (SIGCONT plus erneute
 Uebergabe), `bg` (SIGCONT ohne Terminal). Die Uebergabe bleibt opt-in.
 
-## Naechster Schritt: Jobliste, fg, bg (Entwurf)
+## fg und bg stehen (04.12.2026)
 
-Die Hooks liefern heute pid, pgid und vorn/hinten, aber keinen Befehlstext. Fuer
-`jobs` braucht die Liste beides. Deshalb im Patch:
+Gebaut:
 
-1. `JobHooks` um den Befehlsnamen erweitern (das Argument, das der Handler
-   ohnehin hat), damit ein Job als "sleep 30" erscheint und nicht als Zahl.
-2. Registry in der Shell: pgid -> {name, zustand running/stopped, pid}. Gefuellt
-   aus jobStart, jobStop, jobDone.
-3. `fg` und `bg` sind mvdan-Builtins und antworten heute "no job control". Im
-   Patch sollen sie bei gesetztem jobControl ueber Hooks laufen
-   (`JobFgHook`, `JobBgHook`) und die Job-Spec (%1, %% , ohne Argument den
-   letzten) mitgeben; ohne gesetzten Hook bleibt das alte Verhalten.
-4. `fg`: Terminal an die Gruppe des Jobs, SIGCONT, warten wie im Vordergrund
-   (Wait4 mit WUNTRACED, Stop erneut melden), Terminal zurueck.
-   `bg`: SIGCONT, Zustand running, kein Terminal.
-5. `jobs` in mvdan listet nur seine eigenen Hintergrundjobs. Entweder wir
-   erweitern es im Patch um unsere Registry, oder wir ersetzen es wie fg/bg
-   durch einen Hook. Erst entscheiden, wenn fg/bg laufen.
+- Der Patch reicht den Befehl durch (Jobzeilen nennen "sleep 30", nicht "sleep").
+- `JobResumeHook`: bei gesetztem jobControl laufen die mvdan-Builtins fg und bg
+  ueber die Shell. Ohne den Hook bleibt es beim alten "no job control".
+- Die Shell fuehrt eine Jobtabelle (Nummer, pid, pgid, Name). fg gibt dem Job
+  das Terminal, schickt SIGCONT und wartet mit Wait4(-pgid, WUNTRACED); endet er,
+  kommt das Terminal zurueck und `$?` ist sein Status. bg schickt nur SIGCONT.
+- Job-Specs: ohne Argument, `%%` und `%+` bedeuten den neuesten Job, `%N` den Job
+  mit Nummer N.
 
-Reihenfolge: 1 und 2 (Liste mit Stopped-Zustand, `jobs`-Ausgabe), dann 3 und 4,
-dann entscheiden, ob die Uebergabe zum Standard wird.
+Falle, gemessen: `exec.CommandContext` haengt ein Wachende am Kontext
+(`cmd.Cancel` = SIGINT an das Kind). Beim Stop endet die Anweisung und der
+Kontext wird abgebrochen - das angehaltene Kind bekam SIGINT und starb beim
+ersten SIGCONT (gemessen: `sleep 1` nach fg mit Status 130 statt 0). Im
+jobControl-Zweig setzt der Patch deshalb `cmd.Cancel = nil` und
+`cmd.WaitDelay = 0`; ab da entscheidet die Shell, wann der Job laeuft.
 
+Tests: `TestJobControlFgResumes` (Stop, fg, Ende, Status 0) und
+`TestJobControlBgThenFg` (Stop, bg, fg, Strg-C trifft den Job, Status 130).
+
+Noch offen: `jobs` listet weiter nur die Hintergrundjobs des Interpreters, nicht
+die angehaltenen. Entweder im Patch erweitern oder wie fg/bg ueber einen Hook
+ersetzen - erst entscheiden, wenn die Liste im Alltag gebraucht wird. Danach
+kann die Uebergabe zum Standard werden.

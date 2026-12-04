@@ -8358,3 +8358,20 @@ Strg-Z 148 (128+SIGTSTP). Tests: `TestStatusSurvivesThePrompt`,
   Meldung `"id": executable file not found in $PATH` ist die dokumentierte
   Windows-Luecke.
 
+
+## fg und bg (04.12.2026, acmesh-1255)
+
+Gemessen im PTY-Test, beide mit `AKMESH_JOB_CONTROL=1`:
+
+- `sleep 1`, Strg-Z, `fg` -> Job laeuft zu Ende, `$?` = 0.
+  (`TestJobControlFgResumes`)
+- `sleep 30`, Strg-Z, `bg`, `fg`, Strg-C -> Job endet durch SIGINT, `$?` = 130,
+  die Shell lebt weiter. (`TestJobControlBgThenFg`)
+
+Falle davor: nach dem Stop gab `fg` den Job sofort als 130 zurueck, weil
+`exec.CommandContext` beim Abbruch des Anweisungs-Kontexts SIGINT an das
+angehaltene Kind schickte. Mit `cmd.Cancel = nil` im jobControl-Zweig laeuft der
+Job weiter, bis die Shell es entscheidet.
+
+Groessen: Shell-Block Linux 8.9 MiB (9384163 Bytes), Windows 9.2 MiB (9640448
+Bytes).

@@ -8535,8 +8535,13 @@ flag-Paket). Jetzt eigener Fork (internal/forked/ln).
 - Batterie: Linux 555 Pruefungen, 0 Fehler (vorher 547); `akmesh` 22.2 MiB
   (23318755 Bytes). Windows 403 Pruefungen, 0 Fehler (vorher 399); `akmesh.exe`
   20.1 MiB (21111296 Bytes).
-- Windows-Grenze: ein Link braucht NTFS und fuer Symlinks ein Privileg; das
-  /tmp der Batterie unter WSL ist keins von beiden ("Die Anforderung wird nicht
-  unterstuetzt"). Was das .exe beweist: das Buendel kommt bis zum Link-Aufruf
-  durch (Status 1 aus dem System, nicht 2 aus dem Parser), die Meldung lautet
-  "failed to create link".
+- Windows, korrigiert: das /tmp dieser Shell ist ein WSL-Dateisystem, dort geht
+  kein Link ("Die Anforderung wird nicht unterstuetzt"). Ueber Interop auf dem
+  Windows-Temp (%TEMP%) geht es aber sehr wohl - die Batterie holt den Pfad mit
+  `cmd.exe /c echo %TEMP%`, legt dort `akmesh-ln-$$` an und raeumt es wieder weg:
+  `ln -fv <C:.../eins> <C:.../fest>` Status 0 mit "fest -> eins", der harte Link
+  traegt beide Namen (link count 2).
+- Symlinks bleiben auf Windows ein Privileg: `ln -sf` scheitert mit "Dem Client
+  fehlt ein erforderliches Recht", Status 1 - nicht 2, das Buendel wird also
+  verstanden. Die Batterie prueft genau das (Status 0 oder 1, nie 2).
+- Batterie Windows damit 404 Pruefungen, 0 Fehler (vorher 403).

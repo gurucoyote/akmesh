@@ -272,11 +272,25 @@ esac
 mkdir -p lndir && printf x > lndir/eins && printf x > lndir/zwei
 case "$BIN" in
 *.exe)
-	# A link needs NTFS and, for symlinks, a privilege; /tmp under WSL is neither.
-	# What the .exe can prove is that the bundle reached the link call at all:
-	# exit 1 from the OS, not 2 from the parser.
-	checkcode ln-bundled-parsed 1 "$(run ln -sf lndir/eins lndir/verknuepfung >/dev/null 2>&1; echo $?)"
-	check ln-bundled-message "ja" "$(run ln -sf lndir/eins lndir/verknuepfung 2>&1 | grep -q 'failed to create link' && echo ja)"
+	# Real Windows behaviour through interop: the /tmp of this shell is a WSL
+	# filesystem where no link can be made, so the .exe proves its flags on the
+	# Windows temp directory (%TEMP%), which is NTFS (acmesh-kf91).
+	WINTMP=$(/mnt/c/Windows/System32/cmd.exe /c "echo %TEMP%" 2>/dev/null | tr -d '\r')
+	if [ -n "$WINTMP" ]; then
+		WSLTMP=$(printf '%s' "$WINTMP" | sed 's|\\|/|g; s|^C:|/mnt/c|; s|^D:|/mnt/d|')
+		WINLN="$WSLTMP/akmesh-ln-$$"
+		CPATH="$(printf '%s' "$WINTMP" | tr '\\' '/')/akmesh-ln-$$"
+		rm -rf "$WINLN"; mkdir -p "$WINLN" && printf x > "$WINLN/eins"
+		checkcode ln-windows-hardlink 0 "$(run ln -fv "$CPATH/eins" "$CPATH/fest" >/dev/null 2>&1; echo $?)"
+		check ln-windows-hardlink-message "ja" "$(run ln -fv "$CPATH/eins" "$CPATH/fest" 2>&1 | grep -q -- '->' && echo ja)"
+		# A symlink needs a privilege the shell may not have; what must hold is
+		# that the bundle reaches the call: status 0 or 1, never a parser's 2.
+		LNST=$(run ln -sf "$CPATH/eins" "$CPATH/verknuepfung" >/dev/null 2>&1; echo $?)
+		check ln-windows-symlink-parsed "ja" "$([ "$LNST" != 2 ] && echo ja)"
+		rm -rf "$WINLN"
+	else
+		check ln-windows-symlink-parsed "kein %TEMP% erreichbar" "ja"
+	fi
 	;;
 *)
 	checkcode ln-bundled-flags 0 "$(run ln -sf lndir/eins lndir/verknuepfung >/dev/null 2>&1; echo $?)"

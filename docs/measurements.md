@@ -8623,14 +8623,20 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
   wartet auf die von pasta angelegte Schnittstelle und gibt ihr `10.0.2.15/24`
   mit Standardroute ueber `10.0.2.2`. Gemessen: `ip -o a` zeigt
   `2: eth2 inet 10.0.2.15/24`, danach `wget http://example.com` liefert die Seite.
+- **/dev-Nodes:** die Box hatte kein `/dev/null` (Mknod scheitert im Userns ohne
+  CAP_MKNOD und wurde still uebersprungen); jetzt wird in diesem Fall die
+  Geraetedatei des Hosts gebunden. Gemessen: `ls -l /dev/null` zeigt das
+  Zeichengeraet, `echo test > /dev/null` und ein Hintergrundbefehl laufen.
 - **Port-Weiterleitung, Stand:** der Host hat den Listener
   (`netstat -lnt`: `tcp 0 0 :::18096 ... LISTEN`), `curl -v` verbindet sich und
   schickt die Anfrage (`Connected ... > GET / HTTP/1.1`), und in der Box lauscht
   der Dienst (`:::8080`). Ein Austausch von Nutzdaten ist **nicht belegt**: die
-  Versuche mit BusyBox `nc -e`/`nc -l` in der Box lieferten keine Antwort, unter
-  anderem weil der Box `/dev/null` fehlt ("can't open /dev/null"), was `sh -c`
-  mit Hintergrundprozess schon scheitern laesst. Der Byte-Weg gilt damit als
-  offen, nicht als kaputt.
+  Versuche mit BusyBox `nc -e`/`nc -l` in der Box lieferten keine Antwort. Der
+  Box-Loopback allein geht (gemessen: `nc` in der Box empfaengt von `nc` in der
+  Box in beide Richtungen), der Weg vom Host in die Box nicht: ein Server, der
+  die Verbindung protokolliert, sah sie nie. `pasta --debug` zeigt beim
+  Verbindungsversuch kein eingehendes Ereignis; `--freebind` hat daran nichts
+  geaendert. Der Byte-Weg gilt damit als offen, nicht als erledigt.
 - Als root gestartet wechselt pasta sonst zu `nobody` und kann den Namespace
   nicht oeffnen ("Permission denied"); deshalb `--runas 0:0`, wenn der Aufrufer
   root ist. Ein Lauf als normaler Benutzer ist noch nicht gemessen.

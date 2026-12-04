@@ -8474,3 +8474,27 @@ aeusserste Client.
 Dazu `TestParseJumpChain` fuer die Formen (user@, Port, Kette, IPv6 in Klammern,
 `none`). `akmesh` Linux 22.2 MiB (23314659 Bytes), dynamisch gelinkt, gestrippt.
 
+## Batterien nach der ssh-Arbeit (04.12.2026)
+
+Commits bis 398be97. Beide Ziele, sequenziell:
+
+- Linux: `go test ./...` ohne Fehler; Hilfe-Audit "every command answers --help
+  except the documented u-root gap"; Batterie 547 Pruefungen, 0 Fehler;
+  `scripts/test-ssh.sh` 34 Pruefungen, 0 Fehler; `akmesh` 22.2 MiB
+  (23314659 Bytes), dynamisch gelinkt, gestrippt.
+- Windows: Batterie 399 Pruefungen, 0 Fehler; `scripts/test-ssh.sh` 29
+  Pruefungen, 0 Fehler; `akmesh.exe` 20.1 MiB (21109248 Bytes),
+  `akmesh-net.exe` 10.3 MiB (10830848 Bytes), `akmesh-shell.exe` 9.2 MiB
+  (9640448 Bytes), alle Windows PE, gestrippt.
+
+Zwei Pruefungen, die nur Linux fahren duerfen, mit Grund:
+
+- Der ssh-agent-Test braucht einen unix socket, den das Windows-Binary nicht
+  erreicht.
+- Die Abbruch-Pruefungen schicken Strg-C per `timeout -s INT`. Ein PE-Prozess
+  bekommt aus WSL kein unix-SIGINT; auf Windows kommt Strg-C als Console-Event
+  und Go macht daraus os.Interrupt, denselben Weg. Aus WSL ist das nicht
+  pruefbar, deshalb ueberspringt das Skript die vier Pruefungen fuer .exe.
+  Erster Lauf ohne den Sprung: drei Fehlschluesse, Status 1 statt 130/255 -
+  genau dieser Grund.
+

@@ -109,13 +109,20 @@ cat > jumpcfg <<EOF
 Host gejumpt
   HostName 127.0.0.1
   Port $PORT
+  User root
   ProxyJump root@127.0.0.1:1
 EOF
 check ssh-proxy-jump-none "kein Sprung" "$("$BIN" ssh -o StrictHostKeyChecking=no -o ProxyJump=none -i clientkey -F jumpcfg gejumpt 'echo kein Sprung' </dev/null 2>&1 | tr -d '\r')"
 
-# Ctrl-C must end a hanging remote command and report 130, and no remote process
-# may be left behind (acmesh-lyd0.4). timeout(1) sends the signal for us.
+# Ctrl-C must end a hanging remote command and report 130. The Windows build is
+# skipped: a PE process gets no unix SIGINT from WSL, so timeout cannot deliver
+# the signal here. On Windows the console hands Ctrl-C over as a console event,
+# which Go turns into os.Interrupt - the same path, tested by hand there.
+case "$BIN" in
+*.exe) ;;
+*)
 if command -v timeout >/dev/null 2>&1; then
+	# timeout(1) sends the signal for us; no remote process may be left behind.
 	timeout -s INT 2 "$BIN" ssh $SSHOPTS root@127.0.0.1 'sleep 300; echo spaet' </dev/null >/dev/null 2>&1
 	check ssh-abort-status "130" "$?"
 	check ssh-abort-no-remote-left "0" "$(pgrep -fc 'sleep 300' 2>/dev/null || echo 0)"
@@ -127,6 +134,8 @@ if command -v timeout >/dev/null 2>&1; then
 	check ssh-abort-ignoring-status "255" "$CODE"
 	check ssh-abort-grace-under-20s "1" "$([ "$DUR" -lt 20 ] && echo 1 || echo "$DUR")"
 fi
+	;;
+esac
 
 # StrictHostKeyChecking=accept-new learns the key once and writes it; the second
 # contact must not add a line (acmesh-lyd0.2).

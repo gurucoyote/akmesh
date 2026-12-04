@@ -90,6 +90,18 @@ check ssh-stdin "durchgereicht" "$(echo durchgereicht | r root@127.0.0.1 'cat' 2
 "$BIN" ssh -i clientkey -p "$PORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
 check ssh-untrusted-host "255" "$?"
 
+# A user from ~/.ssh/config must be used, and the command line must still win
+# (acmesh-lyd0.5). The verbose line names the resolved user before connecting,
+# so a config user the sshd would reject is enough to prove the resolution.
+cat > sshcfg <<EOF
+Host cfguser
+  HostName 127.0.0.1
+  Port $PORT
+  User deploy
+EOF
+check ssh-config-user "ssh: deploy@127.0.0.1:$PORT" "$("$BIN" ssh -v -F sshcfg cfguser true </dev/null 2>&1 | head -1 | tr -d '\r')"
+check ssh-config-user-override "ssh: cfgroot@127.0.0.1:$PORT" "$("$BIN" ssh -v -F sshcfg -l cfgroot cfguser true </dev/null 2>&1 | head -1 | tr -d '\r')"
+
 mkdir -p "$WORK/src/sub"
 echo eins > "$WORK/src/a.txt"
 echo zwei > "$WORK/src/sub/b.txt"

@@ -8407,3 +8407,11 @@ Skript `/root/.hermes/cache/scratch/jc_probe.py`:
 Batterien zum Umschalt-Commit ffc4162: Linux 547 Pruefungen, 0 Fehler
 (Shell-Block 9.0 MiB, 9392355 Bytes); Windows 399 Pruefungen, 0 Fehler
 (Shell-Block 9.2 MiB, 9640448 Bytes).
+
+## ssh: User aus ~/.ssh/config (04.12.2026, acmesh-lyd0.5)
+
+- `scripts/test-ssh.sh` mit dem neuen Binary: 20 checks, 0 failures (vorher 18).
+- Gegenprobe mit dem alten Windows-Binary ohne die Aenderung:
+  `FAIL ssh-config-user  want: ssh: deploy@127.0.0.1:2313  got: ssh: BUSYS\Spernau@127.0.0.1:2313`
+  - der Standardbenutzer schlug den Config-User, genau der Fehler aus dem Ticket.
+- `go test ./internal/net/`: ok (2.296s), vier neue Unit-Tests zur Aufloesung.

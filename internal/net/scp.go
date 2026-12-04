@@ -152,8 +152,11 @@ func applyHostOptions(opts *sshOptions, remote string, overrides map[string]stri
 	if opts.Port == "" {
 		opts.Port = "22"
 	}
-	// applyDestination keeps a user in the destination and otherwise falls back
-	// to the current user, exactly as ssh does.
+	// Each host resolves its own user: a user@ from the previous host must not
+	// carry over, and the config of this host decides when the destination names
+	// none (acmesh-lyd0.5).
+	opts.User = ""
+	opts.userSet = false
 	if err := applyDestination(opts, remote); err != nil {
 		return err
 	}
@@ -161,6 +164,7 @@ func applyHostOptions(opts *sshOptions, remote string, overrides map[string]stri
 		return err
 	}
 	applyOverrides(opts, overrides, os.Stderr)
+	applyDefaultUser(opts)
 	return nil
 }
 

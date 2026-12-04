@@ -55,9 +55,14 @@ Korrektur 03.12.2026: accept-new wird derzeit wie "no" behandelt
 known_hosts; ein später geänderter Host-Key fällt damit nicht auf. Der Kommentar
 im Code behauptet das Gegenteil. Behoben wird das in acmesh-lyd0.2.
 
-Zweiter Befund derselben Prüfung: ein `User` aus ~/.ssh/config kommt nie an,
-weil applyDestination vorher immer einen Benutzer setzt. Dafür gibt es ein
-eigenes Ticket, acmesh-lyd0.5.
+Zweiter Befund derselben Prüfung: ein `User` aus ~/.ssh/config kam nie an,
+weil applyDestination vorher immer einen Benutzer setzte. Behoben in
+acmesh-lyd0.5: sshOptions hat jetzt ein Feld `userSet`, das nur bei echter Angabe
+durch -l, -o User oder user@host gesetzt wird; der Standardbenutzer kommt erst
+nach dem Lesen der Konfiguration. Bei scp setzt jeder Zielhost den Benutzer neu,
+damit kein Benutzer vom vorigen Host mitwandert. Belegt mit zwei Prüfungen in
+scripts/test-ssh.sh (Konfiguration gewinnt gegen den Standard, die
+Kommandozeile gewinnt gegen die Konfiguration) und vier Unit-Tests.
 
 ## scp
 

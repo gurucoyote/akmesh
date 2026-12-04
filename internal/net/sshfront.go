@@ -22,7 +22,11 @@ import (
 // sshOptions is what a command line can set. It exists so ssh and scp share the
 // same connection rules and the same config parsing.
 type sshOptions struct {
-	User        string
+	User string
+	// userSet is true when the command line named the user (-l, -o User or
+	// user@host). Only then does it win over User in ~/.ssh/config; a default
+	// user must not (acmesh-lyd0.5).
+	userSet     bool
 	Host        string
 	Port        string
 	Keys        []string
@@ -41,10 +45,14 @@ type sshOptions struct {
 // are honoured, and unknown keys are ignored on purpose: a hand-written config on
 // the machine it runs on should not make the tool refuse to start.
 type sshConfigKey struct {
-	Patterns  []string
-	HostName  string
-	Port      string
-	User      string
+	Patterns []string
+	HostName string
+	Port     string
+	User     string
+	// userSet is true when the command line named the user (-l, -o User or
+	// user@host). Only then does it win over User in ~/.ssh/config; a default
+	// user must not (acmesh-lyd0.5).
+	userSet   bool
 	Identity  []string
 	Strict    string
 	KnownFile string
@@ -273,6 +281,7 @@ func runSSH(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				return 255
 			}
 			opts.User = v
+			opts.userSet = true
 		case a == "-o":
 			v, ok := next("-o")
 			if !ok {
@@ -318,6 +327,7 @@ func runSSH(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		return 255
 	}
 	applyOverrides(&opts, overrides, stderr)
+	applyDefaultUser(&opts)
 
 	if opts.Verbose {
 		fmt.Fprintf(stderr, "ssh: %s@%s:%s\n", opts.User, opts.Host, opts.Port)
@@ -381,6 +391,7 @@ func applyDestination(opts *sshOptions, dest string) error {
 	dest = strings.TrimPrefix(dest, "ssh://")
 	if idx := strings.LastIndex(dest, "@"); idx >= 0 {
 		opts.User = dest[:idx]
+		opts.userSet = true
 		dest = dest[idx+1:]
 	}
 	host, port, err := net.SplitHostPort(dest)
@@ -393,15 +404,21 @@ func applyDestination(opts *sshOptions, dest string) error {
 	if opts.Host == "" {
 		return fmt.Errorf("no host given")
 	}
-	if opts.User == "" {
-		if u, err := user.Current(); err == nil {
-			opts.User = u.Username
-		}
-		if opts.User == "" {
-			opts.User = "root"
-		}
-	}
 	return nil
+}
+
+// applyDefaultUser fills the user only after the config file was read, so a
+// "User" there is not overwritten by the default (acmesh-lyd0.5).
+func applyDefaultUser(opts *sshOptions) {
+	if opts.User != "" {
+		return
+	}
+	if u, err := user.Current(); err == nil {
+		opts.User = u.Username
+	}
+	if opts.User == "" {
+		opts.User = "root"
+	}
 }
 
 // applyConfig fills what the command line left open from ~/.ssh/config.
@@ -417,7 +434,7 @@ func applyConfig(opts *sshOptions) error {
 	if block.Port != "" && opts.Port == "22" {
 		opts.Port = block.Port
 	}
-	if block.User != "" && opts.User == "" {
+	if block.User != "" && !opts.userSet {
 		opts.User = block.User
 	}
 	if len(opts.Keys) == 0 && len(block.Identity) > 0 {

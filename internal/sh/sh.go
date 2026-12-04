@@ -507,6 +507,20 @@ func interactiveLoop(r *interp.Runner, stdin io.Reader, out *switchWriter, stder
 	}
 }
 
+// holdStatus remembers $? and returns a function that puts it back. Building the
+// prompt runs printf and pwd in the session, and those leave their own status
+// behind; without this, `false` followed by `echo $?` printed 0 (measured
+// 04.12.2026, acmesh-1255).
+func holdStatus(r *interp.Runner, out *switchWriter) func() {
+	before := shellValue(r, out, `printf '%s' "$?"`)
+	return func() {
+		if before == "" {
+			return
+		}
+		_ = runSource(r, "(exit "+before+")", "<prompt-status>")
+	}
+}
+
 // shellValue runs a small command in the session and returns what it printed,
 // without letting the output reach the terminal.
 func shellValue(r *interp.Runner, out *switchWriter, src string) string {
@@ -535,6 +549,10 @@ func interruptedBySignal(err error) bool {
 // value is expanded by the shell itself, so a profile can use $USER or $PWD.
 // promptString2 is PS2, the prompt of a continued line (ash default "> ").
 func promptString2(r *interp.Runner, out *switchWriter) string {
+	// The prompt is built by running commands in the session, which would leave
+	// their own status in $? - a stopped or failed command would be reported as
+	// 0 on the next line. Hold the old status over the prompt and set it back.
+	defer holdStatus(r, out)()
 	var buf strings.Builder
 	prevOut := out.swap(&buf)
 	_ = runSource(r, `printf '%s' "$PS2"`, "<prompt>")
@@ -546,6 +564,7 @@ func promptString2(r *interp.Runner, out *switchWriter) string {
 }
 
 func promptString(r *interp.Runner, out *switchWriter) string {
+	defer holdStatus(r, out)()
 	var buf strings.Builder
 	prevOut := out.swap(&buf)
 	// printf writes to the buffer and reads no input, so the shell may keep the

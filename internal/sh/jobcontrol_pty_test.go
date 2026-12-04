@@ -213,10 +213,8 @@ func TestJobControlTakesTheTerminalBack(t *testing.T) {
 // TestJobControlCtrlZReturnsThePrompt: a foreground program stopped with Ctrl-Z
 // must give the prompt back instead of freezing the shell.
 //
-// Der Handler im Patch gibt dafuer 148 (128 plus SIGTSTP) zurueck; in der Shell
-// kommt bisher 0 an. Das ist offen (siehe Memo) und steht als Log hier, statt
-// als stiller Widerspruch. fg/bg gibt es noch nicht, der Job wird von Hand mit
-// kill -CONT fortgesetzt.
+// Der Status ist 148, also 128 plus SIGTSTP, wie bash es meldet. fg/bg gibt es
+// noch nicht; ein von Hand gesendetes kill -CONT setzt den Job fort.
 func TestJobControlCtrlZReturnsThePrompt(t *testing.T) {
 	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
 	if _, err := master.WriteString("sleep 30\n"); err != nil {
@@ -233,7 +231,26 @@ func TestJobControlCtrlZReturnsThePrompt(t *testing.T) {
 	}
 	status := rd.until(t, 5*time.Second, regexp.MustCompile(`STOP-STATUS-(\d+)`))
 	rd.until(t, 5*time.Second, regexp.MustCompile(`AFTER-STOP`))
-	t.Logf("Status nach dem Stop in der Shell: %s (Handler meldet 148)", status)
+	if status != "148" {
+		t.Fatalf("status after the stop is %s, want 148 (128 plus SIGTSTP)", status)
+	}
+}
+
+// TestStatusSurvivesThePrompt: the prompt is built by running printf and pwd in
+// the session, and those left $? at 0 - `false` followed by `echo $?` printed 0
+// on the next line (measured 04.12.2026).
+func TestStatusSurvivesThePrompt(t *testing.T) {
+	master, rd, _ := interactiveShell(t)
+	if _, err := master.WriteString("false\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := master.WriteString("echo STATUS-$?\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rd.until(t, 5*time.Second, regexp.MustCompile(`STATUS-(\d+)`)); got != "1" {
+		t.Fatalf("$? after false on the next line is %s, want 1", got)
+	}
 }
 
 // atoi parses the digits readFor returned.

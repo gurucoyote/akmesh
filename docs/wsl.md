@@ -240,3 +240,46 @@ Unser `sh` versteht `sh -l -c '...'`, aber nicht die zusammengezogene
 Schreibweise `sh -lc '...'`, die ash und bash annehmen. Aufgefallen beim
 Schreiben der Prüfung oben; dort steht jetzt die getrennte Form, damit die
 Prüfung das Image misst und nicht die Shell.
+
+## Die Befehle dafuer: wsl-init, wsl-list, wsl-default, wsl-delete
+
+Das Anlegen und Entfernen ist ein ausdruecklicher Befehl, nicht ein Nebeneffekt
+von narwal. Vier flache Namen statt eines "wsl" mit Unterbefehlen, weil jede andere
+Stelle im Binary auch ein Name mit eigenem Hilfetext ist:
+
+    akmesh wsl-list                          die registrierten Distributionen
+    akmesh wsl-init [--name akmesh] [--dir DIR] [--tar FILE]
+                    [--user akmesh] [--hostname NAME] [--version 2]
+                    [--no-interop] [--no-automount] [--systemd]
+    akmesh wsl-default [NAME]                welche ein blankes "wsl" startet
+    akmesh wsl-delete [--name akmesh] [--yes]
+
+wsl-init macht drei Schritte in dieser Reihenfolge: `wsl --import` mit dem Rootfs,
+dann `/bin/akmesh wslconf` als root *in* der neuen Distribution (Windows kann
+/etc/wsl.conf nicht schreiben, es liegt in der VHD), dann `wsl --terminate`, weil
+WSL die Datei erst beim naechsten Start liest. Ein vorhandener Name wird
+abgelehnt, ein `--version 1` ebenso: ohne echten Kernel gibt es keine Boxen.
+
+`wslconf` ist der Helfer, den wsl-init dort aufruft; von Hand braucht ihn niemand.
+
+## narwal unter Windows
+
+Ein Aufruf von narwal auf der Windows-Seite wird nicht portiert, sondern an
+`/bin/akmesh` in der Distribution durchgereicht: `wsl.exe -d <distro> -u root --
+/bin/akmesh narwal <args>`. argv geht unveraendert durch, die drei Stroeme werden
+geerbt, der Exit-Code ist der der Linux-Seite.
+
+- Welche Distribution: `AKMESH_WSL_DISTRO`, sonst eine registrierte `akmesh`,
+  sonst eine Meldung mit den gefundenen Namen. Keine stille Wahl.
+- Ohne passende Distribution fragt narwal in einem Terminal, ob eine angelegt
+  werden soll; ohne Terminal (Harness) nennt es `akmesh wsl-init` und endet mit 1.
+- Ist WSL auf der Maschine gar nicht vorhanden, steht das da und nicht "Box kaputt":
+  `wsl.exe is not available on this machine`.
+- Der Distribution fehlt `/bin/akmesh`? Dann ist sie nicht die akmesh-Distribution,
+  und der Aufruf endet mit 1, statt in ein fremdes System zu greifen.
+- Windows-Pfade in den Argumenten werden uebersetzt: `C:\x` wird `/mnt/c/x`,
+  `\\wsl.localhost\<distro>\x` wird `/x`. Ohne das zeigt ein Bind-Mount auf ein
+  leeres Verzeichnis.
+- `-it` (und `-t`) wird abgelehnt: wsl.exe gibt der Linux-Seite nur dann ein
+  Terminal, wenn der Aufrufer eine Konsole hat, und was narwal dort tut, ist nicht
+  gemessen. Die Meldung sagt das und nennt den Weg ueber `wsl -d <distro>`.

@@ -303,6 +303,19 @@ case "$BIN" in
 esac
 checkcode ln-missing-operand 2 "$(run ln >/dev/null 2>&1; echo $?)"
 checkcode ln-unknown-flag 2 "$(run ln -Z a b >/dev/null 2>&1; echo $?)"
+
+# wsl-*: the commands that manage the distribution akmesh is handed to. On
+# Windows they reach wsl.exe, here they must say so instead of failing obscurely
+# (acmesh-4uu2).
+if command -v wsl.exe >/dev/null 2>&1; then
+	checkcode wsl-list 0 "$(run wsl-list >/dev/null 2>&1; echo $?)"
+	check wsl-list-names "ja" "$(run wsl-list 2>/dev/null | grep -q '[A-Za-z]' && echo ja)"
+else
+	checkcode wsl-list-without-wsl 1 "$(run wsl-list >/dev/null 2>&1; echo $?)"
+	check wsl-list-message "ja" "$(run wsl-list 2>&1 | grep -q 'not available' && echo ja)"
+fi
+checkcode wsl-init-help 0 "$(run wsl-init --help >/dev/null 2>&1; echo $?)"
+checkcode wsl-delete-help 0 "$(run wsl-delete --help >/dev/null 2>&1; echo $?)"
 rm -rf cdir
 # cp und tar laufen in Go seit acmesh-qiz (internal/tools/files_test.go):
 #   -a, verschachtelt        -> TestCpArchiveCopiesTheTree

@@ -8560,3 +8560,21 @@ Reihenfolge der Datei, die erste, die den Namen kennt, gewinnt.
 - `go test ./...` gruen; Batterien Linux 555 Pruefungen 0 Fehler (`akmesh` 22.2 MiB,
   23322851 Bytes), Windows 404 Pruefungen 0 Fehler (`akmesh.exe` 20.1 MiB,
   21112832 Bytes).
+
+## WSL-Verwaltung und narwal-Durchreichen (04.12.2026, acmesh-4uu2)
+
+- `./akmesh wsl-list` auf diesem Rechner: vier Distributionen, Default-Stern bei
+  Ubuntu-24.04, `akmesh` dabei (Stopped, Version 2). Auch `./akmesh.exe wsl-list`
+  antwortet so; damit ist die UTF-16-Entschluesselung von wsl.exe belegt.
+- Batterie: Linux 559 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler;
+  `akmesh` 22.3 MiB (23355619 Bytes), `akmesh.exe` 20.2 MiB (21163008 Bytes).
+- Ein eigener Go-Test je Weg mit einem Stub statt wsl.exe, weil ein Test nicht auf
+  einem Windows-Host laufen kann: 7 in internal/wsl, 10 in internal/wslcmd, 5 in
+  internal/wslrun (Pfaduebersetzung, -it abgelehnt, keine Distribution ohne
+  Terminal, kein WSL, Distribution ohne /bin/akmesh).
+- Offen: die Abnahme am echten Ziel. `/bin/akmesh` in der vorhandenen Distribution
+  `akmesh` stammt vom 26.11. und kennt narwal nicht ("command is not present"),
+  also muss erst ein frisches Image importiert werden (scripts/make-wsl-image.sh,
+  dann wsl-init). Erst danach sind `narwal ps`, `pull` und ein Bind-Mount mit
+  C:-Pfad messbar.
+

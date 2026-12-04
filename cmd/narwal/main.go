@@ -1,7 +1,7 @@
 // Command narwal runs OCI images as short-lived boxes: pull, run, ps, stop.
 //
-// It is Linux only. The Windows build leaves the command out, the same way mount
-// and the namespace tools are left out there.
+// It runs Linux namespaces. On Windows the call is handed to the WSL distribution
+// that carries /bin/akmesh, because a box cannot run natively there.
 package main
 
 import (

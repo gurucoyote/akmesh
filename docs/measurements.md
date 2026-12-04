@@ -8516,3 +8516,7 @@ Zwei Pruefungen, die nur Linux fahren duerfen, mit Grund:
   zweites sofort mit 0 -> Status 0): mit der alten Regel rot (`exit 3, want 0`),
   mit der neuen gruen. `go test ./internal/akinit -count=20` gruen, auch neben dem
   schweren Bau.
+
+Batterien nach den zwei Testfixen (Commit d857d0e): Linux 547 Pruefungen,
+0 Fehler, `akmesh` 22.2 MiB (23318755 Bytes); Windows 399 Pruefungen, 0 Fehler,
+`akmesh.exe` 20.1 MiB (21109248 Bytes).

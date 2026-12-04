@@ -314,6 +314,51 @@ func TestJobControlBgThenFg(t *testing.T) {
 	}
 }
 
+// TestJobControlJobsListsStopped: jobs has to show the stopped program and its
+// state, which is what the interpreter's own list cannot do.
+func TestJobControlJobsListsStopped(t *testing.T) {
+	master, rd, _ := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	if _, err := master.WriteString("sleep 30\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := master.WriteString("\x1a"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`Stopped[^\n]*sleep 30`))
+	if _, err := master.WriteString("jobs\n"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`\[1\]\+\s+Stopped\s+sleep 30`))
+	if _, err := master.WriteString("bg\n"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`\[1\]\+ sleep 30 &`))
+	if _, err := master.WriteString("jobs\n"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`\[1\]\+\s+Running\s+sleep 30 &`))
+	// Clean up: bring it back and end it with Ctrl-C.
+	if _, err := master.WriteString("fg\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if _, err := master.WriteString("\x03"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	// The ended job must leave no entry behind. Only what comes after this point
+	// counts; the earlier jobs output carried the entry too.
+	before := len(rd.seen.String())
+	if _, err := master.WriteString("jobs; echo LISTE-ENDE\n"); err != nil {
+		t.Fatal(err)
+	}
+	rd.until(t, 5*time.Second, regexp.MustCompile(`LISTE-ENDE`))
+	if tail := rd.seen.String()[before:]; strings.Contains(tail, "[1]") {
+		t.Fatalf("a finished job stayed in the list: %q", tail)
+	}
+}
+
 // atoi parses the digits readFor returned.
 func atoi(t *testing.T, s string) int {
 	t.Helper()

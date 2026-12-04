@@ -16,7 +16,7 @@
 # Apply with scripts/apply-sh-fork.sh.
 --- a/interp/api.go
 +++ b/interp/api.go
-@@ -128,8 +128,24 @@
+@@ -128,8 +128,25 @@
  	// with no middleware, in which case background statements can expect it
  	// to report a started process via [Runner.reportBgStart].
  	execHandlerIsDefault bool
@@ -33,15 +33,16 @@
 +	// jobStart and jobDone report a started program and its end to the shell,
 +	// which hands the terminal over and takes it back.
 +	jobStart func(pid, pgid int, foreground bool, name string)
-+	jobDone  func(pgid int)
++	jobDone  func(pid int, stopped bool)
 +	jobStop  func(pid int, name string)
 +	jobResume func(name string, args []string) int
++	jobListHook func(args []string) int
 +
  	// openHandler is a function responsible for opening files. It must not be nil.
  	openHandler OpenHandlerFunc
  
  	// readDirHandler is a function responsible for reading directories during
-@@ -734,8 +750,53 @@
+@@ -734,8 +751,63 @@
  		return nil
  	}
  }
@@ -62,7 +63,7 @@
 +// JobHooks sets the functions the interpreter calls when an external program
 +// starts and when it ends. start receives the process id, its process group and
 +// whether it runs in the foreground; done receives the process group.
-+func JobHooks(start func(pid, pgid int, foreground bool, name string), done func(pgid int)) RunnerOption {
++func JobHooks(start func(pid, pgid int, foreground bool, name string), done func(pid int, stopped bool)) RunnerOption {
 +	return func(r *Runner) error {
 +		r.jobStart = start
 +		r.jobDone = done
@@ -91,11 +92,21 @@
 +	}
 +}
 +
++// JobListHook takes over the jobs builtin once job control is on, because the
++// shell knows the stopped jobs the interpreter never had in its list
++// (acmesh-1255).
++func JobListHook(list func(args []string) int) RunnerOption {
++	return func(r *Runner) error {
++		r.jobListHook = list
++		return nil
++	}
++}
++
  // CallHandler sets the call handler. See [CallHandlerFunc] for more info.
  func CallHandler(f CallHandlerFunc) RunnerOption {
  	return func(r *Runner) error {
  		r.callHandler = f
-@@ -1152,8 +1213,13 @@
+@@ -1152,8 +1224,14 @@
  		umask:                0o022,
  		callHandler:          r.callHandler,
  		execHandler:          r.execHandler,
@@ -105,11 +116,12 @@
 +		jobDone:              r.jobDone,
 +		jobStop:              r.jobStop,
 +		jobResume:            r.jobResume,
++		jobListHook:          r.jobListHook,
  		openHandler:          r.openHandler,
  		readDirHandler:       r.readDirHandler,
  		statHandler:          r.statHandler,
  		accessHandler:        r.accessHandler,
-@@ -1456,8 +1522,13 @@
+@@ -1456,8 +1534,14 @@
  		Params:               r.Params,
  		callHandler:          r.callHandler,
  		execHandler:          r.execHandler,
@@ -119,6 +131,7 @@
 +		jobDone:              r.jobDone,
 +		jobStop:              r.jobStop,
 +		jobResume:            r.jobResume,
++		jobListHook:          r.jobListHook,
  		openHandler:          r.openHandler,
  		readDirHandler:       r.readDirHandler,
  		statHandler:          r.statHandler,
@@ -176,7 +189,7 @@
 +				// (acmesh-1255).
 +				status, stopped, werr := waitJob(pid)
 +				if hc.runner.jobDone != nil {
-+					hc.runner.jobDone(pid)
++					hc.runner.jobDone(pid, stopped)
 +				}
 +				switch {
 +				case werr != nil:
@@ -196,7 +209,7 @@
 +			} else {
 +				err = cmd.Wait()
 +				if hc.runner.jobDone != nil {
-+					hc.runner.jobDone(pid)
++					hc.runner.jobDone(pid, false)
 +				}
 +			}
  		}
@@ -205,7 +218,16 @@
  		case *exec.ExitError:
 --- a/interp/builtin.go
 +++ b/interp/builtin.go
-@@ -208,8 +208,11 @@
+@@ -202,14 +202,20 @@
+ 		exit.code = 1
+ 	case "help":
+ 		return r.runHelp(args)
+ 	case "jobs":
++		if r.jobControl && r.jobListHook != nil {
++			return exitStatus{code: uint8(r.jobListHook(args))}
++		}
+ 		return r.jobsBuiltin(args)
+ 	case "kill":
  		return r.killBuiltin(args)
  	case "disown":
  		return r.disownBuiltin(args)

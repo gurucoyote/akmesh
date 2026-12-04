@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"sync"
 	"syscall"
@@ -82,14 +83,19 @@ func jobControlOptions(stdin io.Reader, stderr io.Writer) []interp.RunnerOption 
 	}
 	jobs := &jobTable{}
 	start := func(pid, pgid int, foreground bool, name string) {
-		jobs.add(pid, pgid, name)
+		jobs.add(pid, pgid, name, foreground)
 		if !foreground {
 			return
 		}
 		_ = setForegroundGroup(fd, pgid)
 	}
-	done := func(pgid int) {
+	done := func(pid int, stopped bool) {
 		_ = setForegroundGroup(fd, shellPgid)
+		if stopped {
+			jobs.markStopped(pid)
+			return
+		}
+		jobs.removeByPid(pid)
 	}
 	resume := func(name string, args []string) int {
 		j, err := jobs.lookup(args)
@@ -102,10 +108,12 @@ func jobControlOptions(stdin io.Reader, stderr io.Writer) []interp.RunnerOption 
 				fmt.Fprintf(stderr, "bg: %v\n", err)
 				return 1
 			}
+			jobs.setRunning(j, false)
 			fmt.Fprintf(stderr, "[%d]+ %s &\n", j.num, j.name)
 			return 0
 		}
 		// fg: the job gets the terminal back, runs on, and is waited for again.
+		jobs.setRunning(j, true)
 		fmt.Fprintf(stderr, "%s\n", j.name)
 		_ = setForegroundGroup(fd, j.pgid)
 		if err := unix.Kill(-j.pgid, unix.SIGCONT); err != nil {
@@ -133,20 +141,31 @@ func jobControlOptions(stdin io.Reader, stderr io.Writer) []interp.RunnerOption 
 			fmt.Fprintf(stderr, "[%d]+  Stopped                 %s\n", n, name)
 		}
 	}
+	list := func(args []string) int {
+		// The shell owns the list, so jobs shows stopped programs too - the
+		// interpreter never had those (acmesh-1255).
+		for _, line := range jobs.lines() {
+			fmt.Fprintln(stderr, line)
+		}
+		return 0
+	}
 	return []interp.RunnerOption{
 		interp.JobControl(true),
 		interp.JobHooks(start, done),
 		interp.JobStopHook(stop),
 		interp.JobResumeHook(resume),
+		interp.JobListHook(list),
 	}
 }
 
 // job is one program the shell started, as far as fg and bg need it.
 type job struct {
-	num  int
-	pid  int
-	pgid int
-	name string
+	num        int
+	pid        int
+	pgid       int
+	name       string
+	stopped    bool
+	foreground bool
 }
 
 // jobTable numbers the jobs the shell started and finds them again for fg and
@@ -158,7 +177,7 @@ type jobTable struct {
 	byPid map[int]*job
 }
 
-func (t *jobTable) add(pid, pgid int, name string) {
+func (t *jobTable) add(pid, pgid int, name string, foreground bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byPid == nil {
@@ -169,7 +188,7 @@ func (t *jobTable) add(pid, pgid int, name string) {
 		return
 	}
 	t.next++
-	j := &job{num: t.next, pid: pid, pgid: pgid, name: name}
+	j := &job{num: t.next, pid: pid, pgid: pgid, name: name, foreground: foreground}
 	t.byNum[j.num] = j
 	t.byPid[pid] = j
 }
@@ -182,6 +201,65 @@ func (t *jobTable) number(pid int) int {
 		return j.num
 	}
 	return 0
+}
+
+// markStopped notes the stop and returns the job number, or 0 when unknown.
+func (t *jobTable) markStopped(pid int) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	j, ok := t.byPid[pid]
+	if !ok {
+		return 0
+	}
+	j.stopped = true
+	return j.num
+}
+
+// setRunning puts the job back to running, in the foreground or behind.
+func (t *jobTable) setRunning(j *job, foreground bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	j.stopped = false
+	j.foreground = foreground
+}
+
+// lines renders the list the way bash prints it: number, marker, state, command.
+func (t *jobTable) lines() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	nums := make([]int, 0, len(t.byNum))
+	for n := range t.byNum {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	out := make([]string, 0, len(nums))
+	for i, n := range nums {
+		j := t.byNum[n]
+		marker := " "
+		switch i {
+		case len(nums) - 1:
+			marker = "+"
+		case len(nums) - 2:
+			marker = "-"
+		}
+		state, name := "Running", j.name
+		if j.stopped {
+			state = "Stopped"
+		} else if !j.foreground {
+			name += " &"
+		}
+		out = append(out, fmt.Sprintf("[%d]%s  %-24s%s", j.num, marker, state, name))
+	}
+	return out
+}
+
+func (t *jobTable) removeByPid(pid int) {
+	t.mu.Lock()
+	j, ok := t.byPid[pid]
+	t.mu.Unlock()
+	if ok {
+		t.remove(j)
+	}
 }
 
 func (t *jobTable) remove(j *job) {

@@ -358,3 +358,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 04.12.2026: Jobkontrolle Schritt 1 und 2 - mvdan-Patch sh-jobcontrol (Prozessgruppe je Programm, Meldung von Start und Ende), Shell uebergibt das Terminal nur als Sitzungsfuehrer am TTY (opt-in, weil Strg-Z fehlt); ENOTTY-Falle geloest: SIG_IGN um den ioctl statt Go-Signalhandler (acmesh-1255).
 04.12.2026: Strg-Z im jobControl-Zweig - waitJob mit WUNTRACED im Patch, Terminal geht vorher zurueck, Stop-Hook, Status 148 im Handler (in der Shell noch 0, offen); apply-sh-fork holt bei Rebase ein frisches Modul (acmesh-1255).
 04.12.2026: Prompt ueberschrieb $? (jetzt holdStatus), nach Strg-Z Status 148 und bash-gleiche Jobzeile; Batterien Linux 547/0, Windows 399/0 (acmesh-1255).
+04.12.2026: fg und bg laufen (JobResumeHook, Jobtabelle, Warten auf die Prozessgruppe); SIGINT-Falle von exec.CommandContext im jobControl-Zweig abgeschaltet (acmesh-1255).

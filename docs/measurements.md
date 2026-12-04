@@ -8765,3 +8765,39 @@ Batteriepruefungen sind ersetzt durch `narwal-pasta-port-angenommen`,
 (`none|host|boxnet|pasta`), `-p`, `--network`, das freie Subnetz bei
 `network create`, die Trennung der Netze und `--egress` bei `net-init`. Batterie:
 Linux 563 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler, help-audit sauber.
+
+## narwal build: Dockerfile-Kern (04.12.2026, acmesh-r6jt)
+
+Gebaut wird in einem Staging-Verzeichnis, das erst am Ende nach
+`images/<key>` wandert; ein Abbruch laesst kein halbes Image zurueck. Die
+Basis kommt aus dem Store oder wird gepullt. Jeder `RUN` laeuft in einer Box mit
+dem Build-Rootfs als unterer Schicht; was der Schritt in die obere Schicht
+schreibt, wird danach in das Rootfs gemischt (Whiteouts inklusive), weil die
+Overlay-Mounts im Namensraum des Kindes liegen und von aussen nicht lesbar sind.
+
+Gemessen mit `alpine:3.20` als Basis:
+
+- `narwal build -t bt2:1 --build-arg WHO=Martin .` mit ARG vor und nach FROM,
+  `COPY daten/ /daten/`, `ENTRYPOINT ["/bin/sh","-c"]`, `CMD ["ls /daten &&
+  echo hallo $WHO"]`, `EXPOSE 8080`, `USER nobody`, `LABEL`: Ausgabe
+  `Built bt2:1 (id 96f27f622d5e)`, `narwal run --rm bt2:1` gibt `daten` und
+  `hallo Martin`.
+- `RUN echo "gebaut am $(date +%Y)" > /app/stamp.txt` landet im Image; ein Lauf
+  des Images zeigt `gebaut am 2026` (vorher fehlte die Datei, weil die Box mit
+  `--rm` ihr Verzeichnis samt oberer Schicht wegraeumte - jetzt bleibt sie bis
+  zum Mischen liegen).
+- `narwal save testbuild:1 -o tb1.tar` schreibt 8098304 Bytes.
+- Fehlerfaelle, jeweils mit Zeilennummer: `RUN true` ohne FROM -> "must start
+  with FROM"; `FOO bar` -> "unknown instruction FOO"; zweites FROM -> "a second
+  FROM (multi-stage build) is not supported yet"; `COPY gibtsnicht /x` -> "no
+  such file in the build context".
+- Neu dazu: `narwal rmi IMAGE` (ohne das waere ein zweiter Bau derselben Marke
+  eine Sackgasse); es verweigert, solange eine Box das Image benutzt.
+
+Batterie: Linux 569 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler,
+`help-audit --check` sauber. Groessen: `akmesh` 22.4 MiB (23445731 Bytes),
+`akmesh.exe` 20.2 MiB (21173248 Bytes).
+
+Noch nicht: Cache (jeder Bau ist ein Vollbau), Multi-Stage, `ADD` mit URLs,
+`.dockerignore`, `HEALTHCHECK`, `SHELL`, `COPY --from`.
+

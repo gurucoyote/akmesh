@@ -276,6 +276,9 @@ var Texts = map[string]Entry{
 			"                        --net none|host|boxnet|pasta, --network, -p to\n" +
 			"                        publish a port,\n" +
 			"                        --hostname, --rootfs, --shell)\n" +
+			"  build [-t NAME] [-f FILE] [--net MODE] [CONTEXT]\n" +
+			"                        build an image from a Dockerfile\n" +
+			"  rmi IMAGE             remove an image from the store\n" +
 			"  exec [-i] NAME CMD    run a command inside a running box\n" +
 			"  start NAME            start a stopped box again from its spec\n" +
 			"  restart NAME          stop a running box and start it again\n" +

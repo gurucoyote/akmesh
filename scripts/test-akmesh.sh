@@ -436,6 +436,20 @@ case "$BIN" in
 	check narwal-pasta-port-angenommen "ja" "$(run narwal run --net pasta -p 18140:80 alpine true 2>&1 | grep -q 'does not work with --net pasta' && echo nein || echo ja)"
 	check narwal-help-nennt-pasta "ja" "$(run narwal run --help 2>&1 | grep -q 'boxnet|pasta' && echo ja)"
 	check narwal-help-nennt-publish "ja" "$(run narwal run --help 2>&1 | grep -q 'publish a port' && echo ja)"
+	# build: the parser refuses what it does not understand, and a Dockerfile
+	# without FROM is not a Dockerfile. The real build needs the alpine image in
+	# the store, so it only runs when that is there.
+	check narwal-build-hilfe "ja" "$(run narwal build --help 2>&1 | grep -q 'build \[-t NAME\]' && echo ja)"
+	checkcode narwal-build-ohne-from 1 "$(printf 'RUN true\n' >"$TMPDIR/akmesh-bat-no-from"; run narwal build -f "$TMPDIR/akmesh-bat-no-from" -t akmesh-bat:1 . >/dev/null 2>&1; echo $?)"
+	check narwal-build-unbekannt "ja" "$(printf 'FROM alpine\nFOO bar\n' >"$TMPDIR/akmesh-bat-unknown"; run narwal build -f "$TMPDIR/akmesh-bat-unknown" -t akmesh-bat:1 . 2>&1 | grep -q 'unknown instruction FOO' && echo ja)"
+	if run narwal images 2>/dev/null | grep -q '^alpine'; then
+		BATCTX="$TMPDIR/akmesh-bat-ctx"
+		rm -rf "$BATCTX"; mkdir -p "$BATCTX"
+		printf 'FROM alpine\nRUN echo gebaut > /marke.txt\nCMD ["cat","/marke.txt"]\n' >"$BATCTX/Dockerfile"
+		check narwal-build-baut "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -t akmesh-bat:built . >/dev/null 2>&1) && echo ja || echo nein)"
+		check narwal-build-laeuft "gebaut" "$(timeout 60 $BIN narwal run --rm akmesh-bat:built 2>/dev/null | tr -d '\r' | head -1)"
+		check narwal-build-rmi "ja" "$($BIN narwal rmi akmesh-bat:built >/dev/null 2>&1 && echo ja || echo nein)"
+	fi
 	# A detached run must return at once even when the caller pipes its output;
 	# a forwarder that kept the caller's stderr open made the pipeline hang
 	# (measured 04.12.2026).

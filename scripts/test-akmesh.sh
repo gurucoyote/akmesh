@@ -449,6 +449,11 @@ case "$BIN" in
 		check narwal-build-baut "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -t akmesh-bat:built . >/dev/null 2>&1) && echo ja || echo nein)"
 		check narwal-build-laeuft "gebaut" "$(timeout 60 $BIN narwal run --rm akmesh-bat:built 2>/dev/null | tr -d '\r' | head -1)"
 		check narwal-build-rmi "ja" "$($BIN narwal rmi akmesh-bat:built >/dev/null 2>&1 && echo ja || echo nein)"
+		# Multi-stage: the build stage disappears, COPY --from brings its file over.
+		printf 'FROM alpine AS bau\nRUN echo stufe > /marke.txt\nFROM alpine\nCOPY --from=bau /marke.txt /marke.txt\nCMD ["cat","/marke.txt"]\n' >"$BATCTX/Dockerfile.ms"
+		check narwal-build-multistage-baut "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.ms -t akmesh-bat:ms . >/dev/null 2>&1) && echo ja || echo nein)"
+		check narwal-build-multistage-laeuft "stufe" "$(timeout 60 $BIN narwal run --rm akmesh-bat:ms 2>/dev/null | tr -d '\r' | head -1)"
+		$BIN narwal rmi akmesh-bat:ms >/dev/null 2>&1
 	fi
 	# A detached run must return at once even when the caller pipes its output;
 	# a forwarder that kept the caller's stderr open made the pipeline hang

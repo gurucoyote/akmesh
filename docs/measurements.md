@@ -8801,3 +8801,33 @@ Batterie: Linux 569 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler,
 Noch nicht: Cache (jeder Bau ist ein Vollbau), Multi-Stage, `ADD` mit URLs,
 `.dockerignore`, `HEALTHCHECK`, `SHELL`, `COPY --from`.
 
+## narwal build: Multi-Stage (04.12.2026)
+
+Jede `FROM`-Zeile ist jetzt eine eigene Stufe mit eigenem Rootfs und eigener
+Bildkonfiguration. Nur die letzte Stufe wird ein Image; die frueheren existieren,
+damit `COPY --from=NAME` aus ihnen lesen kann, und ihr Staging-Verzeichnis wird am
+Ende entfernt. `FROM <stufe>` nimmt das Rootfs einer frueheren Stufe als Basis,
+`COPY --from=<bild>` liest aus einem Image im Store.
+
+Gemessen, `ms1:1` aus zwei Stufen:
+
+- `FROM alpine:3.20 AS bau` mit `WORKDIR /src` und einem `RUN`, das
+  `/out/nachricht.txt` und `/out/liste.txt` schreibt; danach `FROM alpine:3.20`
+  und `COPY --from=bau /out/ /app/` plus `COPY --from=alpine:3.20
+  /etc/alpine-release /app/version.txt`.
+- `narwal run --rm ms1:1` gibt `aus der Bau-Stufe`, dann `liste.txt` und
+  `nachricht.txt`, dann `3.20.10` - die Dateien der Bau-Stufe sind da, und die
+  zweite Copy-Quelle (ein Image, keine Stufe) auch.
+- Die Bau-Stufe ist nicht im Image: `ls /src` meldet "No such file or directory".
+- Ein Quellpfad mit Schraegstrich am Ende bedeutet "der Inhalt dieses
+  Verzeichnisses" wie bei docker: erst danach landeten die Dateien in `/app`
+  statt in `/app/out` (vorher gemessen, dann korrigiert).
+- `COPY --from=gibtsnicht` meldet "no stage named ... and no image of that name"
+  mit dem Pull-Fehler dahinter, statt still zu scheitern.
+
+Batterie: Linux 571 Pruefungen 0 Fehler (zwei neue fuer Multi-Stage), Windows
+408 Pruefungen 0 Fehler, `help-audit --check` sauber. Groessen: `akmesh` 22.4 MiB
+(23458019 Bytes), `akmesh.exe` 20.2 MiB (21173248 Bytes).
+
+Still offen: Cache, `ADD` mit URLs, `.dockerignore`, `HEALTHCHECK`, `SHELL`.
+

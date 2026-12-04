@@ -369,4 +369,5 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 04.12.2026: narwal-Netze instand gesetzt - der veroeffentlichte Port liefert wieder Daten (half-close statt Close im Weiterleiter), -d haengt in Pipes nicht mehr, eigene Netze bekommen ein freies Subnetz, werden als root gleich gebaut und sind per DROP-Paar getrennt; pasta bleibt bei -p abgelehnt.
 04.12.2026: pasta veroeffentlicht Ports - podman setzt --config-net, das fehlte bei uns; mit -a/-g bleibt die Host-Adresse draussen. Hilfe nennt jetzt alle Netze, -p, --network und --egress. Linux 563/0, Windows 408/0.
 04.12.2026: narwal build gebaut - Dockerfile-Kern mit FROM/ARG/ENV/RUN/COPY/WORKDIR/CMD/ENTRYPOINT/EXPOSE/USER/LABEL, RUN-Schritte im Build-Rootfs, obere Schicht danach eingemischt; dazu narwal rmi. Linux 569/0, Windows 408/0.
+04.12.2026: narwal build versteht Multi-Stage - jede FROM-Zeile eine Stufe, COPY --from aus Stufe oder Image, nur die letzte wird ein Image. Linux 571/0, Windows 408/0.
 

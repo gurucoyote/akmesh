@@ -8632,3 +8632,13 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
   Listener-Nachweis (BusyBox hat kein `ss`, `netstat` schon) wird das nicht als
   erledigt gezaehlt.
 
+## Batterien nach WSL und pasta (04.12.2026, acmesh-4uu2, acmesh-vapx)
+
+- Linux: 559 Pruefungen, 0 Fehler; `akmesh` 22.3 MiB (23376099 Bytes),
+  dynamisch gelinkt, gestrippt.
+- Windows: 408 Pruefungen, 0 Fehler; `akmesh.exe` 20.2 MiB (21166080 Bytes),
+  Windows PE, gestrippt.
+- `go test ./...` ohne Fehler; `scripts/help-audit.sh --check` sauber.
+- wsl-list wird in der Batterie nur geprueft, wenn `wsl.exe` im PATH liegt; auf
+  einem Linux ohne WSL wird stattdessen die Meldung "not available" geprueft.
+

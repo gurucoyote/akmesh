@@ -429,7 +429,7 @@ case "$BIN" in
 	# modes are the live contract from acmesh-f6iy, which is still open:
 	# until boxnet is built, anything but none/host is exit 2 with a sentence
 	# naming what is allowed.
-	check narwal-net-unsupported-msg "ja" "$(run narwal run --net quatsch alpine 2>&1 | grep -q 'none, host or boxnet' && echo ja)"
+	check narwal-net-unsupported-msg "ja" "$(run narwal run --net quatsch alpine 2>&1 | grep -q 'none, host, boxnet or pasta' && echo ja)"
 	checkcode narwal-net-unsupported 2 "$(run narwal run --net quatsch alpine >/dev/null 2>&1; echo $?)"
 	checkcode narwal-tag-noarg 2 "$(run narwal tag >/dev/null 2>&1; echo $?)"
 	checkcode narwal-inspect-noarg 2 "$(run narwal inspect >/dev/null 2>&1; echo $?)"

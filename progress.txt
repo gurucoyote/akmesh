@@ -365,3 +365,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 04.12.2026: akinit-Endstatus nach Startreihenfolge, kill-Test wartet auf den Zustand; Batterien Linux 547/0, Windows 399/0 (acmesh-mwnr, acmesh-twjt).
 04.12.2026: eigenes ln mit gebuendelten Kurzflags (-sf), u-root gibt den Namen ab; Batterien Linux 555/0, Windows 403/0 (acmesh-kf91).
 04.12.2026: apk fragt alle winget-Quellen der Reihe nach (acmesh-mdd8); Tickets 2mcb, v7a7, c474 geschlossen.
+04.12.2026: wsl-init, wsl-list, wsl-default, wsl-delete und wslconf gebaut, narwal auf Windows reicht an /bin/akmesh in der Distribution durch; am echten Ziel mit Test-Distribution abgenommen, Fehler am Ziel behoben (UTF-16-Ausgabe, Install-Verzeichnis, Exitcode). --net pasta laeuft mit ausgehendem Verkehr; Port-Weiterleitung und Lauf als normaler Benutzer sind offen.

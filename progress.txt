@@ -359,3 +359,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 04.12.2026: Strg-Z im jobControl-Zweig - waitJob mit WUNTRACED im Patch, Terminal geht vorher zurueck, Stop-Hook, Status 148 im Handler (in der Shell noch 0, offen); apply-sh-fork holt bei Rebase ein frisches Modul (acmesh-1255).
 04.12.2026: Prompt ueberschrieb $? (jetzt holdStatus), nach Strg-Z Status 148 und bash-gleiche Jobzeile; Batterien Linux 547/0, Windows 399/0 (acmesh-1255).
 04.12.2026: fg und bg laufen (JobResumeHook, Jobtabelle, Warten auf die Prozessgruppe); SIGINT-Falle von exec.CommandContext im jobControl-Zweig abgeschaltet (acmesh-1255).
+04.12.2026: jobs zeigt angehaltene Jobs; Batterien Linux 547/0, Windows 399/0 (acmesh-1255).

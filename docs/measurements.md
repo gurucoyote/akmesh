@@ -8382,3 +8382,12 @@ Im PTY-Test mit `AKMESH_JOB_CONTROL=1`: `sleep 30`, Strg-Z, `jobs` zeigt
 `[1]+  Stopped  sleep 30`; nach `bg` zeigt `jobs` `[1]+  Running  sleep 30 &`;
 nach Ende des Jobs ist die Liste leer (kein Eintrag bleibt stehen).
 (`TestJobControlJobsListsStopped`)
+
+## Batterien mit jobs (04.12.2026)
+
+Stand nach dem jobs-Einbau, Commit 829d487:
+
+- Linux: 547 Pruefungen, 0 Fehler; Shell-Block 9.0 MiB (9392355 Bytes).
+- Windows: 399 Pruefungen, 0 Fehler; Shell-Block 9.2 MiB (9640448 Bytes);
+  Meldungen `"hostname"/"id": executable file not found in $PATH` sind die
+  dokumentierten Windows-Luecken.

@@ -8646,3 +8646,23 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
 - Als root gestartet wechselt pasta sonst zu `nobody` und kann den Namespace
   nicht oeffnen ("Permission denied"); deshalb `--runas 0:0`, wenn der Aufrufer
   root ist. Ein Lauf als normaler Benutzer ist noch nicht gemessen.
+
+## pasta-Version gehoben: keine Aenderung am Port-Verhalten (04.12.2026, acmesh-vapx)
+
+- `apk upgrade passt`: `2025.06.11-r0` -> `2026.10.02-r0` (`pasta --version`:
+  `pasta 2026_10_02.cba3570`).
+- Mit der neuen Version dasselbe Bild: `-p 18160:8080`, Host-Listener vorhanden
+  (`:::18160`), `curl` bekommt keine Daten, der Dienst in der Box sieht keine
+  Verbindung. Auch mit `--config-net` (pasta kennt dann 10.0.2.15) keine Daten.
+- Gegenprobe "pasta verbindet auf den Host statt in die Box": auf dem Host
+  lauschte ein `nc` auf demselben Port 8080; auch von dort kam nichts an.
+- pasta im Standardmodus (ohne `--netns`) laesst sich auf diesem Host gar nicht
+  starten: als root wechselt es zu `nobody` und meldet "Failed to join network
+  namespace: Permission denied"; mit `--runas 0:0` scheitert es an
+  "Couldn't write to /proc/<pid>/uid_map: Operation not permitted".
+  `unshare -Ur true` funktioniert dagegen (Status 0), es liegt also an pasta,
+  nicht an fehlenden User-Namespaces.
+- Ergebnis: `-p` bleibt fuer `--net pasta` abgelehnt (Exit 2, Hinweis auf
+  `--net boxnet`); das eigene Netz 10.0.2.15/24 und der ausgehende Verkehr sind
+  unveraendert belegt.
+

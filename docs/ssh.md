@@ -31,6 +31,16 @@ Belegt:
     akmesh ssh -p 2222 -i key root@127.0.0.1 'test -f /etc/hostname' -> Exit 0
     echo x | akmesh ssh -p 2222 -i key root@127.0.0.1 'cat'         -> x
 
+## Sprungrechner
+
+`-J [user@]host[:port][,...]` und `-o ProxyJump=...` erreichen Ziele hinter einem
+Bastion, auch als Kette; `-o ProxyJump=none` hebt einen Eintrag aus
+~/.ssh/config auf. Der erste Hop wird direkt verbunden, jeder weitere und das Ziel
+ueber die Verbindung davor (`Dial` plus `NewClientConn`). Jeder Hop bekommt seinen
+eigenen Benutzer, aber dieselben Anmelde- und Host-Key-Regeln wie das Ziel, und
+sein Host-Key wird unter dem Namen des Hops geprueft. Scheitert es, nennt die
+Meldung den Hop (acmesh-lyd0.3). Nicht enthalten: ProxyCommand, ControlMaster.
+
 ## Abbruch
 
 Strg-C oder SIGTERM an `akmesh ssh` beendet das laufende Kommando auf der
@@ -46,6 +56,7 @@ Remote-Status der Prozessstatus (acmesh-lyd0.4).
     -i KEY          Schlüssel, mehrfach möglich
     -o Key=Value    Port, User, IdentityFile, StrictHostKeyChecking=no|accept-new,
                     UserKnownHostsFile, BatchMode, ConnectTimeout
+    -J [user@]host[:port][,...]  Sprungrechner, auch als Kette
     -F FILE         Konfigurationsdatei (Standard ~/.ssh/config)
     -t / -T         Terminal erzwingen / keins
     -v              ausführlich

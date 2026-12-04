@@ -90,6 +90,29 @@ check ssh-stdin "durchgereicht" "$(echo durchgereicht | r root@127.0.0.1 'cat' 2
 "$BIN" ssh -i clientkey -p "$PORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
 check ssh-untrusted-host "255" "$?"
 
+# ProxyJump: the target is reached through the sshd itself as a hop, also as a
+# chain, and an unknown hop names itself (acmesh-lyd0.3). The several addresses in
+# one -J value are comma separated, so the check reads them from a variable.
+JUMPONE="root@127.0.0.1:$PORT"
+JUMPTWO="$JUMPONE,$JUMPONE"
+check ssh-proxy-jump "durch den Sprung" "$("$BIN" ssh -o StrictHostKeyChecking=no -i clientkey -J "$JUMPONE" -p "$PORT" root@127.0.0.1 'echo durch den Sprung' </dev/null 2>&1 | tr -d '\r')"
+check ssh-proxy-jump-chain "durch zwei Spruenge" "$("$BIN" ssh -o StrictHostKeyChecking=no -i clientkey -J "$JUMPTWO" -p "$PORT" root@127.0.0.1 'echo durch zwei Spruenge' </dev/null 2>&1 | tr -d '\r')"
+"$BIN" ssh -o StrictHostKeyChecking=no -i clientkey -J "root@127.0.0.1:1" -p "$PORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
+check ssh-proxy-jump-dead-hop-status "255" "$?"
+DEADMSG=$("$BIN" ssh -o StrictHostKeyChecking=no -i clientkey -J "root@127.0.0.1:1" -p "$PORT" root@127.0.0.1 'true' </dev/null 2>&1 | tr -d '\r' | head -1)
+case "$DEADMSG" in
+*"jump host 127.0.0.1:1"*) check ssh-proxy-jump-names-hop "nennt den Hop" "nennt den Hop" ;;
+*) check ssh-proxy-jump-names-hop "jump host 127.0.0.1:1 in: $DEADMSG" "namenlos" ;;
+esac
+# -o ProxyJump=none must lift a config entry.
+cat > jumpcfg <<EOF
+Host gejumpt
+  HostName 127.0.0.1
+  Port $PORT
+  ProxyJump root@127.0.0.1:1
+EOF
+check ssh-proxy-jump-none "kein Sprung" "$("$BIN" ssh -o StrictHostKeyChecking=no -o ProxyJump=none -i clientkey -F jumpcfg gejumpt 'echo kein Sprung' </dev/null 2>&1 | tr -d '\r')"
+
 # Ctrl-C must end a hanging remote command and report 130, and no remote process
 # may be left behind (acmesh-lyd0.4). timeout(1) sends the signal for us.
 if command -v timeout >/dev/null 2>&1; then

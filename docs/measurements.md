@@ -8455,3 +8455,22 @@ Geprueft mit `scripts/test-ssh.sh ./akmesh` gegen einen echten sshd (29 checks,
   (`strings -a akmesh | grep -c 'ssh: terminated'` = 2).
 - `go test ./internal/net/`: ok.
 
+## ssh: ProxyJump (04.12.2026, acmesh-lyd0.3)
+
+`scripts/test-ssh.sh ./akmesh` gegen einen echten sshd, der als eigener Sprung
+dient: 34 checks, 0 failures. Neu:
+
+- `-J root@127.0.0.1:PORT` liefert die Ausgabe des Ziels ("durch den Sprung").
+- `-J hop,hop` (Kette aus zwei Hops) ebenso ("durch zwei Spruenge").
+- Toter Hop `127.0.0.1:1`: Status 255, erste Zeile nennt `jump host 127.0.0.1:1`.
+- `ProxyJump` im Host-Block plus `-o ProxyJump=none`: die Verbindung geht direkt
+  durch, der Eintrag ist aufgehoben.
+
+Falle beim Bauen (gemessen, behoben): die Zwischenverbindung darf nicht
+geschlossen werden, waehrend die naechste ueber sie laeuft - sonst
+`use of closed network connection`. Die Kette bleibt offen, geschlossen wird der
+aeusserste Client.
+
+Dazu `TestParseJumpChain` fuer die Formen (user@, Port, Kette, IPv6 in Klammern,
+`none`). `akmesh` Linux 22.2 MiB (23314659 Bytes), dynamisch gelinkt, gestrippt.
+

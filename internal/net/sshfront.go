@@ -46,6 +46,8 @@ type sshOptions struct {
 	Keys       []string
 	ConfigFile string
 	KnownHosts []string
+	// Jumps is the ProxyJump chain, in order; empty means a direct connection.
+	Jumps []jumpHop
 	// HostKeys is the StrictHostKeyChecking policy: strict by default,
 	// accept-new learns a host on first contact, insecure trusts blindly.
 	HostKeys    hostKeyPolicy
@@ -61,18 +63,15 @@ type sshOptions struct {
 // are honoured, and unknown keys are ignored on purpose: a hand-written config on
 // the machine it runs on should not make the tool refuse to start.
 type sshConfigKey struct {
-	Patterns []string
-	HostName string
-	Port     string
-	User     string
-	// userSet is true when the command line named the user (-l, -o User or
-	// user@host). Only then does it win over User in ~/.ssh/config; a default
-	// user must not (acmesh-lyd0.5).
-	userSet   bool
+	Patterns  []string
+	HostName  string
+	Port      string
+	User      string
 	Identity  []string
 	Strict    string
 	KnownFile string
 	Timeout   string
+	Proxy     string
 }
 
 func defaultSSHConfigPath() string {
@@ -121,6 +120,8 @@ func readSSHConfig(path string) []sshConfigKey {
 			current.User = value
 		case "identityfile":
 			current.Identity = append(current.Identity, value)
+		case "proxyjump":
+			current.Proxy = value
 		case "stricthostkeychecking":
 			current.Strict = strings.ToLower(value)
 		case "userknownhostsfile":
@@ -289,7 +290,12 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 		Timeout:         opts.ConnectTime,
 	}
 	addr := net.JoinHostPort(opts.Host, opts.Port)
-	client, err := ssh.Dial("tcp", addr, cfg)
+	var client *ssh.Client
+	if len(opts.Jumps) == 0 {
+		client, err = ssh.Dial("tcp", addr, cfg)
+	} else {
+		client, err = dialThrough(opts.Jumps, addr, cfg)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -297,6 +303,101 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 		fmt.Fprintf(stderr, "ssh: authenticated with %s\n", trace.winner())
 	}
 	return client, nil
+}
+
+// jumpHop is one ProxyJump step: [user@]host[:port].
+type jumpHop struct {
+	user string
+	host string
+	port string
+}
+
+func (h jumpHop) addr() string { return net.JoinHostPort(h.host, h.port) }
+
+// parseJumpChain reads -J or -o ProxyJump: comma-separated [user@]host[:port],
+// with IPv6 addresses in brackets. "none" clears the chain.
+func parseJumpChain(spec string) ([]jumpHop, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, nil
+	}
+	if strings.EqualFold(spec, "none") {
+		return nil, nil
+	}
+	var hops []jumpHop
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		hop := jumpHop{port: "22"}
+		if idx := strings.LastIndex(part, "@"); idx >= 0 {
+			hop.user = part[:idx]
+			part = part[idx+1:]
+		}
+		host, port, err := net.SplitHostPort(part)
+		if err == nil {
+			hop.host, hop.port = host, port
+		} else {
+			hop.host = strings.TrimSuffix(strings.TrimPrefix(part, "["), "]")
+		}
+		if hop.host == "" {
+			return nil, fmt.Errorf("ProxyJump: %q has no host", part)
+		}
+		hops = append(hops, hop)
+	}
+	return hops, nil
+}
+
+// dialThrough walks the ProxyJump chain: the first hop is dialled directly, every
+// later hop and the target itself through the connection before it. Each hop gets
+// its own user, but the same auth rules as the target, and its host key is checked
+// under the hop's own name (acmesh-lyd0.3).
+func dialThrough(hops []jumpHop, target string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	first := hops[0]
+	firstCfg := *cfg
+	if first.user != "" {
+		firstCfg.User = first.user
+	}
+	client, err := ssh.Dial("tcp", first.addr(), &firstCfg)
+	if err != nil {
+		return nil, fmt.Errorf("jump host %s: %v", first.addr(), err)
+	}
+	for _, hop := range hops[1:] {
+		next, err := dialNext(client, hop, hop.addr(), cfg)
+		if err != nil {
+			client.Close()
+			return nil, fmt.Errorf("jump host %s: %v", hop.addr(), err)
+		}
+		// The connection carries the next one, so it stays open; closing the
+		// outermost client at the end unwinds the whole chain.
+		client = next
+	}
+	next, err := dialNext(client, jumpHop{}, target, cfg)
+	if err != nil {
+		client.Close()
+		return nil, fmt.Errorf("through %s: %v", hops[len(hops)-1].addr(), err)
+	}
+	return next, nil
+}
+
+// dialNext opens the next connection through prev. A hop without a user keeps the
+// target's user; the address is what ssh hands to the host key check.
+func dialNext(prev *ssh.Client, hop jumpHop, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	raw, err := prev.Dial("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	nextCfg := *cfg
+	if hop.user != "" {
+		nextCfg.User = hop.user
+	}
+	conn, chans, reqs, err := ssh.NewClientConn(raw, addr, &nextCfg)
+	if err != nil {
+		raw.Close()
+		return nil, err
+	}
+	return ssh.NewClient(conn, chans, reqs), nil
 }
 
 // askPassword reads one password from the terminal.
@@ -432,6 +533,24 @@ func runSSH(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			opts.Keys = append(opts.Keys, v)
 		case strings.HasPrefix(a, "-i") && len(a) > 2:
 			opts.Keys = append(opts.Keys, a[2:])
+		case a == "-J":
+			v, ok := next("-J")
+			if !ok {
+				return 255
+			}
+			hops, err := parseJumpChain(v)
+			if err != nil {
+				fmt.Fprintf(stderr, "ssh: %v\n", err)
+				return 255
+			}
+			opts.Jumps = hops
+		case strings.HasPrefix(a, "-J") && len(a) > 2:
+			hops, err := parseJumpChain(a[2:])
+			if err != nil {
+				fmt.Fprintf(stderr, "ssh: %v\n", err)
+				return 255
+			}
+			opts.Jumps = hops
 		case a == "-F":
 			v, ok := next("-F")
 			if !ok {
@@ -661,6 +780,11 @@ func applyConfig(opts *sshOptions) error {
 	case "accept-new":
 		opts.HostKeys = hostKeyAcceptNew
 	}
+	if block.Proxy != "" && len(opts.Jumps) == 0 {
+		if hops, err := parseJumpChain(block.Proxy); err == nil {
+			opts.Jumps = hops
+		}
+	}
 	if block.KnownFile != "" && len(opts.KnownHosts) == 0 {
 		for item := range strings.FieldsSeq(block.KnownFile) {
 			if item == "/dev/null" {
@@ -697,6 +821,13 @@ func applyOverrides(opts *sshOptions, overrides map[string]string, stderr *os.Fi
 			default:
 				opts.HostKeys = hostKeyStrict
 			}
+		case "proxyjump":
+			hops, err := parseJumpChain(value)
+			if err != nil {
+				fmt.Fprintf(stderr, "ssh: %v\n", err)
+				continue
+			}
+			opts.Jumps = hops
 		case "userknownhostsfile":
 			for item := range strings.FieldsSeq(value) {
 				if item == "/dev/null" {

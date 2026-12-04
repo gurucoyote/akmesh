@@ -8627,6 +8627,8 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
   CAP_MKNOD und wurde still uebersprungen); jetzt wird in diesem Fall die
   Geraetedatei des Hosts gebunden. Gemessen: `ls -l /dev/null` zeigt das
   Zeichengeraet, `echo test > /dev/null` und ein Hintergrundbefehl laufen.
+- **-p mit pasta ist abgelehnt, nicht versprochen:** `narwal run --net pasta -p ...`
+  endet mit 2 und nennt `--net boxnet` als Weg. Grund: siehe naechster Punkt.
 - **Port-Weiterleitung, Stand:** der Host hat den Listener
   (`netstat -lnt`: `tcp 0 0 :::18096 ... LISTEN`), `curl -v` verbindet sich und
   schickt die Anfrage (`Connected ... > GET / HTTP/1.1`), und in der Box lauscht
@@ -8636,7 +8638,11 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
   Box in beide Richtungen), der Weg vom Host in die Box nicht: ein Server, der
   die Verbindung protokolliert, sah sie nie. `pasta --debug` zeigt beim
   Verbindungsversuch kein eingehendes Ereignis; `--freebind` hat daran nichts
-  geaendert. Der Byte-Weg gilt damit als offen, nicht als erledigt.
+  geaendert. Mit `--config-net` (dann kennt pasta die Zieladresse) kommt der
+  Verkehr ebenfalls nicht an, dafuer kopiert pasta die Host-Adresse in die Box,
+  und `--no-copy-addrs` ist als veraltet wirkungslos (gemessen: `eth2` traegt
+  danach `192.168.178.59/24` **und** `10.0.2.15/24`). Der Byte-Weg gilt damit als
+  offen, nicht als erledigt.
 - Als root gestartet wechselt pasta sonst zu `nobody` und kann den Namespace
   nicht oeffnen ("Permission denied"); deshalb `--runas 0:0`, wenn der Aufrufer
   root ist. Ein Lauf als normaler Benutzer ist noch nicht gemessen.

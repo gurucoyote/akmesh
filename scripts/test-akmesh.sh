@@ -431,6 +431,8 @@ case "$BIN" in
 	# naming what is allowed.
 	check narwal-net-unsupported-msg "ja" "$(run narwal run --net quatsch alpine 2>&1 | grep -q 'none, host, boxnet or pasta' && echo ja)"
 	checkcode narwal-net-unsupported 2 "$(run narwal run --net quatsch alpine >/dev/null 2>&1; echo $?)"
+	checkcode narwal-pasta-port-refused 2 "$(run narwal run --net pasta -p 18140:80 alpine true >/dev/null 2>&1; echo $?)"
+	check narwal-pasta-port-message "ja" "$(run narwal run --net pasta -p 18140:80 alpine true 2>&1 | grep -q 'does not work with --net pasta yet' && echo ja)"
 	checkcode narwal-tag-noarg 2 "$(run narwal tag >/dev/null 2>&1; echo $?)"
 	checkcode narwal-inspect-noarg 2 "$(run narwal inspect >/dev/null 2>&1; echo $?)"
 	checkcode narwal-start-noarg 2 "$(run narwal start >/dev/null 2>&1; echo $?)"

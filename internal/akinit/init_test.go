@@ -126,13 +126,29 @@ func TestRespawnRestarts(t *testing.T) {
 func TestNoZombies(t *testing.T) {
 	tab := writeTab(t, "::once:/bin/sh -c 'exit 0'\n::once:/bin/sh -c 'true'\n::once:/bin/sh -c 'exit 3'\n")
 	var out, errb bytes.Buffer
-	// The last service ended with 3, and init hands that back: with every
-	// service gone there is nothing else to report.
+	// The last service in the table ended with 3, and init hands that back: with
+	// every service gone there is nothing else to report. The rule is the start
+	// order, not the order in which the children happen to end, so this holds
+	// under load too (acmesh-mwnr).
 	if code := Run("init", []string{"-c", tab}, &out, &errb); code != 3 {
 		t.Fatalf("exit %d, want 3 (the last service), stderr %q", code, errb.String())
 	}
 	if z := zombiesOf(t); z != 0 {
 		t.Fatalf("%d zombies left after init returned", z)
+	}
+}
+
+// TestExitStatusFollowsStartOrder: when services end in a different order than
+// they were started, the last one in the table still decides init's status. Time
+// order is not a rule, and relying on it made TestNoZombies wobble
+// (acmesh-mwnr).
+func TestExitStatusFollowsStartOrder(t *testing.T) {
+	// The first service ends last in time with 3, the second one is started
+	// after it and ends with 0: 0 is the answer.
+	tab := writeTab(t, "::once:/bin/sh -c 'sleep 0.2; exit 3'\n::once:/bin/sh -c 'exit 0'\n")
+	var out, errb bytes.Buffer
+	if code := Run("init", []string{"-c", tab}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d, want 0 (the service started last), stderr %q", code, errb.String())
 	}
 }
 

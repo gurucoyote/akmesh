@@ -51,11 +51,17 @@ func TestKillEndsAProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("$! = %q, not a pid", lines[0])
 	}
-	// The killed process may be a zombie until its parent reaps it; accept
-	// both "gone" and "not running".
-	if alive(pid) {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-		t.Fatalf("pid %d is still running after kill", pid)
+	// The killed process may be a zombie until its parent reaps it; accept both
+	// "gone" and "not running". Under a loaded machine the signal takes a
+	// moment, so wait for the state change instead of assuming a fixed time has
+	// passed - that assumption was the wobble (acmesh-twjt).
+	deadline := time.Now().Add(5 * time.Second)
+	for alive(pid) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("pid %d is still running 5s after kill", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

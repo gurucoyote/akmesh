@@ -8498,3 +8498,21 @@ Zwei Pruefungen, die nur Linux fahren duerfen, mit Grund:
   Erster Lauf ohne den Sprung: drei Fehlschluesse, Status 1 statt 130/255 -
   genau dieser Grund.
 
+
+## Zwei wackelige Tests (04.12.2026, acmesh-twjt und acmesh-mwnr)
+
+- `TestKillEndsAProcess` prueft jetzt den Zustand statt eine Zeit anzunehmen:
+  die Schleife fragt `/proc/<pid>/stat` (Z gilt als tot) bis zu 5 Sekunden lang,
+  statt direkt nach `kill` zu urteilen. 20 Laeufe hintereinander gruen, waehrend
+  nebenher der Linux-Bau und `go test ./...` liefen.
+  Die alte Fassung liess sich hier auch unter sechs Besetzschleifen nicht
+  reproduzieren (10 Laeufe) - der Fehlschlag vom 03.12. kam aus dem vollen
+  parallelen `go test ./...`; deshalb ist der Fix am Code belegt (Zustandswechsel
+  statt Zeitfenster), nicht durch eine Wiederholung des Fehlers.
+- `TestNoZombies`: akinit gab den Status des zuletzt *geernteten* Kindes zurueck,
+  also eine Zeitreihenfolge. Jetzt entscheidet die Startreihenfolge: jedes Kind
+  traegt `seq`, `reapAll` merkt sich Status und Nummer des hoechsten `seq`.
+  Neuer Test `TestExitStatusFollowsStartOrder` (erstes Kind endet spaeter mit 3,
+  zweites sofort mit 0 -> Status 0): mit der alten Regel rot (`exit 3, want 0`),
+  mit der neuen gruen. `go test ./internal/akinit -count=20` gruen, auch neben dem
+  schweren Bau.

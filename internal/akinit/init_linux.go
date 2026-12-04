@@ -107,6 +107,9 @@ type child struct {
 	cmd   *exec.Cmd
 	pipes *supervise.Pipes
 	start time.Time
+	// seq is the start order; init's exit status belongs to the service that
+	// started last among those that ended (acmesh-mwnr).
+	seq int
 }
 
 // Runner is the init. The syscalls and the clock are fields so that the tests can
@@ -137,6 +140,13 @@ type Runner struct {
 	children  map[int]*child
 	fastFails map[string]int
 	stopping  bool
+	// seq numbers the starts, and exitSeq/exitCode remember which service ended
+	// last in start order. Services that end at the same moment are otherwise
+	// unordered, and init's status must not depend on the kernel's good will
+	// (acmesh-mwnr).
+	seq      int
+	exitSeq  int
+	exitCode int
 }
 
 // New returns a runner with the real syscalls and a 3 second grace.
@@ -180,6 +190,10 @@ func defaultSpawn(stdout, stderr io.Writer) func(entry) (*exec.Cmd, error) {
 
 // Run is the loop: sysinit, then the long-running services, then reap until
 // nothing is left or a signal ends it.
+// Run starts the services and returns when none is left (unless one respawns).
+// The status is the one of the service that started last among those that ended;
+// the time order in which children end is not a rule - three services that end at
+// once would otherwise decide it by accident (acmesh-mwnr).
 func (r *Runner) Run() int {
 	if os.Getpid() != 1 {
 		fmt.Fprintf(r.Stderr, "init: not PID 1 (pid %d); signals of children still arrive here, but orphans are adopted by whoever is PID 1\n", os.Getpid())
@@ -210,23 +224,23 @@ func (r *Runner) Run() int {
 		}
 	}
 
-	last := 0
 	for {
 		r.mu.Lock()
 		running := len(r.children)
 		wantRespawn := r.hasAction(respawn)
 		r.mu.Unlock()
 		if running == 0 && !wantRespawn {
-			return last
+			r.mu.Lock()
+			code := r.exitCode
+			r.mu.Unlock()
+			return code
 		}
 
 		select {
 		case sig := <-sigs:
 			switch sig {
 			case syscall.SIGCHLD:
-				if code, ok := r.reapAll(); ok {
-					last = code
-				}
+				r.reapAll()
 			default:
 				// PID 1 ignores SIGTERM by default; forwarding it is the
 				// whole point of this program in a container.
@@ -238,9 +252,7 @@ func (r *Runner) Run() int {
 			// a service whose start failed once must not end the loop, and it
 			// must not spin either.
 			r.sleep(20 * time.Millisecond)
-			if code, ok := r.reapAll(); ok {
-				last = code
-			}
+			r.reapAll()
 			r.ensureRespawn()
 		}
 	}
@@ -317,7 +329,8 @@ func (r *Runner) start(e entry) error {
 	// in the reap loop.
 	go pipes.Wait()
 	r.mu.Lock()
-	r.children[cmd.Process.Pid] = &child{pid: cmd.Process.Pid, ent: e, cmd: cmd, pipes: pipes, start: r.now()}
+	r.seq++
+	r.children[cmd.Process.Pid] = &child{pid: cmd.Process.Pid, ent: e, cmd: cmd, pipes: pipes, start: r.now(), seq: r.seq}
 	r.mu.Unlock()
 	return nil
 }
@@ -377,18 +390,29 @@ func (r *Runner) runAndWait(e entry) int {
 // reapAll collects every finished child without blocking and restarts the
 // respawn ones. It reports the last exit code it saw.
 func (r *Runner) reapAll() (int, bool) {
-	last, seen := 0, false
+	seen := false
 	for {
 		var status syscall.WaitStatus
 		pid, err := syscall.Wait4(-1, &status, syscall.WNOHANG, nil)
 		if err != nil || pid <= 0 {
-			return last, seen
+			r.mu.Lock()
+			code := r.exitCode
+			if !seen {
+				code = 0
+			}
+			r.mu.Unlock()
+			return code, seen
 		}
-		last, seen = exitCode(status), true
+		seen = true
 		r.mu.Lock()
 		c, known := r.children[pid]
 		delete(r.children, pid)
 		stopping := r.stopping
+		if known && c.seq > r.exitSeq {
+			// The service that started last decides the status, no matter in
+			// which order the kernel reports the endings.
+			r.exitSeq, r.exitCode = c.seq, exitCode(status)
+		}
 		r.mu.Unlock()
 		if !known {
 			// An adopted orphan: reaping it is the duty, nothing to restart.

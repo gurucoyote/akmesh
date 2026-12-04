@@ -8613,34 +8613,24 @@ Drei Fehler, die erst am echten Ziel sichtbar wurden (alle behoben):
 
 Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
 
-- `narwal run --rm --net pasta alpine wget -qO- http://example.com` gibt die
-  Seite: DNS ueber `--dns-forward 10.0.2.3` und ausgehender Verkehr laufen.
-- `ip rule` ist vor und nach einem Lauf gleich; pasta braucht keine Regel und
-  keinen Root. Der Kindprozess startet als `pasta --netns /proc/<pid>/ns/net
-  --config-net --dns-forward 10.0.2.3 --runas 0:0`; die Befehlszeile steht in
-  `pasta.log` der Box, die PID in `pasta.pid`, `narwal stop` beendet sie mit.
-- Ohne `--config-net` hat die Box nur `lo` (gemessen: keine Adresse, kein Weg
-  nach draussen). Mit `--config-net` uebernimmt sie Adresse und Namen der
-  Host-Schnittstelle (gesehen: `eth2 192.168.178.59/24`) - das ist fuer ein
-  privates 10.0.2.x falsch und noch offen.
-- Root-Verhalten: als root gestartet wechselt pasta sonst zu `nobody` und kann
-  den Namespace nicht oeffnen ("Permission denied"); deshalb `--runas 0:0`, wenn
-  der Aufrufer root ist. Ein Lauf als normaler Benutzer ist noch nicht gemessen.
-- **Port-Weiterleitung ist nicht belegt.** `-p 18090:8080` mit einem `nc` in der
-  Box ergab keinen Listener auf dem Host. Ob die Spezifikation, die Reihenfolge
-  der Flags oder das Fehlen von `--tcp-ns` die Ursache ist, ist offen; ohne
-  Listener-Nachweis (BusyBox hat kein `ss`, `netstat` schon) wird das nicht als
-  erledigt gezaehlt.
-
-## Batterien nach WSL und pasta (04.12.2026, acmesh-4uu2, acmesh-vapx)
-
-- Linux: 559 Pruefungen, 0 Fehler; `akmesh` 22.3 MiB (23380195 Bytes),
-  dynamisch gelinkt, gestrippt.
-- Windows: 408 Pruefungen, 0 Fehler; `akmesh.exe` 20.2 MiB (21171712 Bytes),
-  Windows PE, gestrippt.
-- Die fuenf WSL-Namen stehen in der Befehlstabelle (internal/tools) und in der
-  Hilfetabelle; ohne den Eintrag faellt TestCommandTableMatchesEntryPoints um
-  ("cmd/wsl-default exists but the table has no ...").
-- `go test ./...` ohne Fehler; `scripts/help-audit.sh --check` sauber.
-- wsl-list wird in der Batterie nur geprueft, wenn `wsl.exe` im PATH liegt; auf
-  einem Linux ohne WSL wird stattdessen die Meldung "not available" geprueft.
+- Aufruf der Box: `pasta --netns /proc/<pid>/ns/net --dns-forward 10.0.2.3
+  --runas 0:0 -t <host>:<box>`. Die Befehlszeile steht in `pasta.log` der Box, die
+  PID in `pasta.pid`, `narwal stop` beendet sie mit; `ip rule` ist vor und nach
+  einem Lauf gleich, pasta braucht keine Regel und keinen Root.
+- **Eigenes Netz statt Host-Adressen:** `--config-net` kopiert Adresse und Namen
+  der Host-Schnittstelle in die Box (gesehen: `eth2 192.168.178.59/24`). Deshalb
+  konfiguriert die Box ihre Seite selbst (`configurePastaNet`, netlink): sie
+  wartet auf die von pasta angelegte Schnittstelle und gibt ihr `10.0.2.15/24`
+  mit Standardroute ueber `10.0.2.2`. Gemessen: `ip -o a` zeigt
+  `2: eth2 inet 10.0.2.15/24`, danach `wget http://example.com` liefert die Seite.
+- **Port-Weiterleitung, Stand:** der Host hat den Listener
+  (`netstat -lnt`: `tcp 0 0 :::18096 ... LISTEN`), `curl -v` verbindet sich und
+  schickt die Anfrage (`Connected ... > GET / HTTP/1.1`), und in der Box lauscht
+  der Dienst (`:::8080`). Ein Austausch von Nutzdaten ist **nicht belegt**: die
+  Versuche mit BusyBox `nc -e`/`nc -l` in der Box lieferten keine Antwort, unter
+  anderem weil der Box `/dev/null` fehlt ("can't open /dev/null"), was `sh -c`
+  mit Hintergrundprozess schon scheitern laesst. Der Byte-Weg gilt damit als
+  offen, nicht als kaputt.
+- Als root gestartet wechselt pasta sonst zu `nobody` und kann den Namespace
+  nicht oeffnen ("Permission denied"); deshalb `--runas 0:0`, wenn der Aufrufer
+  root ist. Ein Lauf als normaler Benutzer ist noch nicht gemessen.

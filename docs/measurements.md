@@ -8287,3 +8287,40 @@ und erwartet `Running`; sh-job-kill prueft danach `wait %1` auf 143
 kann. Die erste Fassung mit `sleep 30 &` war unter Windows irrefuehrend, dort
 gibt es kein sleep. help-audit: sauber, nur die dokumentierte u-root-Luecke.
 test-ssh: 18 Pruefungen, 0 Fehler. go test ./... gruen.
+
+## Jobkontrolle, erster Schritt: Prozessgruppe und Terminal (04.12.2026, acmesh-1255)
+
+Vorbedingung, gemessen:
+
+- Ohne Terminal (Pipe): `pid=1589545 ppid=1589544 pgrp=sess=1589544 tty=0`, die
+  Shell ist kein Sitzungsfuehrer.
+- Unter einem PTY, in dem das Kind `setsid` macht (pty.fork, tmux, expect):
+  `pid=pgrp=sess=1589648 tty=34820`; bash unter demselben PTY genauso.
+- `internal/login` ruft nirgends `Setsid`/`TIOCSCTTY`; ein getty gibt es in der
+  Befehlsliste nicht.
+
+Verhalten am PTY (Test in internal/sh, gleiche Pruefung vor und nach dem Patch):
+
+    ohne Patch: the terminal's foreground group is the shell's own group 1590718
+    mit Patch:  Uebergabe an die Gruppe des Programms, danach Rueckgabe an die Shell
+
+Die Uebergabe ist noch opt-in (`AKMESH_JOB_CONTROL=1`), weil Strg-Z fehlt: ein
+angehaltenes Programm endet nie und os/exec meldet keinen Stop.
+
+Zwei Messungen, die den Weg bestimmt haben:
+
+- `unix.IoctlSetInt(fd, TIOCSPGRP, pgid)` antwortet ENOTTY; derselbe Aufruf als
+  roher `syscall.Syscall(SYS_IOCTL, ...)` mit `int32` wirkt. x/sys hat fuer Linux
+  kein `Tcsetpgrp`.
+- Die Rueckgabe aus der Hintergrundgruppe scheitert mit ENOTTY, solange ein
+  Go-Signalhandler fuer SIGTTOU installiert ist (`signal.Notify`); mit
+  `signal.Ignore(SIGTTOU)` um den Aufruf gelingt sie (so macht es bash).
+  Probe mit derselben Gruppe, die das TTY schon hatte: ebenfalls ENOTTY, also
+  kein Zielwert-Problem; TIOCGPGRP auf demselben Deskriptor fehlerfrei;
+  `/proc/self/stat` Feld 7 = 34820 (steuerndes Terminal), sess == pid.
+
+Weitere Falle: neue Dateien im Modulcache sieht `go list` nicht, auch wenn `ls`
+sie zeigt - die Helfer des Patches sitzen deshalb in `os_unix.go`,
+`os_windows.go`, `os_other.go`. Und: die beiden Ziele nie parallel bauen, beide
+Builds benutzen git im gepinnten u-root-Checkout ("Another git process seems to
+be running").

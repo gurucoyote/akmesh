@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestShellHelperProcess is not a test: it lets the pty test run a real shell in
+// TestShellHelperProcess is not a test: it lets the pty tests run a real shell in
 // a child process, with the same binary, so that the terminal and the session
 // belong to that child.
 func TestShellHelperProcess(t *testing.T) {
@@ -67,13 +67,12 @@ func fgPgid(t *testing.T, master *os.File) int {
 	return pg
 }
 
-// TestJobControlForegroundOwnsTheTerminal is step 1 of acmesh-1255: a program
-// started in the foreground has to run in its own process group, and that group
-// has to hold the terminal while it runs. Without both, a Ctrl-C reaches the
-// shell instead of the program.
-func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
+// interactiveShell starts the shell under a pty as the leader of its own
+// session, asks it for its pid and returns the master side and that pid.
+func interactiveShell(t *testing.T, extraEnv ...string) (*os.File, int) {
+	t.Helper()
 	master, slavePath := ptyPair(t)
-	defer master.Close()
+	t.Cleanup(func() { master.Close() })
 
 	slave, err := os.OpenFile(slavePath, os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -81,16 +80,17 @@ func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
 	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestShellHelperProcess", "--", "-i")
-	cmd.Env = append(os.Environ(), "AKMESH_SHELL_HELPER=1")
+	cmd.Env = append(append(os.Environ(), "AKMESH_SHELL_HELPER=1"), extraEnv...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err := cmd.Start(); err != nil {
+		slave.Close()
 		t.Fatalf("start helper: %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-	}()
+	})
 	slave.Close()
 
 	if _, err := master.WriteString("echo SHELL $$\n"); err != nil {
@@ -99,18 +99,65 @@ func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
 	// The terminal echoes the typed line too, and it carries "$$" literally;
 	// only the answer has digits after the marker.
 	re := regexp.MustCompile(`SHELL (\d+)`)
-	shellPid := atoi(t, readFor(t, master, 3*time.Second, re))
+	return master, atoi(t, readFor(t, master, 5*time.Second, re))
+}
 
+// startForeground starts sleep in the foreground of the interactive shell.
+func startForeground(t *testing.T, master *os.File) {
+	t.Helper()
 	if _, err := master.WriteString("sleep 30\n"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(700 * time.Millisecond)
+}
+
+// TestJobControlForegroundOwnsTheTerminal is step 1 of acmesh-1255: with job
+// control on, a program started in the foreground runs in its own process group
+// and that group holds the terminal. Without both, a Ctrl-C reaches the shell
+// instead of the program.
+func TestJobControlForegroundOwnsTheTerminal(t *testing.T) {
+	master, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	startForeground(t, master)
 	pg := fgPgid(t, master)
 	if pg == shellPid {
 		t.Fatalf("the terminal's foreground group is the shell's own group %d: a Ctrl-C would hit the shell", pg)
 	}
 	if pg <= 0 {
 		t.Fatalf("foreground group %d is not a process group", pg)
+	}
+}
+
+// TestJobControlStaysOffByDefault pins the safe default: as long as a stopped
+// program cannot be reported (Ctrl-Z), the shell keeps the terminal, so a shell
+// used today behaves as it did (acmesh-1255).
+func TestJobControlStaysOffByDefault(t *testing.T) {
+	master, shellPid := interactiveShell(t)
+	startForeground(t, master)
+	if pg := fgPgid(t, master); pg != shellPid {
+		t.Fatalf("foreground group is %d, want the shell's own group %d: job control must stay off", pg, shellPid)
+	}
+}
+
+// TestJobControlTakesTheTerminalBack: after the foreground program ends, the
+// shell has to hold the terminal again, otherwise the shell itself could not read
+// the next line (acmesh-1255).
+func TestJobControlTakesTheTerminalBack(t *testing.T) {
+	// Measured 04.12.2026: the take-back ioctl answers ENOTTY while the shell is
+	// in the background group, even though it leads the session and holds the
+	// controlling terminal (tty_nr in /proc/self/stat, /dev/tty both checked).
+	// The handover therefore stays opt-in; this test says what still fails
+	// instead of pretending it works (acmesh-1255).
+	master, shellPid := interactiveShell(t, "AKMESH_JOB_CONTROL=1")
+	if _, err := master.WriteString("sleep 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if pg := fgPgid(t, master); pg == shellPid {
+		t.Fatalf("the program never took the terminal (group %d)", pg)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if pg := fgPgid(t, master); pg != shellPid {
+		t.Fatalf("after the program ended the terminal is still with group %d, want %d", pg, shellPid)
 	}
 }
 

@@ -41,10 +41,19 @@ func jobControlTerminal(stdin io.Reader) (fd, shellPgid int, ok bool) {
 
 // setForegroundGroup makes pgid the terminal's foreground process group.
 //
-// It is a raw ioctl on purpose: golang.org/x/sys has no Tcsetpgrp for Linux, and
-// unix.IoctlSetInt answers TIOCSPGRP with ENOTTY although the very same request
-// works as a raw call (measured 03.12.2026, acmesh-1255).
+// Two things here were measured, not guessed (acmesh-1255):
+//   - golang.org/x/sys has no Tcsetpgrp for Linux, and unix.IoctlSetInt answers
+//     TIOCSPGRP with ENOTTY although the same request works as a raw call;
+//   - taking the terminal back from a background program fails with ENOTTY while
+//     a Go signal handler for SIGTTOU is installed. With SIG_IGN around the call
+//   - what bash does - it succeeds.
+//
+// SIG_IGN is inheritable, so it stands only for the duration of this call: no
+// child is started in that window, and a child that inherited it would swallow
+// the stop it should get.
 func setForegroundGroup(fd, pgid int) error {
+	signal.Ignore(syscall.SIGTTOU)
+	defer signal.Reset(syscall.SIGTTOU)
 	v := int32(pgid)
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCSPGRP), uintptr(unsafe.Pointer(&v)))
 	if errno != 0 {
@@ -57,6 +66,13 @@ func setForegroundGroup(fd, pgid int) error {
 // hands the terminal to the foreground one, the way a shell must for Ctrl-C to
 // reach the program and not the shell. Returns nil where that cannot hold.
 func jobControlOptions(stdin io.Reader) []interp.RunnerOption {
+	// Not on by default yet: a program stopped with Ctrl-Z never ends, and Go's
+	// os/exec cannot be told to report a stop, so the shell would wait for an
+	// exit that does not come. Until the stop is handled (step 4 of
+	// acmesh-1255) the handover is opt-in, and the default stays as it was.
+	if os.Getenv("AKMESH_JOB_CONTROL") != "1" {
+		return nil
+	}
 	fd, shellPgid, ok := jobControlTerminal(stdin)
 	if !ok {
 		return nil

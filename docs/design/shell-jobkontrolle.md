@@ -206,3 +206,61 @@ Schritte in dieser Reihenfolge, jeder mit Beleg:
 Abbruchkriterium unveraendert: bekommt ein Vordergrundprogramm das Terminal nicht
 zuverlaessig, wird nicht weitergebaut, sondern die Grenze in
 docs/design/akmesh.md festgehalten.
+
+## Stand nach dem ersten Bauschritt (04.12.2026)
+
+Erledigt: Schritt 1 und 2 der Schrittfolge oben.
+
+- Patch `sh-jobcontrol.patch`: RunnerOption `JobControl` und `JobHooks`, im
+  Default-ExecHandler `SysProcAttr{Setpgid}`, Meldung von Start und Ende samt
+  Gruppe. Die Helfer sitzen in `os_unix.go`, `os_windows.go`, `os_other.go`,
+  nicht in neuen Dateien (siehe Falle unten). Der Hintergrund-Fall ist markiert
+  (`r2.background`), damit ein Hintergrundjob das Terminal nicht bekommt.
+- `internal/sh/jobcontrol_unix.go`: uebergibt das Terminal nur, wenn stdin ein
+  TTY ist und der Prozess die Sitzung fuehrt; `SIGTTOU` wird per Go-Handler
+  abgefangen (nicht `SIG_IGN`, das wuerde an Kinder vererbt).
+- Test `TestJobControlForegroundOwnsTheTerminal` unter einem echten PTY:
+  vorher "the terminal's foreground group is the shell's own group 1590718",
+  jetzt gruen. Ein zweiter Test `TestJobControlStaysOffByDefault` haelt fest,
+  dass die Uebergabe ohne `AKMESH_JOB_CONTROL=1` aus bleibt.
+- Absichtlich noch nicht Standard: ein mit Strg-Z angehaltenes Programm endet
+  nie, und Go's os/exec kann nicht melden, dass es angehalten wurde - die Shell
+  wartete also auf ein Ende, das nicht kommt. Erst mit der Anhalte-Behandlung
+  (Schritt 4) wird die Uebergabe zum Standard.
+
+Fallen, die Zeit gekostet haben:
+
+- Neue Dateien im Modulcache (`/root/go/pkg/mod/...`) sieht `go list` nicht,
+  auch wenn `ls` sie zeigt; bestehende Aenderungen wirken. Also keine neuen
+  Dateien in den Patch, sondern Funktionen in vorhandene Dateien mit passendem
+  Build-Tag.
+- `unix.IoctlSetInt(fd, TIOCSPGRP, pgid)` antwortet mit ENOTTY ("inappropriate
+  ioctl for device"), derselbe Aufruf als roher `syscall.Syscall(SYS_IOCTL, ...)`
+  mit `int32` funktioniert. `golang.org/x/sys` hat fuer Linux kein `Tcsetpgrp`.
+- Die Runner-Kopien (subshell) muessen die neuen Felder mitkopieren, sonst
+  kommt der Hook im Kind nie an.
+
+Offen: Strg-Z mit Anhalten, Stopped-Zustand in der Jobliste, fg/bg darauf.
+
+## Die Rueckgabe: erst ENOTTY, dann geloest (04.12.2026)
+
+Symptom: Die Uebergabe an das Vordergrundprogramm wirkte, die Rueckgabe an die
+Shell scheiterte mit ENOTTY - auch fuer den rohen ioctl, auch ueber ein frisch
+geoeffnetes /dev/tty, obwohl `/proc/self/stat` ein steuerndes Terminal zeigte
+(tty_nr 34820) und der Prozess die Sitzung fuehrte (sess == pid). TIOCGPGRP auf
+demselben Deskriptor antwortete fehlerfrei.
+
+Ursache: der Go-Signalhandler. Solange `signal.Notify(SIGTTOU)` installiert war,
+antwortete der Kernel auf TIOCSPGRP aus der Hintergrundgruppe mit ENOTTY. Mit
+`signal.Ignore(SIGTTOU)` unmittelbar um den Aufruf - so macht es bash - gelingt
+dieselbe Uebergabe. SIG_IGN wird vererbt, deshalb steht es nur fuer die Dauer
+des Aufrufs; in diesem Fenster startet kein Kind.
+
+Belege: `TestJobControlForegroundOwnsTheTerminal` (Uebergabe),
+`TestJobControlTakesTheTerminalBack` (Rueckgabe nach Programmende),
+`TestJobControlStaysOffByDefault` (sicherer Standard).
+
+Weiterhin offen und der Grund, warum die Uebergabe opt-in bleibt: Strg-Z. Ein
+angehaltenes Programm endet nie, und `os/exec` kann einen Stop nicht melden; die
+Shell wartete also auf ein Ende, das nicht kommt. Das braucht einen eigenen
+Wartezyklus (wait4 mit WUNTRACED) - naechster Schritt.

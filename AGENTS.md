@@ -53,6 +53,9 @@ are English; documents meant for Martin are German.
   "akmesh" in the pinned checkout and rebuilds `makebb` when it still embeds the
   old text (go:embed). It fails instead of shipping the old wording.
 - Build artifacts (`akmesh`, `akmesh.exe`, `.cache/`, `.gopath/`) stay untracked.
+- Run the two targets one after the other, never in parallel: both builds touch
+  the pinned u-root checkout (the dispatcher rename) and use git there, so a
+  parallel run fails with "Another git process seems to be running".
 - A profile can drop a whole block of the command list by its id instead of
   naming every command: `exclude-group services` in `scripts/profiles/<name>.txt`.
   The names come from the one table in `internal/cmdlist`

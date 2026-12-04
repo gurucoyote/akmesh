@@ -8403,3 +8403,7 @@ Skript `/root/.hermes/cache/scratch/jc_probe.py`:
   Jobliste leer.
 - `AKMESH_JOB_CONTROL=0`: keine Stop-Zeile, `jobs` leer, `bg` ohne Wirkung -
   das alte Verhalten.
+
+Batterien zum Umschalt-Commit ffc4162: Linux 547 Pruefungen, 0 Fehler
+(Shell-Block 9.0 MiB, 9392355 Bytes); Windows 399 Pruefungen, 0 Fehler
+(Shell-Block 9.2 MiB, 9640448 Bytes).

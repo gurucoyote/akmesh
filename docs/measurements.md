@@ -8440,3 +8440,18 @@ Batterien zum Umschalt-Commit ffc4162: Linux 547 Pruefungen, 0 Fehler
   `FAIL ssh-accept-new-one-line  want: 1  got: 0` (und dieselbe Zeile noch einmal
   nach dem zweiten Kontakt) - das alte Binary schrieb nichts, wie im Ticket beschrieben.
 - `akmesh` Linux 22.2 MiB (23294179 Bytes), dynamisch gelinkt, gestrippt.
+
+## ssh: Abbruch laufender Kommandos (04.12.2026, acmesh-lyd0.4)
+
+Geprueft mit `scripts/test-ssh.sh ./akmesh` gegen einen echten sshd (29 checks,
+0 failures), neu vier Pruefungen:
+
+- `timeout -s INT 2 akmesh ssh ... 'sleep 300; echo spaet'` -> Status 130,
+  danach laeuft auf dem Ziel kein `sleep 300` mehr (`pgrep -fc` = 0).
+- Remote ignoriert SIGTERM (`trap "" TERM; sleep 300`): nach der Frist von 5
+  Sekunden SIGKILL und Status 255, alles unter 20 Sekunden.
+- `akmesh` Linux 22.2 MiB (23294179 Bytes), dynamisch gelinkt, gestrippt; die
+  Groesse blieb gleich, die neuen Zeilen `ssh: terminated` stehen im Binary
+  (`strings -a akmesh | grep -c 'ssh: terminated'` = 2).
+- `go test ./internal/net/`: ok.
+

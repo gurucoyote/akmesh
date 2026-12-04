@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -523,15 +525,61 @@ func runSSH(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			return 255
 		}
 	}
-	var runErr error
-	if len(remoteCommand) > 0 {
-		runErr = session.Run(strings.Join(remoteCommand, " "))
-	} else {
-		runErr = session.Shell()
-		if runErr == nil {
-			runErr = session.Wait()
+	// Ctrl-C or SIGTERM must end the remote command, not leave it running and
+	// block the caller (acmesh-lyd0.4).
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	return runWithAbort(session, client, remoteCommand, sigs, stderr)
+}
+
+// killGrace is how long a remote command gets after SIGTERM before the
+// connection is cut, like OpenSSH's own patience.
+const killGrace = 5 * time.Second
+
+// runWithAbort runs the session and watches for a signal. SIGTERM goes to the
+// remote side; if nothing happens within killGrace, SIGKILL follows and the
+// connection is closed. Status 130 for Ctrl-C, 255 otherwise, as in OpenSSH.
+func runWithAbort(session *ssh.Session, client *ssh.Client, remoteCommand []string, sigs <-chan os.Signal, stderr *os.File) int {
+	done := make(chan error, 1)
+	go func() { done <- runRemote(session, remoteCommand) }()
+	select {
+	case runErr := <-done:
+		return sshExitStatus(runErr, stderr)
+	case sig := <-sigs:
+		_ = session.Signal(ssh.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(killGrace):
+			// The far side ignored SIGTERM; stop waiting and cut the line.
+			_ = session.Signal(ssh.SIGKILL)
+			session.Close()
+			client.Close()
+			fmt.Fprintln(stderr, "ssh: terminated")
+			return 255
 		}
+		fmt.Fprintf(stderr, "ssh: terminated by %v\n", sig)
+		if sig == os.Interrupt {
+			return 130
+		}
+		return 255
 	}
+}
+
+// runRemote runs the command, or the interactive shell when there is none.
+func runRemote(session *ssh.Session, remoteCommand []string) error {
+	if len(remoteCommand) > 0 {
+		return session.Run(strings.Join(remoteCommand, " "))
+	}
+	if err := session.Shell(); err != nil {
+		return err
+	}
+	return session.Wait()
+}
+
+// sshExitStatus turns what the session returned into the process status a script
+// expects: the remote status when there is one, 255 for anything else.
+func sshExitStatus(runErr error, stderr *os.File) int {
 	if runErr == nil {
 		return 0
 	}

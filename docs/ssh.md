@@ -31,6 +31,14 @@ Belegt:
     akmesh ssh -p 2222 -i key root@127.0.0.1 'test -f /etc/hostname' -> Exit 0
     echo x | akmesh ssh -p 2222 -i key root@127.0.0.1 'cat'         -> x
 
+## Abbruch
+
+Strg-C oder SIGTERM an `akmesh ssh` beendet das laufende Kommando auf der
+Gegenseite: die Shell schickt SIGTERM an das Remote-Kommando, wartet 5 Sekunden
+und schneidet dann die Verbindung ab (SIGKILL plus Close). Der Status ist 130 bei
+Strg-C und 255 bei jedem anderen Abbruch, wie bei OpenSSH. Ohne Abbruch bleibt der
+Remote-Status der Prozessstatus (acmesh-lyd0.4).
+
 ## Schalter
 
     -p PORT         Port (auch host:port im Ziel)

@@ -90,6 +90,21 @@ check ssh-stdin "durchgereicht" "$(echo durchgereicht | r root@127.0.0.1 'cat' 2
 "$BIN" ssh -i clientkey -p "$PORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
 check ssh-untrusted-host "255" "$?"
 
+# Ctrl-C must end a hanging remote command and report 130, and no remote process
+# may be left behind (acmesh-lyd0.4). timeout(1) sends the signal for us.
+if command -v timeout >/dev/null 2>&1; then
+	timeout -s INT 2 "$BIN" ssh $SSHOPTS root@127.0.0.1 'sleep 300; echo spaet' </dev/null >/dev/null 2>&1
+	check ssh-abort-status "130" "$?"
+	check ssh-abort-no-remote-left "0" "$(pgrep -fc 'sleep 300' 2>/dev/null || echo 0)"
+	# A remote side that ignores SIGTERM gets SIGKILL after the grace period, 255.
+	START=$(date +%s)
+	timeout -s INT 2 "$BIN" ssh $SSHOPTS root@127.0.0.1 'trap "" TERM; sleep 300' </dev/null >/dev/null 2>&1
+	CODE=$?
+	DUR=$(( $(date +%s) - START ))
+	check ssh-abort-ignoring-status "255" "$CODE"
+	check ssh-abort-grace-under-20s "1" "$([ "$DUR" -lt 20 ] && echo 1 || echo "$DUR")"
+fi
+
 # StrictHostKeyChecking=accept-new learns the key once and writes it; the second
 # contact must not add a line (acmesh-lyd0.2).
 KH="$WORK/known_hosts_new"

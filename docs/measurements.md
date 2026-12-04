@@ -8670,7 +8670,6 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
 
 Gemessen auf diesem Host, Dienst in der Box jeweils ein lauschender `nc`.
 
-| Netz | Adresse in der Box | ausgehend | eingehend (Port) |
 - `none`: keine Adresse ausser `lo`; kein Weg nach draussen (erwartet).
 - `host`: die Box sieht die Host-Schnittstelle (`eth2 192.168.178.59/24`), also
   das Host-Netz ohne Trennung.

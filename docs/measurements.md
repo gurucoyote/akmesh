@@ -8666,3 +8666,28 @@ Gemessen mit `pasta 2025_06_11.0293c6f` (Alpine-Paket passt) auf diesem Host.
   `--net boxnet`); das eigene Netz 10.0.2.15/24 und der ausgehende Verkehr sind
   unveraendert belegt.
 
+## Funktionaler Stand der narwal-Netze (04.12.2026)
+
+Gemessen auf diesem Host, Dienst in der Box jeweils ein lauschender `nc`.
+
+| Netz | Adresse in der Box | ausgehend | eingehend (Port) |
+- `none`: keine Adresse ausser `lo`; kein Weg nach draussen (erwartet).
+- `host`: die Box sieht die Host-Schnittstelle (`eth2 192.168.178.59/24`), also
+  das Host-Netz ohne Trennung.
+- `boxnet`: `narwal net-init` legt die Bruecke `nwnarwal0` mit `10.42.0.1/16`
+  an, die Box bekommt `10.42.0.2/16`. **Ohne `--egress` kommt sie nicht heraus**
+  (gemessen: `wget: download timed out`, `ip_forward=0`, keine MASQUERADE-Regel);
+  mit `narwal net-init --net narwal0 --egress` stehen `ip_forward=1` und genau
+  eine MASQUERADE-Regel, danach liefert `wget http://example.com` die Seite.
+- `boxnet`, eingehend: der Host erreicht die Box nicht. `ping 10.42.0.14` meldet
+  100 % Verlust, `ip neigh` zeigt `10.42.0.14 ... INCOMPLETE`, und `-p` auf
+  `10.42.0.14:8080` liefert keine Daten, obwohl der Host-Listener steht
+  (`:::18182 LISTEN`) und der Dienst in der Box antwortet (`nc` in der Box an
+  `127.0.0.1` gibt seine Antwort aus).
+- `pasta`: eigene Adresse `10.0.2.15/24`, Standardroute ueber `10.0.2.2`,
+  ausgehend samt DNS belegt; eingehend nicht, `-p` ist deshalb abgelehnt (Exit 2).
+  ICMP an das pasta-Gateway bleibt unbeantwortet (1 Paket gesendet, 0 empfangen).
+- Eigene Netze: `narwal network create testnet` legt sie an, aber
+  `narwal run --net testnet` antwortet `--net "testnet" is not supported (none,
+  host, boxnet or pasta)` - die angelegten Netze sind fuer `run` nicht nutzbar.
+

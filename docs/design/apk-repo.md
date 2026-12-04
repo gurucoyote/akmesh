@@ -140,7 +140,8 @@ genügt.
 
 ## 9. Was fehlt
 
-- Erzeuger: Index, Signatur, Bau-Skript, Schlüssel (acmesh-c474).
-- Mehrere Sources: `winget:msstore` wird gelesen, aber nur die erste Zeile
-  benutzt (acmesh-mdd8).
+- Erzeuger: Index, Signatur, Bau-Skript, Schlüssel (acmesh-c474, zurueckgestellt).
+- Mehrere Sources: geloest (acmesh-mdd8) - `add`, `del`, `info` fragen die
+  Zeilen in der Reihenfolge der Datei, die erste, die den Namen kennt, gewinnt;
+  `update`, `upgrade --all` und `list --all` gehen ohnehin alle Zeilen durch.
 - `apk upgrade --all` gegen echtes winget ist nicht gemessen.

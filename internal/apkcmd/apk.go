@@ -628,7 +628,7 @@ func add(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 		return code
 	}
 	if len(handedOver) > 0 {
-		return wingetInstall(cmd, wingetRepos[0], handedOver, stdout, stderr)
+		return wingetInstall(cmd, wingetRepos, handedOver, stdout, stderr)
 	}
 	return 0
 }
@@ -1148,7 +1148,7 @@ func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 	}
 	if len(apkNames) == 0 {
 		// Nothing apk installed under that name: the whole job is winget's.
-		return wingetUninstall(configuredWinget(o)[0], wingetNames, stdout, stderr)
+		return wingetUninstall(configuredWinget(o), wingetNames, stdout, stderr)
 	}
 	names = apkNames
 	var freed int64
@@ -1216,7 +1216,7 @@ func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 		fmt.Fprintf(stdout, "OK: %s freed\n", human(freed))
 	}
 	if len(wingetNames) > 0 {
-		return wingetUninstall(configuredWinget(o)[0], wingetNames, stdout, stderr)
+		return wingetUninstall(configuredWinget(o), wingetNames, stdout, stderr)
 	}
 	return 0
 }
@@ -1322,7 +1322,7 @@ func info(cmd string, o options, names []string, stdout, stderr io.Writer) int {
 		}
 		if p == nil {
 			if w := configuredWinget(o); len(w) > 0 {
-				if c := wingetShow(w[0], []string{name}, stdout, stderr); c != 0 {
+				if c := wingetShow(w, []string{name}, stdout, stderr); c != 0 {
 					code = c
 				}
 				continue

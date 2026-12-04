@@ -224,3 +224,44 @@ func TestLooksLikePath(t *testing.T) {
 		}
 	}
 }
+
+// TestSecondWingetSourceIsAsked: the repository file may name winget twice
+// (winget and winget:msstore). The second line is a second place to look, so a
+// name only the store knows must still be found - before, [0] was used and the
+// line was silently ignored (acmesh-mdd8).
+func TestSecondWingetSourceIsAsked(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	stub := filepath.Join(dir, "winget")
+	// Only the store answers with a table; the plain source knows nothing.
+	script := "#!/bin/sh\n" +
+		"echo \"$@\" >> " + calls + "\n" +
+		"case \"$1\" in\n" +
+		"search) if [ \"$4\" = \"msstore\" ]; then printf '%s' '" + wingetSearchTable + "'; fi;;\n" +
+		"esac\n"
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := wingetCommand
+	wingetCommand = stub
+	t.Cleanup(func() { wingetCommand = old })
+
+	root := rootWithWinget(t, "winget", "winget:msstore")
+	var out, errOut bytes.Buffer
+	if code := Run("apk", []string{"-p", root, "del", "jq"}, nil, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d, want 0; stderr=%q", code, errOut.String())
+	}
+	logged := readCalls(t, calls)
+	if !strings.Contains(logged, "search jq --source winget") {
+		t.Fatalf("the first source was not asked: %q", logged)
+	}
+	if !strings.Contains(logged, "search jq --source msstore") {
+		t.Fatalf("the second source was not asked: %q", logged)
+	}
+	if !strings.Contains(logged, "uninstall --id jqlang.jq --source msstore") {
+		t.Fatalf("the uninstall did not use the source that knows the name: %q", logged)
+	}
+	if !strings.Contains(out.String(), "winget:msstore removes it") {
+		t.Fatalf("the source that answered is not named: %q", out.String())
+	}
+}

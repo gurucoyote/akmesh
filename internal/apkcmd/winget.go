@@ -235,6 +235,42 @@ func idTailMatches(id, name string) bool {
 	return len(parts) > 1 && strings.EqualFold(parts[len(parts)-2], name)
 }
 
+// wingetResolveAll asks the configured sources in the order they were written and
+// takes the first that knows the name. A second line in the repository file is a
+// second place to look, not a line to ignore (acmesh-mdd8). Only the last source
+// speaks when nothing is found, so a miss in the first one does not read like a
+// failure; a bad exit from winget itself stops the search at once.
+func wingetResolveAll(sources []wingetSource, name string, stdout, stderr io.Writer) (wingetSource, string, int) {
+	if len(sources) == 0 {
+		return wingetSource{}, "", 1
+	}
+	for i, src := range sources {
+		last := i == len(sources)-1
+		out, errw := io.Discard, io.Discard
+		if last {
+			out, errw = stdout, stderr
+		}
+		id, code := wingetResolve(src, name, out, errw)
+		if code == 0 {
+			if !last {
+				wingetNote(stdout, "%s: %s knows it", name, src.Line)
+			}
+			return src, id, 0
+		}
+		if code != 1 {
+			return wingetSource{}, "", code
+		}
+	}
+	if len(sources) > 1 {
+		names := make([]string, len(sources))
+		for i, src := range sources {
+			names[i] = src.Line
+		}
+		wingetNote(stderr, "%s: no package of that name in %s", name, strings.Join(names, ", "))
+	}
+	return wingetSource{}, "", 1
+}
+
 func printRows(w io.Writer, rows []wingetRow, limit int) {
 	for i, row := range rows {
 		if i == limit {
@@ -251,9 +287,9 @@ func printRows(w io.Writer, rows []wingetRow, limit int) {
 
 // wingetInstall installs the given names through winget, saying before each one
 // where it goes and why apk is not the one writing the files.
-func wingetInstall(cmd string, src wingetSource, names []string, stdout, stderr io.Writer) int {
+func wingetInstall(cmd string, sources []wingetSource, names []string, stdout, stderr io.Writer) int {
 	for _, name := range names {
-		id, code := wingetResolve(src, name, stdout, stderr)
+		src, id, code := wingetResolveAll(sources, name, stdout, stderr)
 		if code != 0 {
 			return code
 		}
@@ -269,9 +305,9 @@ func wingetInstall(cmd string, src wingetSource, names []string, stdout, stderr 
 }
 
 // wingetUninstall removes names through winget.
-func wingetUninstall(src wingetSource, names []string, stdout, stderr io.Writer) int {
+func wingetUninstall(sources []wingetSource, names []string, stdout, stderr io.Writer) int {
 	for _, name := range names {
-		id, code := wingetResolve(src, name, stdout, stderr)
+		src, id, code := wingetResolveAll(sources, name, stdout, stderr)
 		if code != 0 {
 			return code
 		}
@@ -285,9 +321,9 @@ func wingetUninstall(src wingetSource, names []string, stdout, stderr io.Writer)
 }
 
 // wingetShow prints what winget knows about a package.
-func wingetShow(src wingetSource, names []string, stdout, stderr io.Writer) int {
+func wingetShow(sources []wingetSource, names []string, stdout, stderr io.Writer) int {
 	for _, name := range names {
-		id, code := wingetResolve(src, name, stdout, stderr)
+		src, id, code := wingetResolveAll(sources, name, stdout, stderr)
 		if code != 0 {
 			return code
 		}

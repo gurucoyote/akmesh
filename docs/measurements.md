@@ -8545,3 +8545,18 @@ flag-Paket). Jetzt eigener Fork (internal/forked/ln).
   fehlt ein erforderliches Recht", Status 1 - nicht 2, das Buendel wird also
   verstanden. Die Batterie prueft genau das (Status 0 oder 1, nie 2).
 - Batterie Windows damit 404 Pruefungen, 0 Fehler (vorher 403).
+
+## apk: mehrere winget-Quellen (04.12.2026, acmesh-mdd8)
+
+Vorher benutzten `add`, `del` und `info` nur die erste Zeile (`configuredWinget(o)[0]`,
+`wingetRepos[0]`); mit "winget" und "winget:msstore" in der Repo-Datei wurde die
+zweite still ignoriert. Jetzt fragt `wingetResolveAll` die Quellen in der
+Reihenfolge der Datei, die erste, die den Namen kennt, gewinnt.
+
+- Neuer Test `TestSecondWingetSourceIsAsked` mit Stub-winget: die Quelle `winget`
+  antwortet leer, `msstore` kennt jq. Erwartet: beide werden gefragt, und die
+  Deinstallation laeuft mit `--source msstore`. Mit der alten [0]-Regel rot
+  ("jq: no package of that name"), jetzt gruen.
+- `go test ./...` gruen; Batterien Linux 555 Pruefungen 0 Fehler (`akmesh` 22.2 MiB,
+  23322851 Bytes), Windows 404 Pruefungen 0 Fehler (`akmesh.exe` 20.1 MiB,
+  21112832 Bytes).

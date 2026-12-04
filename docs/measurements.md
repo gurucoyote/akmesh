@@ -8719,9 +8719,49 @@ Gemessen auf diesem Host, Dienst in der Box jeweils ein lauschender `nc`.
   `von-r1`, aus dem anderen Netz `nicht-erreichbar`.
 - **Zwei Boxen im eigenen Netz** erreichen sich per Name nach der
   Hosts-Datei: `nc -w 3 <ip> 9000` liefert `von-r1`.
-- **pasta bleibt bei `-p` abgelehnt:** `-t` steht in der pasta-Befehlszeile, der
-  Host-Listener existiert, aber in der Box kommt nichts an - ein `nc` ohne `-e`
-  in der Box mit `curl -X POST -d SPUR-IM-LOG` auf den veroeffentlichten Port
-  fand keine Spur im Box-Log, und `pasta --debug` meldet kein eingehendes
-  Ereignis. Ports veroeffentlicht `--net boxnet`.
+- **pasta: der fehlende Schalter war `--config-net`** (siehe den Abschnitt
+  unten). Der frueher hier notierte Befund "pasta liefert eingehend nichts" war
+  richtig gemessen und falsch gedeutet: pasta gab den Verkehr auf, weil es die
+  Gastadresse nie selbst gesetzt hatte und deshalb nicht wusste, wohin eine
+  eingehende Verbindung gehoert. Mit `--config-net` und `-a`/`-g` kommt sie an.
 
+## pasta: `--config-net` war der fehlende Teil (04.12.2026, acmesh-vapx)
+
+Der Hinweis kam aus dem podman-Quelltext: in `containers/common`,
+`libnetwork/pasta/pasta_linux.go`, beginnt die pasta-Befehlszeile mit
+`cmdArgs := []string{"--config-net"}` - podman laesst pasta die Gegenseite
+konfigurieren, immer.
+
+akmesh hatte `--config-net` bewusst weggelassen, weil es die Host-Adresse in die
+Box kopierte (`eth2 192.168.178.59/24`), und die Box stattdessen selbst
+konfiguriert (`configurePastaNet`). Damit hatte pasta aber keine Kenntnis von der
+Gastadresse: ausgehender Verkehr lief (die Box routet ueber 10.0.2.2), eingehender
+wurde vom Host angenommen und von pasta verworfen.
+
+Jetzt: `--config-net -a 10.0.2.15/24 -g 10.0.2.2 --dns-forward 10.0.2.3`. Die
+Adresse kommt als Argument mit, deshalb kopiert pasta die Host-Adresse nicht.
+`configurePastaNet` und der Exit 125-Pfad sind entfallen, pasta richtet die Box
+selbst ein.
+
+Gemessen mit `pasta 2026_10_02.cba3570`:
+
+- `narwal run -d --name pd1 --net pasta -p 18310:8080 alpine nc -lk -p 8080 ...`
+  und `curl http://127.0.0.1:18310/` liefert `hallo`.
+- `ip -o -4 a show eth2` in der Box: `inet 10.0.2.15/24`, dazu eine globale
+  IPv6-Adresse, die pasta setzt.
+- `wget -qO- http://example.com` in der Box liefert die Seite (ausgehend und DNS
+  unveraendert in Ordnung).
+- Die Befehlszeile steht im `pasta.log` der Box:
+  `pasta --netns /proc/<pid>/ns/net --config-net -a 10.0.2.15/24 -g 10.0.2.2
+  --dns-forward 10.0.2.3 --runas 0:0 -t 18310:8080`.
+
+`-p` ist damit fuer `--net pasta` freigegeben; die alte Absage und ihre beiden
+Batteriepruefungen sind ersetzt durch `narwal-pasta-port-angenommen`,
+`narwal-help-nennt-pasta` und `narwal-help-nennt-publish`.
+
+## Hilfe nachgezogen (04.12.2026)
+
+`narwal --help` und die kurze Befehlstabelle nennen jetzt alle vier Netze
+(`none|host|boxnet|pasta`), `-p`, `--network`, das freie Subnetz bei
+`network create`, die Trennung der Netze und `--egress` bei `net-init`. Batterie:
+Linux 563 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler, help-audit sauber.

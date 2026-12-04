@@ -431,8 +431,11 @@ case "$BIN" in
 	# naming what is allowed.
 	check narwal-net-unsupported-msg "ja" "$(run narwal run --net quatsch alpine 2>&1 | grep -q 'none, host, boxnet or pasta' && echo ja)"
 	checkcode narwal-net-unsupported 2 "$(run narwal run --net quatsch alpine >/dev/null 2>&1; echo $?)"
-	checkcode narwal-pasta-port-refused 2 "$(run narwal run --net pasta -p 18140:80 alpine true >/dev/null 2>&1; echo $?)"
-	check narwal-pasta-port-message "ja" "$(run narwal run --net pasta -p 18140:80 alpine true 2>&1 | grep -q 'does not work with --net pasta yet' && echo ja)"
+	# pasta publishes ports since it configures the guest itself (--config-net, the
+	# way podman does it); the old refusal is gone and must not come back.
+	check narwal-pasta-port-angenommen "ja" "$(run narwal run --net pasta -p 18140:80 alpine true 2>&1 | grep -q 'does not work with --net pasta' && echo nein || echo ja)"
+	check narwal-help-nennt-pasta "ja" "$(run narwal run --help 2>&1 | grep -q 'boxnet|pasta' && echo ja)"
+	check narwal-help-nennt-publish "ja" "$(run narwal run --help 2>&1 | grep -q 'publish a port' && echo ja)"
 	# A detached run must return at once even when the caller pipes its output;
 	# a forwarder that kept the caller's stderr open made the pipeline hang
 	# (measured 04.12.2026).

@@ -273,7 +273,9 @@ var Texts = map[string]Entry{
 			"  load [-i FILE]        import such an archive, or one from stdin\n" +
 			"  inspect NAME|IMAGE    print one object as JSON, like docker inspect\n" +
 			"  run [flags] IMAGE     start a box (--name, -d, --rm, -v, -e, -w,\n" +
-			"                        --net none|host, --hostname, --rootfs, --shell)\n" +
+			"                        --net none|host|boxnet|pasta, --network, -p to\n" +
+			"                        publish a port,\n" +
+			"                        --hostname, --rootfs, --shell)\n" +
 			"  exec [-i] NAME CMD    run a command inside a running box\n" +
 			"  start NAME            start a stopped box again from its spec\n" +
 			"  restart NAME          stop a running box and start it again\n" +
@@ -283,7 +285,9 @@ var Texts = map[string]Entry{
 			"  stop NAME, rm NAME    stop a box, or stop and forget it\n" +
 			"  ps, images, version   --format json prints Docker's JSON, one object per line\n" +
 			"The store is $NARWAL_ROOT, by default $HOME/.cache/narwal.\n" +
-			"--net none gives the box loopback only; -v SRC:DST mounts a host path into it.",
+			"--net none gives the box loopback only, host shares the host network,\n" +
+			"boxnet is a bridge with names and -p, pasta needs no host rule.\n" +
+			"network ls|create|rm and net-init build the networks; -v SRC:DST mounts.",
 	},
 	"iconv": {
 		"[-f FROM] [-t TO] [-c] [-l] [FILE]",

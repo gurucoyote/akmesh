@@ -8375,3 +8375,10 @@ Job weiter, bis die Shell es entscheidet.
 
 Groessen: Shell-Block Linux 8.9 MiB (9384163 Bytes), Windows 9.2 MiB (9640448
 Bytes).
+
+## jobs mit angehaltenen Jobs (04.12.2026, acmesh-1255)
+
+Im PTY-Test mit `AKMESH_JOB_CONTROL=1`: `sleep 30`, Strg-Z, `jobs` zeigt
+`[1]+  Stopped  sleep 30`; nach `bg` zeigt `jobs` `[1]+  Running  sleep 30 &`;
+nach Ende des Jobs ist die Liste leer (kein Eintrag bleibt stehen).
+(`TestJobControlJobsListsStopped`)

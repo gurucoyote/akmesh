@@ -336,7 +336,24 @@ jobControl-Zweig setzt der Patch deshalb `cmd.Cancel = nil` und
 Tests: `TestJobControlFgResumes` (Stop, fg, Ende, Status 0) und
 `TestJobControlBgThenFg` (Stop, bg, fg, Strg-C trifft den Job, Status 130).
 
-Noch offen: `jobs` listet weiter nur die Hintergrundjobs des Interpreters, nicht
-die angehaltenen. Entweder im Patch erweitern oder wie fg/bg ueber einen Hook
-ersetzen - erst entscheiden, wenn die Liste im Alltag gebraucht wird. Danach
-kann die Uebergabe zum Standard werden.
+## jobs (04.12.2026)
+
+`jobs` laeuft bei gesetztem jobControl ueber die Shell (`JobListHook`), weil nur
+sie die angehaltenen Programme kennt. Ausgabe wie bash:
+
+    [1]+  Stopped                 sleep 30
+    [1]+  Running                 sleep 30 &
+
+Marker `+` fuer den neuesten Job, `-` fuer den davor. Ein beendeter Job
+verschwindet aus der Liste; die Handler-Meldung bekommt dafuer mit, ob der
+Prozess angehalten wurde (`jobDone(pid, stopped)`), statt nur die Gruppe.
+
+Alle acht Tests der Jobkontrolle sind gruen, die ganze Suite ebenfalls.
+
+## Was noch fehlt, bevor der Standard umschaltet
+
+- Entscheidung mit Martin: `AKMESH_JOB_CONTROL` soll entfallen und die Uebergabe
+  Standard werden, sobald stdin ein TTY ist und die Shell die Sitzung fuehrt.
+  Das aendert das Verhalten interaktiver Sitzungen, deshalb nicht stillschweigend.
+- Pruefen, ob ein getty oder ein Login-Weg die Vorbedingung (Sitzungsfuehrer)
+  herstellt; heute tut das niemand in akmesh selbst.

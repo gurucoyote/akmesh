@@ -9045,3 +9045,22 @@ da ist; der Beleg oben stammt aus dem Lauf am echten Ziel.
 Batterie: Linux 581 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler,
 `go test ./internal/narwal/` gruen, `help-audit --check` sauber.
 
+## narwal compose: profiles und deploy-Verweis (05.12.2026, acmesh-hjj7)
+
+- `profiles` mit `--profile NAME`: Ein Dienst mit Profil startet nur, wenn sein
+  Profil gewählt wurde; sonst meldet up `Skipped debugger (profile debug, not
+  selected)`. ps sieht dieselbe Auswahl (gemessen: ohne --profile nur `web`,
+  mit `--profile debug` beide).
+- `deploy` wird vor dem strengen Leser abgefangen und mit
+  `deploy is cluster placement and narwal does not run clusters; use docker
+  instead` beantwortet. Ohne den Vorab-Schritt meldete der YAML-Leser
+  `field replicas not found` statt der ehrlichen Antwort.
+- docs/design/narwal-compose-support.md grenzt ab, was geht, was abgelehnt
+  wird und was nicht erzwungen wird: Speich- und CPU-Grenzen, Geraete,
+  privileged, cap_add, benannte Volumes, include,
+  service_completed_successfully und mehr. Grundregel: Was nicht geht und
+  stattdessen still waere, wird abgelehnt.
+
+Batterie: Linux 581 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler,
+`go test ./internal/narwal/` gruen, `help-audit --check` sauber.
+

@@ -8996,3 +8996,30 @@ Bruecke, dazu ein Zyklus-Test in Go), Windows 408 Pruefungen 0 Fehler,
 Noch offen: `restart`-Richtlinien, healthcheck und das Warten darauf, `logs`,
 `exec`, `build --pull`, `restart` pro Dienst.
 
+## narwal compose: logs, exec, force-recreate, orphans, rmi (05.12.2026, acmesh-ddca)
+
+- `narwal compose logs [DIENST]` gibt je Dienst eine Zeile `web |` und dahinter die
+  der Box gesammelten Zeilen aus (gemessen: `web-zeile-1`, `web-zeile-2`).
+- `narwal compose exec DIENST CMD` laeuft ueber die vorhandene `narwal exec`-
+  Maschine in der Box des Dienstes (gemessen: `exec web cat /marke.txt` ergibt
+  `web-bild`).
+- `up --force-recreate` stoppt einen laufenden Dienst, baut sein Bild neu und
+  startet ihn wieder (gemessen). docker kennt kein `--force-reload`; der Name wird
+  als Alias angenommen, weil er so getippt wird.
+- `up --remove-orphans` entfernt Boxen von Diensten, die nicht mehr in der Datei
+  stehen (gemessen: `db` aus der Datei entfernt, `Removed db`, danach kein
+  `db`-Eintrag mehr in `ps -a`).
+- `down --rmi local` entfernt die Bilder, die das Projekt gebaut hat (gemessen:
+  `demo-web` weg).
+- Port-Probe mit Geduld: der Weiterleiter der alten Box prueft nur alle 500 ms,
+  ob seine Box noch lebt, und gibt den Port erst dann frei. Die Probe versucht
+  jetzt 12 mal mit 200 ms Abstand, statt sofort zu scheitern (gemessen: ohne das
+  gibt force-recreate `bind: address already in use`).
+- Ein abgebrochener Start schreibt den Zustand nicht mehr leer ueber den alten:
+  er wird mit den frueher gestarteten Diensten gemergt, damit `down` sie findet
+  (gemessen: nach einem Abbruch findet down beide Boxen).
+
+Batterie: Linux 581 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler. Der
+up/down-Teil der Batterie braucht eine echte Bruecke und laeuft nur, wenn eine
+da ist; der Beleg oben stammt aus dem Lauf am echten Ziel.
+

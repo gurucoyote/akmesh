@@ -379,3 +379,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 05.12.2026: narwal compose healthcheck + service_healthy, restart-Richtlinien beim Anlauf, exec nimmt Befehls-Flags. Linux 581/0, Windows 408/0.
 05.12.2026: narwal compose profiles mit --profile, deploy mit Verweis auf docker abgelehnt, Abgrenzung was narwal kann und was nicht in docs/design/narwal-compose-support.md. Linux 581/0, Windows 408/0.
 
+05.12.2026 sendmail-Befehl gebaut (acmesh-0qo7): -t, -f, -F, SMTP 25/465/587, Policy-Gate, Batterie 585/0; Windows-Multicall durch narwal-Compose-Bruch blockiert, eigenes Ticket

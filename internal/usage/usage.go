@@ -626,6 +626,17 @@ var Texts = map[string]Entry{
 			"  -r, --regex          the separator is a regular expression\n" +
 			"  -s, --separator=SEP  record separator (default newline)",
 	},
+	"sendmail": {
+		"[-t] [-f SENDER] [-F NAME] [-i] [-o OPTION]... [RECIPIENT]...",
+		"  reads the message from standard input and sends it over SMTP\n" +
+			"  -t                take recipients from the To, Cc and Bcc headers\n" +
+			"  -f SENDER        envelope sender (default: the From header)\n" +
+			"  -F NAME           full name for a From header the message lacks\n" +
+			"  -i, -o OPTION    accepted and ignored, as in BusyBox sendmail\n" +
+			"  Server and account come from AKMESH_SMTP_HOST (default localhost),\n" +
+			"  AKMESH_SMTP_PORT (25 plain, 465 TLS, 587 STARTTLS),\n" +
+			"  AKMESH_SMTP_USER and AKMESH_SMTP_PASS for AUTH PLAIN",
+	},
 	"seq": {
 		"[-w] [-s SEP] [-f FORMAT] LAST | FIRST LAST | FIRST STEP LAST",
 		"  -w, --equal-width        pad the numbers with zeros to one width\n" +

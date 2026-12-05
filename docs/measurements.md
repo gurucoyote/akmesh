@@ -9094,3 +9094,35 @@ Bis dahin bleibt `pasta als normaler Benutzer` offen, ein Box-Start als
 nobody mit `--net pasta` ist heute ein stiller Fehlschlag der Box, nicht
 ein ehrlicher Exit 1.
 
+
+## sendmail-Befehl gebaut (05.12.2026, acmesh-0qo7)
+
+Eigener Bau mit net/smtp aus der Go-Standardbibliothek, kein u-root-patch:
+im gepinnten u-root gibt es kein sendmail.
+
+Schnittstelle (Flag-Matrix gegen BusyBox sendmail und postfix sendmail(1)):
+unterstuetzt sind -t (Empfaenger aus To/Cc/Bcc, Bcc wird vor Zustellung
+entfernt), -f Absender, -F Name (nur wenn From: fehlt), -i und -o* als
+angenommen und ignoriert, Empfaenger als Argumente. Nicht uebernommen:
+-s (gehoert zu mail, nicht zu sendmail), -C, -p, -bm, -bs, -bp (kein Beleg
+in beiden Quellen). Unbekannte Schalter nennen die unterstuetzten und
+enden mit Exit 2, kein Empfaenger endet mit Exit 2.
+
+Zustellung: AKMESH_SMTP_HOST (Standard localhost), AKMESH_SMTP_PORT
+(25 Klartext, 465 implizites TLS, 587 STARTTLS), AKMESH_SMTP_USER und
+AKMESH_SMTP_PASS fuer AUTH PLAIN. Vor dem Socket laeuft policy.CheckHost,
+wie bei curl und wget (Batterie-Check policy-blocks-sendmail).
+
+Belege: `go test ./internal/sendmail/` gruen (5 Tests gegen einen Fake-SMTP
+auf 127.0.0.1, darunter -t mit To/Cc/Bcc und entferntem Bcc, -f, kein
+Empfaenger ohne Server-Kontakt, unbekannter Schalter, ignorierte -oem/-oi/
+-odb/-i). Linux-Binary gebaut (22,9 MiB, dynamisch verlinkt, stripped),
+`help-audit --check` sauber, Batterie `./scripts/test-akmesh.sh ./akmesh`:
+585 Pruefungen 0 Fehler.
+Windows: Das volle Multicall-Binary laesst sich derzeit nicht bauen, weil
+die Compose-Arbeit vom 05.12.2026 (cfb68fe und Folge) linux-only-Funktionen
+aus compose_up.go aus der nicht getaggten compose.go aufruft
+(profileActive, runComposeUp und weitere). Das ist vorbestehend und hat mit
+sendmail nichts zu tun, dafuer ein eigenes Ticket. sendmail selbst ist
+fuer Windows gebaut und gelaufen: GOOS=windows go build ./cmd/sendmail,
+--help Exit 0, -Z mit Ablehnung und Schalterliste, kein Empfaenger Exit 2.

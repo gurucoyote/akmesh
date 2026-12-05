@@ -875,6 +875,11 @@ checkcode curl-file-scheme 3 "$(run curl -s file:///etc/passwd >/dev/null 2>&1; 
 check wget-help "1" "$(run wget -h | grep -c 'Not supported' | tr -d '\r')"
 checkcode wget-recursive-refused 2 "$(run wget -r http://example.com >/dev/null 2>&1; echo $?)"
 checkcode wget-unknown-flag 2 "$(run wget -N http://example.com >/dev/null 2>&1; echo $?)"
+# sendmail: the interface flags, a refusal with exit 2, the help. The delivery
+# itself is covered by the Go tests against a local server.
+check sendmail-help "1" "$(run sendmail --help | grep -c 'AKMESH_SMTP_HOST' | tr -d '\r')"
+checkcode sendmail-unknown-flag 2 "$(run sendmail -Z >/dev/null 2>&1; echo $?)"
+checkcode sendmail-no-recipient 2 "$(printf 'Subject: x\n\nhi\n' | run sendmail >/dev/null 2>&1; echo $?)"
 fi
 
 # free, df, du
@@ -1323,6 +1328,7 @@ case "$BIN" in
 	if [ "$HAS_NET" = 1 ]; then
 		check policy-blocks-network "ja" "$(AKMESH_POLICY="$POL" "$BIN" curl -s https://example.com >/dev/null 2>&1 || echo ja)"
 		check policy-network-message "ja" "$(AKMESH_POLICY="$POL" "$BIN" curl -s https://example.com 2>&1 | grep -q 'does not allow network access' && echo ja)"
+		check policy-blocks-sendmail "ja" "$(printf 'To: a@b\n\nx\n' | AKMESH_SMTP_HOST=example.com AKMESH_POLICY="$POL" "$BIN" sendmail -t >/dev/null 2>&1 || echo ja)"
 	fi
 	# A broken policy must stop the process instead of running unconfined.
 	printf '{"version":9}' > "$WORK/broken.json"

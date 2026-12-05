@@ -483,6 +483,15 @@ case "$BIN" in
 		$BIN narwal rmi akmesh-bat:forms >/dev/null 2>&1
 		printf 'FROM alpine AS a\nRUN true\n' >"$BATCTX/Dockerfile.tgt"
 		check narwal-build-target-unbekannt "ja" "$( (cd "$BATCTX" && timeout 120 $BIN narwal build --target nix -f Dockerfile.tgt -t akmesh-bat:tgt . 2>&1) | grep -q 'no stage of that name' && echo ja)"
+		# compose config: a good file is understood, an unknown key is refused.
+		CP="$BATCTX/cp"
+		rm -rf "$CP"; mkdir -p "$CP"
+		printf 'services:\n  web:\n    image: alpine\n    command: [\"true\"]\n    ports: [\"18080:80\"]\n' >"$CP/compose.yaml"
+		check narwal-compose-config "ja" "$( (cd "$CP" && $BIN narwal compose config 2>&1) | grep -q '18080:80' && echo ja)"
+		printf 'services:\n  web:\n    image: alpine\n    irgendwas: 1\n' >"$CP/bad.yaml"
+		check narwal-compose-unbekannt "ja" "$( (cd "$CP" && $BIN narwal compose -f bad.yaml config 2>&1) | grep -q 'irgendwas' && echo ja)"
+		check narwal-compose-up-noch-nicht 2 "$( (cd "$CP" && $BIN narwal compose up >/dev/null 2>&1; echo $?) )"
+
 		$BIN narwal rmi akmesh-bat:di >/dev/null 2>&1
 	fi
 	# A detached run must return at once even when the caller pipes its output;

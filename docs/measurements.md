@@ -8917,3 +8917,37 @@ Windows 408 Pruefungen 0 Fehler. Groessen: `akmesh` 22.4 MiB, `akmesh.exe`
 
 Batterie: Linux 578 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler.
 
+## narwal compose: config liest und prueft die Datei (05.12.2026, acmesh-ovi1)
+
+Erster Schritt des Compose-Teils: `narwal compose [-f FILE] config` liest
+compose.yaml (sonst compose.yml, docker-compose.yml, docker-compose.yaml), prueft
+sie und gibt aus, was verstanden wurde. Gestartet wird noch nichts; `up`, `down`,
+`ps` und `logs` sagen ausdruecklich, dass sie noch nicht gebaut sind, statt etwas
+vorzutaeuschen.
+
+Verstanden werden `name`, `services` (image, build mit context/dockerfile,
+command und entrypoint in Kurz- und Listenform, environment als Abbildung und als
+KEY=VALUE-Liste, ports, volumes, networks, depends_on, restart, container_name,
+working_dir, user, hostname), `networks` und `volumes`. Unbekannte Schluessel
+werden mit Zeile abgelehnt (`field irgendwas not found in type
+narwal.composeService`), damit eine stillschweigend ignorierte Zeile nicht ein
+anderes Bild baut als die Datei beschreibt.
+
+Geprueft und gemessen mit einer Beispieldatei (zwei Dienste, Netz, depends_on,
+Ports, environment in beiden Formen):
+
+- `config` gibt den gelesenen Plan in fester Ordnung aus.
+- Dienst ohne `image` und ohne `build` -> `needs image or build`.
+- `depends_on: [cache]` ohne solchen Dienst -> `depends_on "cache", which is not a
+  service here`.
+- `53:53/udp` -> `only tcp is supported`.
+- `volumes: ["nur-ein-pfad"]` -> `want source:target`.
+- Unbekannter Schluessel -> Fehler mit Zeile.
+
+Abhaengigkeit: `gopkg.in/yaml.v3` (MIT wie die anderen, siehe
+docs/design/akmesh.md).
+
+Batterie: Linux 581 Pruefungen 0 Fehler (drei neue fuer compose), Windows 408
+Pruefungen 0 Fehler. Groessen: `akmesh` 22.8 MiB (23871715 Bytes), `akmesh.exe`
+20.2 MiB (21181952 Bytes).
+

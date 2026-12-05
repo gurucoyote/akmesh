@@ -373,4 +373,5 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 05.12.2026: narwal build beachtet .dockerignore (gripgreps glob.Set, gitignore-Syntax inkl. !-Ausnahmen); gemessen: .env und .git landen nicht mehr im Image. Linux 574/0, Windows 408/0.
 05.12.2026: narwal build cached RUN-Schritte ueber eine Hashkette (Basis, Instruktionen, COPY-Inhalte), mit CACHED-Anzeige, Pruefsumme je Eintrag und narwal cache ls/prune; Loeschungen (0:0-Geraet) werden korrekt uebertragen. Linux 576/0, Windows 408/0.
 05.12.2026: build vervollstaendigt - exec-Form fuer RUN, ENV-Altform, ADD (Archiv entpacken, URL holen), --target, --build-arg aus der Umgebung; Ticket fuer den Vergleich gegen docker build angelegt. Linux 578/0.
+05.12.2026: narwal compose angefangen - config liest compose.yaml streng (unbekannte Schluessel mit Zeile abgelehnt) und gibt den Plan aus; up/down folgen. Linux 581/0, Windows 408/0.
 

@@ -99,6 +99,13 @@ like agents to behave. When a flag spelling or an output format is in doubt,
 follow the tool the agent already knows (procps, GNU, curl) instead of inventing
 a cleaner one. Educating the agent costs more than accepting a familiar shape.
 
+Agents do not read help: measured over 1.19 million bash calls in 52,104
+Terminal-Bench trajectories, `man` appeared 195 times (0.016%) and `--help`
+1,931 times (0.16%). The error message is the documentation an agent gets.
+So a rejected call lists the supported flags and exits 2, instead of relying
+on `--help` to teach the shape; `--help` still answers on every command
+(help-audit gate), but it is a courtesy for humans, not the learning path.
+
 Concretely: `ps -ef` must work, `-s` in curl must not swallow the body, combined
 short flags like `-fsSL` must be understood, and a missing command makes agents
 reach for powershell or python, which is worse than a slightly larger binary.

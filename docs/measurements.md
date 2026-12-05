@@ -9064,3 +9064,33 @@ Batterie: Linux 581 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler,
 Batterie: Linux 581 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler,
 `go test ./internal/narwal/` gruen, `help-audit --check` sauber.
 
+## pasta als normaler Benutzer: laeuft nicht (05.12.2026, acmesh-vapx)
+
+Genau der offene Punkt aus dem Ticket, gemessen als nobody (uid 65534),
+`NARWAL_ROOT=/tmp/narwal-u/store`, `TMPDIR=/tmp/narwal-u`:
+
+- `narwal pull alpine:3.20` als nobody geht, das Bild liegt im eigenen Store.
+- `narwal run -d --name pd-u1 --net pasta -p 18311:8080 alpine:3.20 nc -lk -p 8080`
+  startet die Box, sie steht auf Up.
+- pasta stirbt sofort, `pasta.log` sagt: `Couldn't switch to pasta namespaces:
+  Operation not permitted`. Kein Listener auf 18311, kein Ausgang, kein DNS.
+- Aufgeraeumt per `stop` und `rm`: kein pasta-Prozess zurueck, `iptables -S`
+  vorher und nachher gleich (12 Regeln).
+
+Ursache: Die Box bekommt mit CLONE_NEWUSER eine eigene User-Namespace
+(`internal/narwal/start.go`), der Netz-Namespace gehoert ihr. pasta startet
+aber aus dem narwal-Elternprozess in der Host-User-Namespace. Als root hat
+der das CAP_SYS_ADMIN in der Init-Namespace und kommt ueberall hinein, als
+nobody hat es dort kein Recht, also EPERM beim setns. `--runas 0:0` gibt es
+nur fuer root-Aufrufer (`internal/narwal/pasta.go`), das aendert daran nichts.
+`nsenter -t <boxpid> -n` als nobody scheitert genauso
+(`setns(): Operation not permitted`), ein Eintreten von aussen geht nicht.
+
+Fix-Richtung, noch nicht gebaut: pasta muss aus einer Umgebung starten, die
+CAP_SYS_ADMIN in der User-Namespace der Box hat, also aus der Box selbst
+heraus (die Box-Init forkt pasta vor dem Exec) oder der narwal-Elternprozess
+steigt vorher in eine eigene User-Namespace ab, wie podman rootless es tut.
+Bis dahin bleibt `pasta als normaler Benutzer` offen, ein Box-Start als
+nobody mit `--net pasta` ist heute ein stiller Fehlschlag der Box, nicht
+ein ehrlicher Exit 1.
+

@@ -490,7 +490,7 @@ case "$BIN" in
 		check narwal-compose-config "ja" "$( (cd "$CP" && $BIN narwal compose config 2>&1) | grep -q '18080:80' && echo ja)"
 		printf 'services:\n  web:\n    image: alpine\n    irgendwas: 1\n' >"$CP/bad.yaml"
 		check narwal-compose-unbekannt "ja" "$( (cd "$CP" && $BIN narwal compose -f bad.yaml config 2>&1) | grep -q 'irgendwas' && echo ja)"
-		check narwal-compose-up-noch-nicht 2 "$( (cd "$CP" && $BIN narwal compose up >/dev/null 2>&1; echo $?) )"
+		check narwal-compose-up-ohne-d "ja" "$( (cd "$CP" && $BIN narwal compose up 2>&1) | grep -q 'use -d' && echo ja)"
 
 		$BIN narwal rmi akmesh-bat:di >/dev/null 2>&1
 	fi

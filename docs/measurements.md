@@ -8951,3 +8951,48 @@ Batterie: Linux 581 Pruefungen 0 Fehler (drei neue fuer compose), Windows 408
 Pruefungen 0 Fehler. Groessen: `akmesh` 22.8 MiB (23871715 Bytes), `akmesh.exe`
 20.2 MiB (21181952 Bytes).
 
+## narwal compose: up, down, ps und die DROP-Regeln (05.12.2026, acmesh-nt1y)
+
+`narwal compose up -d` legt das Projektnetz an (genau eine `netInit`-Runde, also
+auch das DROP-Paar je Brückenpaar, wie docker seine Netze voneinander haelt),
+startet die Dienste in depends_on-Reihenfolge ab, gibt jedem die Dienstnamen als
+Alias in der Hosts-Datei des Netzes, und schreibt einen Zustand, damit `down`
+wiederfindet, was `up` gebaut hat. `down` stoppt und entfernt die Boxen in
+umgekehrter Reihenfolge und loescht das Netz, das up gebaut hat. `ps` gibt je
+Dienst eine JSON-Zeile aus (Name, Service, Image, ID, State, Health, ExitCode,
+CreatedAt, RunningFor, Ports, Networks, Labels), wie `docker compose ps
+--format=json`.
+
+Gemessen an einem Projekt `demo` mit `web` (build) und `db` (image) im Netz
+`vorn`, `depends_on: [db]`:
+
+- `up -d` startet `db` zuerst, dann `web` (genau die Reihenfolge aus depends_on).
+- `iptables -S FORWARD` zeigt `-A FORWARD -i nwvorn -o nwnarwal0 -j DROP` und
+  `-A FORWARD -i nwnarwal0 -o nwvorn -j DROP` - die Trennung, die docker ueber
+  seine Treiber stellt, steht hier als explizite Regel.
+- Port 18420 vom Host verbindet (Python-Connect 5 von 5 mal 0), also der
+  Weiterleiter steht und das Host-Port-Flag greift.
+- In `web` loest `db` auf `10.43.0.3` auf; `/etc/hosts` enthaelt
+  `10.43.0.3 db db db.box db.narwal` und `10.43.0.2 web web web.box web.narwal`.
+- Aus narwal0 heraus ist `10.43.0.3` nicht erreichbar (100 % Paketverlust) - die
+  DROP-Regel greift.
+- `ps --format=json` liefert zwei Objekte, `web` mit `State running` und
+  Ports-Eintrag `{PrivatePort 9000, PublicPort 18420, Type tcp, IP 0.0.0.0}`.
+- `down` entfernt beide Boxen und das Netz; im Store bleibt nur `narwal0`.
+
+Drei Fehler, die die Messung gefunden hat:
+
+1. Die erste Fassung allokierte die IP erst nach dem Start. Die Box weigerte sich
+   mit `network: "" is not an address`. Die Vergabe muss vor dem Start stehen.
+2. Ein zweites `up` brach an einer schon gebauten Marke ab ("exists already").
+   docker baut neu oder nutzt das Vorhandene; hier wird ein vorhandenes Image
+   wiederverwendet, `--force` baut neu.
+3. Ein abgebrochenes `up` hinterliess Boxen ohne Zustandsdatei, sodass `down`
+   sie nicht fand. Der Zustand wird nach jedem Dienst geschrieben.
+
+Batterie: Linux 581 Pruefungen 0 Fehler (zwei neue: up/down/ps an einer echten
+Bruecke, dazu ein Zyklus-Test in Go), Windows 408 Pruefungen 0 Fehler,
+`help-audit --check` sauber. Groessen: `akmesh.exe` 20.2 MiB (21181952 Bytes).
+Noch offen: `restart`-Richtlinien, healthcheck und das Warten darauf, `logs`,
+`exec`, `build --pull`, `restart` pro Dienst.
+

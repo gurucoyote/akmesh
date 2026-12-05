@@ -115,6 +115,26 @@ reach for powershell or python, which is worse than a slightly larger binary.
   akmesh: `find` has no `-maxdepth`, `head` has no `-3`. Record it in
   `docs/measurements.md` instead of patching the upstream command.
 
+## Reuse before building
+
+Before implementing a feature, look for the module that already does it or
+something close: search the repo for the verb and the noun, not for a file name.
+Extending the existing one beats adding a second.
+
+The same check covers the libraries already linked in. `rgcmd` is a thin layer
+over gripgrep, so a glob matcher, a gitignore reader or a directory walker is
+usually a call away instead of a new package; that code is older and better
+tested than anything written here this week (the `.dockerignore` matcher is
+gripgrep's `glob.Set` for exactly this reason). Read a dependency before writing
+a rival for it.
+
+The check runs in both directions: when a module grows a capability, ask which
+other commands need the same thing, and let the helper live where they can all
+reach it (`internal/`) rather than inside the first caller that wanted it.
+
+DRY and KISS decide the outcome: one implementation, the smallest one that
+holds.
+
 ## Adding our own commands
 
 - One package per command under `internal/<name>`, with the Windows and the

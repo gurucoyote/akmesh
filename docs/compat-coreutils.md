@@ -28,6 +28,9 @@ Drei Routen je Luecke:
     dd if= of= bs= count=, tar -c -f -x -t -v (unkomprimiert)
     gzip -d -c, base64 -d, shasum -a 256
     date -u -r, id -u/-g/-G/-n, which -a, sleep 0.2 / 1m
+    date -d (today, yesterday, tomorrow, Wochentage, +3 days, 2 days ago),
+    date -I -R --iso-8601, date +%s +%N   (Semantik wie GNU; "next" noch nicht,
+                                           siehe D und acmesh-c8vp)
     ps -ef / ps aux / ps -eo / ps -p   (Spalten wie procps: UID PID PPID C
                                        STIME TTY TIME CMD bzw. USER PID %CPU
                                        %MEM VSZ RSS TTY STAT START TIME COMMAND)
@@ -149,7 +152,11 @@ auch Befehle ab, die wir nicht neu schreiben wollen.
   dokumentieren.
 - dd: conv=-Kombinationen und status=progress-Details - nur die
   gemessenen Formen zusagen.
-- date: natuerliche Sprache ("next monday") - bewusst nicht.
+- date: die ganze GNU-Sprache ("third friday", "2 fortnights") - bewusst nicht.
+  Verstanden wird die gemessene Teilmenge (siehe A). Fuer "next <Wochentag>"
+  gilt GNU (Coreutils-Handbuch 29.6: eine Woche nach dem, was der Tag allein
+  ergibt). Entschieden am 05.12.2026, der Parser setzt es noch nicht so um
+  (acmesh-c8vp).
 
 ## E. Reihenfolge nach Nutzen je Byte
 

@@ -9126,3 +9126,22 @@ aus compose_up.go aus der nicht getaggten compose.go aufruft
 sendmail nichts zu tun, dafuer ein eigenes Ticket. sendmail selbst ist
 fuer Windows gebaut und gelaufen: GOOS=windows go build ./cmd/sendmail,
 --help Exit 0, -Z mit Ablehnung und Schalterliste, kein Empfaenger Exit 2.
+
+## Windows-Build repariert (05.12.2026, acmesh-96ro)
+
+Das Windows-Multicall-Binary baute nicht, weil die nicht getaggte
+internal/narwal/compose.go linux-only-Funktionen aus compose_up.go
+(go:build linux) aufrief: profileActive, runComposeUp, runComposeDown,
+runComposePs, runComposeLogs, runComposeExec. Eingefuehrt durch die
+Compose-Arbeit vom 05.12.2026 (cfb68fe und Folge).
+
+Behebung: compose.go traegt jetzt //go:build linux wie alle anderen
+Compose-Dateien. Einziger Aufrufer ist der Linux-Dispatcher in narwal.go,
+unter Windows geht alles ohnehin ueber narwal_windows.go an WSL weiter.
+Kein Stub, keine tote Funktion.
+
+Belege: GOOS=windows go build ./internal/narwal/ ok, Linux-Paket ok,
+go test ./internal/narwal/ gruen. Windows-Bau erfolgreich: akmesh.exe
+21,3 MiB (21251072 Bytes), Windows PE, stripped; sendmail --help Exit 0,
+kein Empfaenger Exit 2. Batterie auf dem Windows-Ziel:
+./scripts/test-akmesh.sh ./akmesh.exe: 411 Pruefungen 0 Fehler.

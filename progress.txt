@@ -380,3 +380,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 05.12.2026: narwal compose profiles mit --profile, deploy mit Verweis auf docker abgelehnt, Abgrenzung was narwal kann und was nicht in docs/design/narwal-compose-support.md. Linux 581/0, Windows 408/0.
 
 05.12.2026 sendmail-Befehl gebaut (acmesh-0qo7): -t, -f, -F, SMTP 25/465/587, Policy-Gate, Batterie 585/0; Windows-Multicall durch narwal-Compose-Bruch blockiert, eigenes Ticket
+05.12.2026 Windows-Build repariert (acmesh-96ro): compose.go als linux-only getaggt, akmesh.exe 21,3 MiB, Batterie 411/0

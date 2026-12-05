@@ -8862,3 +8862,40 @@ Batterie: Linux 574 Pruefungen 0 Fehler (drei neue), Windows 408 Pruefungen
 0 Fehler, `help-audit --check` sauber. Groessen: `akmesh` 22.4 MiB
 (23470307 Bytes), `akmesh.exe` 20.2 MiB (21173248 Bytes).
 
+## narwal build: Cache (05.12.2026, acmesh-ndiv)
+
+Der Vertrag ist absichtlich streng: gecacht wird nur, was vollstaendig gehasht ist,
+ein Treffer wird immer angezeigt, und ein kaputter Eintrag heisst neu bauen statt
+halb anwenden. Der Schluessel ist eine Kette - Basis-Image (Hash seiner
+`image.json`), dann je Instruktion ein Hash ueber den Text davor und den Schritt
+selbst; `COPY` geht mit einem Hash der tatsaechlich geschriebenen Dateien ein, damit
+eine geaenderte Quelldatei alles dahinter entwertet. Gecacht werden `RUN`-Schritte
+(der teure Teil); `COPY` und die Metadateninstruktionen schieben nur die Kette.
+
+Gemessen, Dockerfile mit COPY, `RUN sleep 1`, zweitem RUN:
+
+- Erster Bau: alle Schritte laufen. Zweiter Bau mit gleichem Text: `CACHED step 3/5`
+  und `CACHED step 4/5`, Bild identisch.
+- `inhalt.txt` geaendert: kein Treffer, alle RUN laufen neu, das Ergebnis enthaelt
+  den neuen Inhalt (`verarbeitet` und `zwei`) - die Kette ueber COPY greift.
+- RUN-Text geaendert: nur dieser Schritt und die folgenden laufen.
+- `--no-cache`: kein Treffer, nichts wird gespeichert.
+- Loeschung im Cache: `RUN rm -f /etc/alpine-release`, danach ein zweiter Bau nur
+  aus dem Cache - der Lauf zeigt `datei ist weg` und
+  `ls: /etc/alpine-release: No such file or directory`, also dieselbe Loeschung.
+  Dabei fiel auf, dass overlayfs eine Loeschung hier als Zeichengeraet 0:0 unter
+  dem Originalnamen ablegt und nicht als `.wh.`-Datei; beides wird jetzt als
+  Loeschung gelesen, und im Cache-Tar wird die 0:0-Form als `.wh.`-Eintrag
+  geschrieben, weil `extractLayer` nur diese kennt.
+- Absichtlich verfaelschter Eintrag: `does not match its checksum, rebuilding the
+  step` - nur dieser Schritt wird neu gebaut, das Bild bleibt korrekt.
+- `narwal cache ls` listet Eintraege mit Groesse (z. B. 3.5 KiB, 2.0 KiB),
+  `narwal cache prune N` raeumt auf die aeltesten zuerst; `prune 0` leert alles.
+
+Grenze, die bleibt: ein `RUN`, das aus dem Netz holt, ist bei gleichem Text ein
+Treffer - wie bei docker. Frische Pakete verlangen `--no-cache`.
+
+Batterie: Linux 576 Pruefungen 0 Fehler (zwei neue: Treffer und `--no-cache`),
+Windows 408 Pruefungen 0 Fehler. Groessen: `akmesh` 22.4 MiB, `akmesh.exe`
+20.2 MiB (21173248 Bytes).
+

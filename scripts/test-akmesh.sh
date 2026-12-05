@@ -468,6 +468,14 @@ case "$BIN" in
 		check narwal-build-dockerignore-baut "ja" "$( (cd "$DI" && timeout 300 $BIN narwal build -t akmesh-bat:di . >/dev/null 2>&1) && echo ja || echo nein)"
 		check narwal-build-dockerignore-haelt-geheim "ja" "$(timeout 60 $BIN narwal run --rm akmesh-bat:di 2>/dev/null | tr -d '\r' | grep -qx 'app.txt' && echo ja)"
 		check narwal-build-dockerignore-absage "ja" "$(printf 'FROM alpine\nCOPY .env /app/.env\n' >"$DI/Dockerfile.env"; (cd "$DI" && timeout 120 $BIN narwal build -f Dockerfile.env -t akmesh-bat:di2 . 2>&1) | grep -q 'excluded by .dockerignore' && echo ja)"
+		# Build cache: the second build of the same Dockerfile must say CACHED,
+		# and --no-cache must never. The RUN text carries the shell's PID, so the
+		# first build is a miss even when the cache still holds older entries.
+		printf 'FROM alpine\nRUN echo bat%s > /marke.txt\nCMD ["cat","/marke.txt"]\n' "$$" >"$BATCTX/Dockerfile.cache"
+		( cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.cache -t akmesh-bat:cache . >/dev/null 2>&1 )
+		check narwal-build-cache-trifft "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.cache -t akmesh-bat:cache2 . 2>&1) | grep -q 'CACHED step' && echo ja)"
+		check narwal-build-cache-aus "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build --no-cache -f Dockerfile.cache -t akmesh-bat:cache3 . 2>&1) | grep -q 'CACHED step' || echo ja)"
+		$BIN narwal rmi akmesh-bat:cache akmesh-bat:cache2 akmesh-bat:cache3 >/dev/null 2>&1
 		$BIN narwal rmi akmesh-bat:di >/dev/null 2>&1
 	fi
 	# A detached run must return at once even when the caller pipes its output;

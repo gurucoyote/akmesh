@@ -9023,3 +9023,25 @@ Batterie: Linux 581 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler. Der
 up/down-Teil der Batterie braucht eine echte Bruecke und laeuft nur, wenn eine
 da ist; der Beleg oben stammt aus dem Lauf am echten Ziel.
 
+## narwal compose: restart-Richtlinien und healthcheck (05.12.2026, acmesh-cjlk)
+
+- `healthcheck` mit test, interval, timeout, retries, start_period wird wie bei
+  docker in der Box ausgefuehrt und waehrend up abgefragt. `depends_on` mit
+  `condition: service_healthy` wartet, bis die Abhaengigkeit healthy meldet
+  (gemessen: `db healthy` erschien vor `Started web`).
+- `restart` mit no, always, unless-stopped, on-failure wird beim Anlauf
+  angewendet: ein Dienst, der sofort abstirbt, wird bis zu dreimal neu gestartet
+  (gemessen: `flaky` mit exit 3 und on-failure). Ein Dauer-Watcher ueber den
+  Start hinaus gibt es nicht: was dauernd liest, laesst sich nicht abschalten.
+  Die Richtlinie greift also auch beim naechsten up.
+- Die Gesundheits-Abfrage wartet, bis die Box antwortet. Wer zu frueh in einen
+  Namensraum tritt, sieht noch den Host-Root (gemessen 05.12.2026: `cat
+  /marke.txt: No such file` direkt nach up).
+- `compose exec web sh -c '...'`nimmt die Flags des Befehls an. Vorher: `unknown
+  flag "-c"`, weil der eigene Parser sie frass, bevor exec sie sah.
+- Der Exit-Code steht in der Status-Datei der Box, nicht im laufenden Feld des
+  ps; on-failure las zuvor den falschen Code (0 statt 3).
+
+Batterie: Linux 581 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler,
+`go test ./internal/narwal/` gruen, `help-audit --check` sauber.
+

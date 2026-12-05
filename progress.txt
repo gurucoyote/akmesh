@@ -376,4 +376,5 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 05.12.2026: narwal compose angefangen - config liest compose.yaml streng (unbekannte Schluessel mit Zeile abgelehnt) und gibt den Plan aus; up/down folgen. Linux 581/0, Windows 408/0.
 05.12.2026: narwal compose up/down/ps - Projektnetz mit DROP-Regeln wie docker, depends_on-Reihenfolge, Dienstnamen als Alias in hosts, ps --format=json, down raeumt auf. Linux 581/0, Windows 408/0.
 05.12.2026: narwal compose logs/exec/--force-recreate/--remove-orphans/--rmi; Port-Probe mit Geduld, Zustand wird bei Abbruch gemergt statt ueberschrieben. Linux 581/0, Windows 408/0.
+05.12.2026: narwal compose healthcheck + service_healthy, restart-Richtlinien beim Anlauf, exec nimmt Befehls-Flags. Linux 581/0, Windows 408/0.
 

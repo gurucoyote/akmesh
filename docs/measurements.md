@@ -8831,3 +8831,34 @@ Batterie: Linux 571 Pruefungen 0 Fehler (zwei neue fuer Multi-Stage), Windows
 
 Still offen: Cache, `ADD` mit URLs, `.dockerignore`, `HEALTHCHECK`, `SHELL`.
 
+## narwal build: .dockerignore (05.12.2026, acmesh-gzo8)
+
+Weil ein Image weitergegeben wird und ein Archiv aus `narwal save` erst recht, ist
+`.dockerignore` hier kein Transportfilter wie bei docker, sondern der Schutz davor,
+dass `.env`, Schluessel und `.git` in das Image wandern. Gemessen vorher, Kontext
+mit `.env`, `.git/HEAD`, `node_modules/a.js`, `COPY * /app/`: im Image lagen
+`.env`, `.git`, `Dockerfile`, `app.txt` und `node_modules`.
+
+Die Musterpruefung ist gripgreps Gitignore-Maschine (`glob.Set` aus
+`git.site.quack-lab.dev/dave/gripgrep/glob`), nicht ein zweiter Glob: dieselbe
+Syntax wie `.gitignore` - verankerte Muster, `**`, `!`-Ausnahmen, Zeichenklassen,
+letzte Regel gewinnt. Der Kommentar im Code nennt den Grund: eine getestete
+Maschine schlaegt zwei, die auseinanderlaufen.
+
+Gemessen mit `.env`, `.git`, `node_modules`, `*.log`, `!logs/keep.log`:
+
+- `COPY * /app/` legt nur `app.txt`, `logs` und `Dockerfile` ab; `.env`, `.git` und
+  `node_modules` fehlen.
+- `COPY .env /app/.env` wird mit "excluded by .dockerignore" abgelehnt, also auch
+  der ausdrueckliche Weg zu einer ausgeschlossenen Datei.
+- `COPY logs/ /app/logs/` bringt mit der Ausnahmen-Regel nur `keep.log`; vorher
+  lag `a.log` daneben, weil die Pruefung fuer die Wurzel einer Copy nicht lief -
+  gefunden durch diesen Test, korrigiert.
+- Eine Regel, die git selbst ablehnt (abschliessender Backslash, offene
+  Alternativgruppe), bricht den Bau mit Zeilennummer ab. Eine ungeschlossene
+  Zeichenklasse ist dagegen bei gitignore kein Fehler, sondern ein literales `[`.
+
+Batterie: Linux 574 Pruefungen 0 Fehler (drei neue), Windows 408 Pruefungen
+0 Fehler, `help-audit --check` sauber. Groessen: `akmesh` 22.4 MiB
+(23470307 Bytes), `akmesh.exe` 20.2 MiB (21173248 Bytes).
+

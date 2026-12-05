@@ -454,6 +454,21 @@ case "$BIN" in
 		check narwal-build-multistage-baut "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.ms -t akmesh-bat:ms . >/dev/null 2>&1) && echo ja || echo nein)"
 		check narwal-build-multistage-laeuft "stufe" "$(timeout 60 $BIN narwal run --rm akmesh-bat:ms 2>/dev/null | tr -d '\r' | head -1)"
 		$BIN narwal rmi akmesh-bat:ms >/dev/null 2>&1
+		# .dockerignore: what COPY * may see is decided before the copy. The
+		# check writes a secret and a .git directory into the context and asks
+		# the built image whether they are there - the point is the secret, not
+		# the size.
+		DI="$BATCTX/di"
+		rm -rf "$DI"; mkdir -p "$DI/.git"
+		echo GEHEIM=token >"$DI/.env"
+		echo ref >"$DI/.git/HEAD"
+		echo hallo >"$DI/app.txt"
+		printf '.env\n.git\n' >"$DI/.dockerignore"
+		printf 'FROM alpine\nCOPY * /app/\nCMD ["ls","-a","/app"]\n' >"$DI/Dockerfile"
+		check narwal-build-dockerignore-baut "ja" "$( (cd "$DI" && timeout 300 $BIN narwal build -t akmesh-bat:di . >/dev/null 2>&1) && echo ja || echo nein)"
+		check narwal-build-dockerignore-haelt-geheim "ja" "$(timeout 60 $BIN narwal run --rm akmesh-bat:di 2>/dev/null | tr -d '\r' | grep -qx 'app.txt' && echo ja)"
+		check narwal-build-dockerignore-absage "ja" "$(printf 'FROM alpine\nCOPY .env /app/.env\n' >"$DI/Dockerfile.env"; (cd "$DI" && timeout 120 $BIN narwal build -f Dockerfile.env -t akmesh-bat:di2 . 2>&1) | grep -q 'excluded by .dockerignore' && echo ja)"
+		$BIN narwal rmi akmesh-bat:di >/dev/null 2>&1
 	fi
 	# A detached run must return at once even when the caller pipes its output;
 	# a forwarder that kept the caller's stderr open made the pipeline hang

@@ -8899,3 +8899,21 @@ Batterie: Linux 576 Pruefungen 0 Fehler (zwei neue: Treffer und `--no-cache`),
 Windows 408 Pruefungen 0 Fehler. Groessen: `akmesh` 22.4 MiB, `akmesh.exe`
 20.2 MiB (21173248 Bytes).
 
+## narwal build: Formen, die ein Agent schreibt (05.12.2026, acmesh-syvl)
+
+- `RUN ["/bin/sh","-c","echo $GRUSS > /g.txt"]` (Ausfuehrungsform) laeuft, mit
+  Argumentersetzung wie bei der Shellform - gemessen: das Bild gibt `hallo welt` aus.
+- `ENV GRUSS   hallo welt` (alte Form, ein Paar ohne Gleichheitszeichen) setzt die
+  Variable auf den Rest der Zeile; vorher blieb sie still leer.
+- `ADD` kann zwei Dinge mehr als `COPY`: ein Archiv wird entpackt (`ADD paket.tgz
+  /entpackt/` ergibt `/entpackt/innen.txt`) und eine URL wird geholt
+  (`ADD http://127.0.0.1:18411/seite.txt /netz/seite.txt`). Die erste Fassung legte
+  das Ziel immer als Verzeichnis an, also `/netz/seite.txt/seite.txt`; Ziel ohne
+  Schraegstrich am Ende ist jetzt die Datei selbst.
+- `--target bau` baut nur diese Stufe (gemessen: zwei Instruktionen statt vier);
+  ein unbekannter Name bricht mit `no stage of that name` ab.
+- `--build-arg NAME` ohne Wert nimmt den Wert aus der Umgebung des Aufrufs - wie
+  docker; gemessen `NAME=Martin ... --build-arg NAME` ergibt `name=Martin`.
+
+Batterie: Linux 578 Pruefungen 0 Fehler, Windows 408 Pruefungen 0 Fehler.
+

@@ -476,6 +476,13 @@ case "$BIN" in
 		check narwal-build-cache-trifft "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.cache -t akmesh-bat:cache2 . 2>&1) | grep -q 'CACHED step' && echo ja)"
 		check narwal-build-cache-aus "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build --no-cache -f Dockerfile.cache -t akmesh-bat:cache3 . 2>&1) | grep -q 'CACHED step' || echo ja)"
 		$BIN narwal rmi akmesh-bat:cache akmesh-bat:cache2 akmesh-bat:cache3 >/dev/null 2>&1
+		# Dockerfile forms an agent writes: RUN in exec form, the old
+		# "ENV NAME value" spelling, and --target naming a stage that is not there.
+		printf 'FROM alpine\nENV GRUSS   hallo welt\nRUN ["/bin/sh","-c","echo $GRUSS > /g.txt"]\nCMD ["cat","/g.txt"]\n' >"$BATCTX/Dockerfile.forms"
+		check narwal-build-exec-und-env "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.forms -t akmesh-bat:forms . >/dev/null 2>&1 && timeout 60 $BIN narwal run --rm akmesh-bat:forms 2>/dev/null | grep -q 'hallo welt') && echo ja)"
+		$BIN narwal rmi akmesh-bat:forms >/dev/null 2>&1
+		printf 'FROM alpine AS a\nRUN true\n' >"$BATCTX/Dockerfile.tgt"
+		check narwal-build-target-unbekannt "ja" "$( (cd "$BATCTX" && timeout 120 $BIN narwal build --target nix -f Dockerfile.tgt -t akmesh-bat:tgt . 2>&1) | grep -q 'no stage of that name' && echo ja)"
 		$BIN narwal rmi akmesh-bat:di >/dev/null 2>&1
 	fi
 	# A detached run must return at once even when the caller pipes its output;

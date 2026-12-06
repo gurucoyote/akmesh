@@ -152,6 +152,9 @@ dort die Auswahl eine Frage des Abbilds ist und nicht des Downloads.
    und lokaler Lauf dieselben Schritte gehen; die Pakete heißen
    akmesh-<version>-<os>-<arch>[-profil], das Binary darin immer akmesh.
 5. Messung: siehe docs/measurements.md, Abschnitt "Download-Profile".
+   Lokal heissen die Profil-Binaries akmesh-profile-<profil>, damit sie nicht
+   mit den Split-Binaries akmesh-docs/-net/-shell/-write kollidieren; im Paket
+   heisst das Binary immer akmesh (scripts/package-release.sh).
 6. sqlite3 liegt in der eigenen Klasse db und damit zunaechst nur in full
    (Entscheidung Martin, 06.12.2026). Die Engine kostet rund 5 MB; in den
    kleinen Downloads waere sie der groesste Einzelposten. Kein Profil nennt

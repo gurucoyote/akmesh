@@ -132,10 +132,10 @@ fi
 
 DIR=${1:-.}
 suffix=""
-if [ -x "$DIR/akmesh-core.exe" ]; then suffix=".exe"; fi
+if [ -x "$DIR/akmesh-profile-core.exe" ]; then suffix=".exe"; fi
 
 missing=0
-for name in "akmesh-core$suffix" "akmesh-net$suffix" "akmesh-remote$suffix" "akmesh-docs$suffix" "akmesh$suffix"; do
+for name in "akmesh-profile-core$suffix" "akmesh-profile-net$suffix" "akmesh-profile-remote$suffix" "akmesh-profile-docs$suffix" "akmesh$suffix"; do
 	if [ ! -x "$DIR/$name" ]; then
 		echo "FAIL $name not found in $DIR"
 		missing=$((missing + 1))
@@ -146,14 +146,14 @@ if [ "$missing" -gt 0 ]; then
 	exit 1
 fi
 
-core_checks "$DIR/akmesh-core$suffix"
-net_checks "$DIR/akmesh-net$suffix"
-remote_checks "$DIR/akmesh-remote$suffix"
-docs_checks "$DIR/akmesh-docs$suffix"
+core_checks "$DIR/akmesh-profile-core$suffix"
+net_checks "$DIR/akmesh-profile-net$suffix"
+remote_checks "$DIR/akmesh-profile-remote$suffix"
+docs_checks "$DIR/akmesh-profile-docs$suffix"
 full_checks "$DIR/akmesh$suffix"
 
 if [ -z "$suffix" ]; then
-	for bin in akmesh-core akmesh-net akmesh-remote akmesh-docs akmesh; do
+	for bin in akmesh-profile-core akmesh-profile-net akmesh-profile-remote akmesh-profile-docs akmesh; do
 		static_check "$DIR/$bin"
 	done
 fi

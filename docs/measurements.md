@@ -8951,6 +8951,37 @@ Bytes). Die Linux-Binary liegt damit über der Warnlinie von 25.000.000 Bytes
 (acmesh-94e.15, acmesh-m5j, acmesh-54s.1). Der Schnitt für die Downloads
 gehört zu acmesh-s1hn.7.
 
+### Profil-Binaries und Bindung (acmesh-x1zx, 07.12.2026)
+
+Zwei Ursachen, beide am gebauten Artefakt belegt:
+
+1. Bindung. Die Shell dieses Rechners hat CGO_ENABLED=1 (gemessen: go env
+   CGO_ENABLED -> 1). Ohne eigene Vorgabe linkte go os/user und net gegen musl,
+   jedes Profil wurde dynamisch ("interpreter /lib/ld-musl-x86_64.so.1"), und
+   test-tiers meldete fünf "is not static"-Fehler. scripts/build-bb.sh setzt
+   jetzt CGO_ENABLED=0; keiner der Befehle braucht cgo. Danach meldet der Bau
+   für alle fünf Profile "statically linked".
+2. Namenskollision. Ein Profilbau schrieb akmesh-core/-net/-remote/-docs, ein
+   voller Bau schreibt die Split-Binaries akmesh-docs, akmesh-net,
+   akmesh-shell, akmesh-write in dasselbe Verzeichnis. Nach einem vollen Bau
+   las test-tiers die Split-Binaries als Profil-Binaries und meldete 28 Fehler
+   ("akmesh-docs: sh is present, and it must not be" usw.). Profile heißen
+   jetzt akmesh-profile-<name> (Windows: .exe); scripts/package-release.sh und
+   scripts/test-tiers.sh folgen dem Namen.
+
+Nach beiden Korrekturen, gemessen mit ./scripts/test-tiers.sh .
+
+    akmesh-profile-core    linux/amd64  15.966.332 Bytes  (15,2 MiB)  statisch, gestrippt
+    akmesh-profile-net     linux/amd64  18.821.244 Bytes  (17,9 MiB)  statisch, gestrippt
+    akmesh-profile-remote  linux/amd64  21.098.620 Bytes  (20,1 MiB)  statisch, gestrippt
+    akmesh-profile-docs    linux/amd64  10.420.348 Bytes  ( 9,9 MiB)  statisch, gestrippt
+    akmesh                 linux/amd64  27.885.692 Bytes  (26,6 MiB)  statisch, gestrippt
+    akmesh.exe             windows/amd64 24.898.048 Bytes (23,7 MiB)  PE, gestrippt
+
+Ergebnis: test-tiers . meldet "129 checks, 0 failures"; --profile full auf
+akmesh.exe meldet "12 checks, 0 failures (full)". Golden-Batterie sqlite3
+danach erneut 44 von 44 auf beiden Zielen.
+
 ### Golden-Batterie (acmesh-s1hn.6, 06.12.2026)
 
 scripts/test-sqlite3-golden.sh spielt die 44 aufgezeichneten Fälle aus

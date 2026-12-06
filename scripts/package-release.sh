@@ -41,7 +41,7 @@ NAME="akmesh-${VERSION}-${GOOS}-${GOARCH}"
 
 # The build names the binary after the profile; the package does not, see above.
 BIN=akmesh
-[ "$PROFILE" = full ] || BIN="akmesh-$PROFILE"
+[ "$PROFILE" = full ] || BIN="akmesh-profile-$PROFILE"
 [ "$GOOS" = windows ] && BIN="$BIN.exe"
 
 AKMESH_ARCH=$GOARCH ./scripts/build-bb.sh "$GOOS" "$PROFILE"

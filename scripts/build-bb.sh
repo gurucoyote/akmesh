@@ -19,6 +19,12 @@ set -eu
 
 PLATFORM=${1:-linux}
 PROFILE=${2:-full}
+# The downloads are static on purpose: they run on a foreign system and inside a
+# scratch image where no libc is guaranteed. A caller with CGO_ENABLED=1 (as this
+# shell had, 07.12.2026) would otherwise link os/user and net against musl and
+# silently produce a dynamic binary; the size report and test-tiers caught it
+# (acmesh-x1zx). None of the commands needs cgo.
+export CGO_ENABLED=0
 # The name this build answers to. The sources stay akmesh; the binary, the
 # messages and the issuer of a test certificate say whatever is set here:
 #   AKMESH_NAME=bssdsh ./scripts/build-bb.sh linux
@@ -56,13 +62,16 @@ esac
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # A profile other than full gets its own file name, so both builds can sit next
-# to each other without one overwriting the other.
+# to each other without one overwriting the other - and without colliding with
+# the split binaries akmesh-docs, akmesh-net, akmesh-shell and akmesh-write,
+# which a full build writes into the same directory. That collision made
+# test-tiers read a split binary as a profile binary (acmesh-x1zx).
 case "$PROFILE" in
 full) ;;
 *)
 	case "$OUT" in
-	*.exe) OUT="${OUT%.exe}-$PROFILE.exe" ;;
-	*) OUT="$OUT-$PROFILE" ;;
+	*.exe) OUT="$NAME-profile-$PROFILE.exe" ;;
+	*) OUT="$NAME-profile-$PROFILE" ;;
 	esac
 	;;
 esac

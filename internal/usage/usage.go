@@ -607,6 +607,19 @@ var Texts = map[string]Entry{
 			"  -d, --numeric-suffixes  numeric instead of alphabetic suffixes\n" +
 			"      --additional-suffix=SUF  append SUF to each name",
 	},
+	"sqlite3": {
+		"[OPTIONS] FILENAME [SQL...]",
+		"  -csv, -tabs, -line  set the output mode (list is the default)\n" +
+			"  -header, -noheader  turn column headers on or off\n" +
+			"  -separator SEP      column separator for list output\n" +
+			"  -nullvalue TEXT     text printed for NULL, empty by default\n" +
+			"  -readonly           open the database read-only\n" +
+			"  -cmd COMMAND        run COMMAND before reading stdin\n" +
+			"  -init FILENAME      read and run the named file first\n" +
+			"  -bail               stop after the first error\n" +
+			"  -echo               print input before running it\n" +
+			"  -version            show the SQLite version and source id",
+	},
 	"stat": {
 		"[-c FORMAT | --printf=FORMAT] [-t] [-f] [-L] FILE...",
 		"  -c FORMAT, --format=FORMAT  print FORMAT, then a newline\n" +

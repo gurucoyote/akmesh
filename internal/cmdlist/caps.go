@@ -99,6 +99,7 @@ var caps = map[string]string{
 	"shuf":      CapFiles,
 	"sort":      CapFiles,
 	"split":     CapFiles,
+	"sqlite3":   CapFiles,
 	"stat":      CapFiles,
 	"strings":   CapFiles,
 	"sum":       CapFiles,

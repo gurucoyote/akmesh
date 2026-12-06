@@ -21,12 +21,13 @@ import (
 	"github.com/gurucoyote/akmesh/internal/tools"
 	"github.com/gurucoyote/akmesh/internal/toolsed"
 	"github.com/gurucoyote/akmesh/internal/toolsh"
+	"github.com/gurucoyote/akmesh/internal/toolsqlite"
 	"github.com/gurucoyote/akmesh/internal/toolsvc"
 	"github.com/gurucoyote/akmesh/internal/tooltar"
 )
 
 // All is every command the full binary carries, keyed by name.
-var All = merge(tools.Commands, toolsed.Commands, tooldiff.Commands, toolpkg.Commands, toolnet.Commands, toolsh.Commands, toolsvc.Commands, tooljq.Commands, tooltar.Commands, toolnode.Commands, toolkpm.Commands, sendmail.Commands)
+var All = merge(tools.Commands, toolsed.Commands, tooldiff.Commands, toolpkg.Commands, toolnet.Commands, toolsh.Commands, toolsvc.Commands, tooljq.Commands, tooltar.Commands, toolnode.Commands, toolkpm.Commands, toolsqlite.Commands, sendmail.Commands)
 
 // merge joins the block tables and refuses a name that two blocks claim: two
 // entries would mean one of them is dead code that looks alive.

@@ -126,6 +126,7 @@ var groups = map[string]string{
 	"shuf":      Files,
 	"sort":      Files,
 	"split":     Files,
+	"sqlite3":   Files,
 	"stat":      Files,
 	"strings":   Files,
 	"readelf":   Files,

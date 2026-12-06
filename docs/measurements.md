@@ -8851,3 +8851,17 @@ zählt einmal pro Nachricht, nicht pro Ausführung.
   aus, unabhängig davon.
 - `unistr()` und `json_group_array()` sind in beiden vorhanden.
 
+### Groesse nach dem Einbau des Kommandos (06.12.2026)
+
+Gebaut mit scripts/build-bb.sh fuer beide Ziele, Werte aus der report-Zeile
+bzw. aus `ls -l` nach dem Bau:
+
+    akmesh       linux/amd64   27.795.683 Bytes   27,8 MB (26,5 MiB)   dynamisch, gestrippt
+    akmesh.exe   windows/amd64 24.755.200 Bytes   24,8 MB (23,6 MiB)   PE, gestrippt
+
+Zuwachs gegenueber dem Stand ohne sqlite3: Linux 3.809.383 Bytes, Windows
+3.501.568 Bytes (gemessen an den vorherigen Bauten 23.969.916 bzw. 21.252.608
+Bytes). Die Linux-Binary liegt damit ueber der Warnlinie von 25.000.000 Bytes
+(acmesh-94e.15, acmesh-m5j, acmesh-54s.1). Der Schnitt fuer die Downloads
+gehoert zu acmesh-s1hn.7.
+

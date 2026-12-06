@@ -1,0 +1,227 @@
+package sqlite3
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func run(t *testing.T, args []string, stdin string) (stdout, stderr string, code int) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code = Run(args, strings.NewReader(stdin), &out, &errb)
+	return out.String(), errb.String(), code
+}
+
+func TestSelectFromCommandLine(t *testing.T) {
+	out, errs, code := run(t, []string{":memory:", "select 1"}, "")
+	if code != 0 || errs != "" {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+	if out != "1\n" {
+		t.Fatalf("out=%q", out)
+	}
+}
+
+func TestMultipleStatementsAndRows(t *testing.T) {
+	out, _, code := run(t, []string{":memory:",
+		"create table t(x); insert into t values(1),(2); select x from t order by x"}, "")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if out != "1\n2\n" {
+		t.Fatalf("out=%q", out)
+	}
+}
+
+func TestHeadersSeparatorNullvalue(t *testing.T) {
+	out, _, code := run(t, []string{"-header", "-separator", ";", "-nullvalue", "NULL", ":memory:",
+		"select 1 as id, null as note"}, "")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	want := "id;note\n1;NULL\n"
+	if out != want {
+		t.Fatalf("out=%q want %q", out, want)
+	}
+}
+
+func TestCSVQuoting(t *testing.T) {
+	out, _, code := run(t, []string{"-csv", ":memory:", `select 'a,b', 'q"x', 'plain'`}, "")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	want := "\"a,b\",\"q\"\"x\",plain\n"
+	if out != want {
+		t.Fatalf("out=%q want %q", out, want)
+	}
+}
+
+func TestLineMode(t *testing.T) {
+	out, _, code := run(t, []string{"-line", ":memory:", "select 1 as a, 'x' as b"}, "")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	want := "a = 1\nb = x\n"
+	if out != want {
+		t.Fatalf("out=%q want %q", out, want)
+	}
+}
+
+func TestBlobAndNull(t *testing.T) {
+	out, _, code := run(t, []string{":memory:", `select x'410042', null, ''`}, "")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	want := "A||\n"
+	if out != want {
+		t.Fatalf("out=%q want %q", out, want)
+	}
+}
+
+func TestStdinBatch(t *testing.T) {
+	in := "create table t(x);\ninsert into t values(7);\nselect x from t;\n"
+	out, _, code := run(t, []string{":memory:"}, in)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if out != "7\n" {
+		t.Fatalf("out=%q", out)
+	}
+}
+
+func TestStdinWithoutSemicolonRuns(t *testing.T) {
+	out, _, code := run(t, []string{":memory:"}, "select 9\n")
+	if code != 0 || out != "9\n" {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
+
+func TestParseErrorNamesLine(t *testing.T) {
+	out, errs, code := run(t, []string{":memory:"}, "select 1;\nselect * from nope;\n")
+	if code != 1 {
+		t.Fatalf("code=%d", code)
+	}
+	if out != "1\n" {
+		t.Fatalf("out=%q", out)
+	}
+	if !strings.Contains(errs, "Parse error near line 2: no such table: nope") {
+		t.Fatalf("stderr=%q", errs)
+	}
+}
+
+func TestRuntimeErrorUsesSQLErrorCode(t *testing.T) {
+	out, errs, code := run(t, []string{":memory:",
+		"create table u(a unique); insert into u values(1); insert into u values(1)"}, "")
+	if code != 19 {
+		t.Fatalf("code=%d stderr=%q out=%q", code, errs, out)
+	}
+	if !strings.Contains(errs, "Error: stepping, UNIQUE constraint failed: u.a (19)") {
+		t.Fatalf("stderr=%q", errs)
+	}
+}
+
+func TestReadonlyWriteExitsWithEights(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "x.db")
+	if _, _, code := run(t, []string{db, "create table t(a)"}, ""); code != 0 {
+		t.Fatalf("setup code=%d", code)
+	}
+	_, errs, code := run(t, []string{"-readonly", db, "create table u(a)"}, "")
+	if code != 8 {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+}
+
+func TestMissingDatabaseError(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "no", "x.db")
+	_, errs, code := run(t, []string{missing, "select 1"}, "")
+	if code != 1 {
+		t.Fatalf("code=%d", code)
+	}
+	if !strings.Contains(errs, "unable to open database") {
+		t.Fatalf("stderr=%q", errs)
+	}
+}
+
+func TestUnknownOptionListsFlags(t *testing.T) {
+	_, errs, code := run(t, []string{"-nope", ":memory:"}, "")
+	if code != 2 {
+		t.Fatalf("code=%d", code)
+	}
+	if !strings.Contains(errs, "unknown option: -nope") || !strings.Contains(errs, "-readonly") {
+		t.Fatalf("stderr=%q", errs)
+	}
+}
+
+func TestUnsupportedDotCommand(t *testing.T) {
+	_, errs, code := run(t, []string{":memory:"}, ".tables\n")
+	if code != 2 {
+		t.Fatalf("code=%d", code)
+	}
+	if !strings.Contains(errs, ".tables: not supported by akmesh sqlite3") {
+		t.Fatalf("stderr=%q", errs)
+	}
+}
+
+func TestHelpAndVersion(t *testing.T) {
+	out, _, code := run(t, []string{"-help"}, "")
+	if code != 0 || !strings.Contains(out, "Usage: sqlite3") {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+	out, _, code = run(t, []string{"-version"}, "")
+	if code != 0 || !strings.HasPrefix(out, "3.") {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+	out, _, code = run(t, []string{":memory:"}, ".version\n.quit\n")
+	if code != 0 || !strings.Contains(out, "3.") {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
+
+func TestQuitWithCode(t *testing.T) {
+	_, _, code := run(t, []string{":memory:"}, ".exit 3\n")
+	if code != 3 {
+		t.Fatalf("code=%d", code)
+	}
+}
+
+func TestBailStopsAfterError(t *testing.T) {
+	out, _, code := run(t, []string{"-bail", ":memory:"}, "select * from nope;\nselect 1;\n")
+	if code != 1 {
+		t.Fatalf("code=%d", code)
+	}
+	if out != "" {
+		t.Fatalf("out=%q", out)
+	}
+}
+
+func TestCmdRunsBeforeStdin(t *testing.T) {
+	out, _, code := run(t, []string{"-cmd", "create table t(x)", "-cmd", "insert into t values(5)", ":memory:"},
+		"select x from t;\n")
+	if code != 0 || out != "5\n" {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
+
+func TestInitFile(t *testing.T) {
+	dir := t.TempDir()
+	init := filepath.Join(dir, "init.sql")
+	if err := os.WriteFile(init, []byte("create table t(x);\ninsert into t values(6);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := run(t, []string{"-init", init, ":memory:"}, "select x from t;\n")
+	if code != 0 || out != "6\n" {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
+
+func TestUnsupportedModeSaysSo(t *testing.T) {
+	_, errs, code := run(t, []string{"-json", ":memory:", "select 1"}, "")
+	if code != 1 || !strings.Contains(errs, `output mode "json" is not implemented yet`) {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+}

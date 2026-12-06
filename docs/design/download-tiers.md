@@ -11,8 +11,9 @@ Agent damit tun kann, nicht wie viele Bytes es kostet.
 Ein Download ist eine Aussage darüber, was ein Harness seinem Agenten gibt.
 Also gilt: je Download genau eine Risikoklasse mehr, und nichts, was still
 dazukommt. apk ist der klarste Fall: wer apk hat, kann sich alles nachinstallieren
-und die Auswahl ist wertlos. Deshalb bleibt apk im Image (das ist apk-fähig),
-und kein Download bringt es mit.
+und die Auswahl ist wertlos. Es gibt aber keinen anderen Weg ins System - es wird
+kein Image verteilt, also ist der tar.gz-Download der einzige Verteilerweg.
+Deshalb steht apk genau einmal: in akmesh-full, und nur dort.
 
 ## Die Fähigkeitsklassen
 
@@ -48,7 +49,7 @@ Drei Regeln dazu:
     akmesh-net       core + fetch                              ~98 Namen
     akmesh-remote    net + remote + privileged                ~111 Namen
     akmesh-docs      docs (nur die Konverter)                   14 Namen
-    akmesh-full      alles ausser daemons                     ~145 Namen
+    akmesh-full      alles ausser daemons, inklusive apk      ~145 Namen
 
 core enthält bewusst kein install, kein accounts, kein privileged, kein host,
 kein fetch, kein remote, kein docs. Damit kann ein Agent Dateien und Text
@@ -64,11 +65,26 @@ braucht.
 akmesh-full bleibt als vollständiges Binary für die Batterie und für Leute, die
 alles wollen; es ist die Referenz, gegen die die kleineren geprüft werden.
 
-## Was das für das Image heißt
+## Wo apk lebt: genau einmal, im vollen Download
 
-Das Image (akmesh:latest, /bin mit Symlinks) behält alles inklusive apk und
-services - dort ist die Auswahl eine Frage des Abbilds, nicht des Downloads.
-Ein Download ist ein einzelnes Binary, das jemand auf ein fremdes System legt.
+Es wird kein Image verteilt. akmesh:latest wird zwar gebaut
+(scripts/make-image.sh), aber niemand kann es ziehen - der tar.gz-Download ist
+der einzige Weg, das Werkzeug auf ein System zu bekommen. Ohne apk in einem
+Download gäbe es keinen Bootstrap.
+
+Deshalb: apk, apkbuild, apkguard und apkreport liegen ausschliesslich in
+akmesh-full. core, net, remote und docs kennen sie nicht, und ein Test am
+gebauten Binary haelt das fest. Der Bootstrap-Weg ist damit:
+
+    tar xzf akmesh-<version>-linux-amd64.tar.gz
+    ./akmesh apk add --root ./rootfs busybox   (als root)
+
+akmesh-full ist damit nicht nur die Referenz fuer die Batterie, sondern der
+Einsteiger-Download. Die kleineren Pakete sind fuer den Betrieb: sie koennen
+nichts nachladen, und das ist ihr Punkt.
+
+Dasselbe gilt fuer das Image: es behaelt alles inklusive apk und services, weil
+dort die Auswahl eine Frage des Abbilds ist und nicht des Downloads.
 
 ## Umsetzung in Schritten
 

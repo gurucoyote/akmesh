@@ -389,3 +389,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 06.12.2026 narwal ausgegliedert (acmesh-kho3): ~/narwal mit 30 Commits Historie, eigenem Modul und Tests; akmesh bindet es wie kuhl ein, cmd/narwal ist Adapter, Windows-Weiterleitung bleibt hier
 06.12.2026 narwal restlos aus akmesh: Windows-Route als SetForward-Einbettungshaken im Modul, narwal-Messungen raus, Historie neu geschrieben (keine narwal-Pfade mehr, 582 Commits, Baum unveraendert)
 06.12.2026 akmesh-kpm (17,4 MB Binary) aus Baum und ungepushter Historie entfernt, in .gitignore aufgenommen
+06.12.2026 GitHub-Workflows angelegt: build.yaml (gofmt, vet, Tests, linux/amd64 + linux/arm64 + windows/amd64, Batterie auf Abruf) und release.yaml (Tag v* -> tar.gz/zip plus SHA256SUMS); build-bb.sh kann jetzt AKMESH_ARCH und baut seinen Helfer fuer den Host

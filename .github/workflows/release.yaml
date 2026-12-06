@@ -1,0 +1,109 @@
+# A tag becomes a release with three binaries and one checksum file, so that a
+# download is verifiable and nobody has to build to try akmesh.
+#
+# The binaries are stripped and static (the build prints the size and the
+# linking itself: "report: ..."), the artefacts carry the licence and the
+# README beside them. A failed test does not become a release: the same checks
+# run here before anything is packaged.
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  release:
+    name: build, package, publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: akmesh
+        uses: actions/checkout@v4
+        with:
+          path: akmesh
+
+      - name: kuhl, the script runtime module
+        uses: actions/checkout@v4
+        with:
+          repository: gurucoyote/kuhl
+          path: kuhl
+
+      - name: narwal, the container module
+        uses: actions/checkout@v4
+        with:
+          repository: gurucoyote/narwal
+          path: narwal
+
+      - name: Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: akmesh/go.mod
+          cache-dependency-path: |
+            akmesh/go.sum
+            kuhl/go.sum
+            narwal/go.sum
+
+      - name: gofmt, vet, tests
+        working-directory: akmesh
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt'ed:"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+          sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./...
+
+      - name: build and package the three binaries
+        working-directory: akmesh
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 windows/amd64; do
+            goos=${target%/*}
+            goarch=${target#*/}
+            name="akmesh-${VERSION}-${goos}-${goarch}"
+            echo "::group::${name}"
+            AKMESH_ARCH="$goarch" ./scripts/build-bb.sh "$goos"
+            mkdir -p "dist/${name}"
+            if [ "$goos" = windows ]; then
+              cp akmesh.exe "dist/${name}/akmesh.exe"
+            else
+              cp akmesh "dist/${name}/akmesh"
+              chmod +x "dist/${name}/akmesh"
+            fi
+            cp LICENSE README.md "dist/${name}/"
+            if [ "$goos" = windows ]; then
+              (cd dist && zip -q -r "${name}.zip" "${name}")
+            else
+              tar -czf "dist/${name}.tar.gz" -C dist "${name}"
+            fi
+            echo "::endgroup::"
+          done
+          cd dist
+          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
+          cat SHA256SUMS
+          ls -l ./*.tar.gz ./*.zip
+
+      - name: publish
+        working-directory: akmesh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS

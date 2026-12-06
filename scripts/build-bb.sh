@@ -26,15 +26,24 @@ PROFILE=${2:-full}
 # into the two dispatcher messages, which come from gobusybox and are renamed
 # here because they are strings in a foreign file, not variables.
 NAME=${AKMESH_NAME:-akmesh}
+# The architecture defaults to amd64, because that is what the targets are. CI
+# builds the second one (arm64) through this variable instead of a second script:
+# the command list is identical, only the GOARCH changes.
+ARCH=${AKMESH_ARCH:-amd64}
+# The build runs one helper of ours (cmdlisttool) while it decides the command
+# list. That helper executes here, not on the target, so it is built for the host
+# - otherwise a GOARCH=arm64 build dies with "exec format error".
+HOST_OS=$(go env GOHOSTOS)
+HOST_ARCH=$(go env GOHOSTARCH)
 case "$PLATFORM" in
 windows)
-	export GOOS=windows GOARCH=amd64
+	export GOOS=windows GOARCH=$ARCH
 	OUT="$NAME.exe"
 	# ssh and scp come from internal/tools now, for both targets.
 	UROOT_EXTRA=""
 	;;
 linux)
-	export GOOS=linux GOARCH=amd64
+	export GOOS=linux GOARCH=$ARCH
 	OUT="$NAME"
 	# strace is Linux only. ssh and scp come from internal/tools now.
 	UROOT_EXTRA="strace"
@@ -401,7 +410,7 @@ done < "$PROFILE_FILE"
 # the build instead of excluding nothing.
 GROUP_EXCLUDES=""
 if [ -n "$PROFILE_EXCLUDE_GROUPS" ]; then
-	GROUP_EXCLUDES=$(cd "$ROOT" && GOWORK=off go run ./internal/cmdlist/cmdlisttool $PROFILE_EXCLUDE_GROUPS) || {
+	GROUP_EXCLUDES=$(cd "$ROOT" && GOWORK=off GOOS=$HOST_OS GOARCH=$HOST_ARCH go run ./internal/cmdlist/cmdlisttool $PROFILE_EXCLUDE_GROUPS) || {
 		echo "profile $PROFILE: unknown exclude-group in '$PROFILE_EXCLUDE_GROUPS'" >&2
 		exit 2
 	}

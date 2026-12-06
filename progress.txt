@@ -385,3 +385,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 06.12.2026 narwal compose Dogfood (acmesh-p0wj, acmesh-m56s): Teilzustand bei abgebrochenem up geschrieben, Health-Probe wiederholt; Szenario in docs/narwal-compose-dogfood.md, 3 Laeufe healthy/0 starting
 06.12.2026 narwal compose ps misst Health live statt aus dem State (acmesh-o3rf): Marke in der Box gelöscht -> ps unhealthy, zurück -> healthy; 31 ms gesund, 658 ms mit einem kranken Dienst
 06.12.2026 narwal exec ohne nsenter (acmesh-yiqv): unshare(CLONE_FS) + setns mnt/uts/ipc/pid, Kind + wait, LockOSThread; compose mit PATH nur aus akmesh-Namen: drei Dienste healthy, Gate 0
+06.12.2026 sendmail in die cmdlist-Tabelle (acmesh-b0d6): Block Network, TestEveryCommandIsPlaced wieder gruen; Binary nennt sendmail unter Network, -Z und ohne Empfaenger Exit 2

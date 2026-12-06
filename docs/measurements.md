@@ -9196,8 +9196,12 @@ gibt 3; ein Skript aus stdin mit "- a b" sieht process.argv.slice(2) als
 ein fehlendes Skript liefert Exit 1 mit "kuhl: cannot find module"; --help nennt
 den Namen kuhl. Der Wrapper-Alias (siehe oben) verhaelt sich identisch.
 
-Vorbestehend und nicht Teil dieser Arbeit: sendmail fehlt in der cmdlist-Tabelle,
-deshalb ist TestEveryCommandIsPlaced rot und sendmail landet unter "Other".
+Nachtrag 06.12.2026 (acmesh-b0d6): sendmail fehlte in der cmdlist-Tabelle,
+deshalb war TestEveryCommandIsPlaced rot und sendmail stand unter "Other".
+Jetzt steht es im Block Network (alphabetisch zwischen scp und ssh).
+Gemessen am neu gebauten Binary: eine unbekannte Befehlsliste nennt sendmail
+unter Network; sendmail --help Exit 0, unbekannter Schalter -Z Exit 2, ohne
+Empfaenger (-t, nur Subject) Exit 2; go test ./internal/cmdlist/ gruen.
 
 ## narwal compose: Teilzustand und Health-Race (06.12.2026)
 

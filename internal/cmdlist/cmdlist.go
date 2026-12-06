@@ -40,7 +40,7 @@ const (
 	// stripped on top of a full build. A block of its own so that a build
 	// either offers a script runtime or does not carry the bytes at all
 	// (measured 06.12.2026, acmesh-duda).
-	Scripts = "Scripts (a JavaScript runtime of the node kind; the command is kuhl):"
+	Scripts = "Scripts (a JavaScript runtime of the node kind, and its package manager; the commands are kuhl and kpm):"
 	Other   = "Other:"
 )
 
@@ -75,6 +75,7 @@ var groups = map[string]string{
 	// wants "node" gets an alias or wrapper on its side, see
 	// docs/design/akmesh.md (Martin, 06.12.2026).
 	"kuhl": Scripts,
+	"kpm":  Scripts,
 
 	// Files and text.
 	"awk":       Files,

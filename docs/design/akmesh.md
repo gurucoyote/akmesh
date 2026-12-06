@@ -518,3 +518,25 @@ Groesse: der Block kostet gestrippt 10,4 MB auf einer full-Binary (gemessen
 06.12.2026: 34.472.163 gegen 24.023.267 Bytes). Deshalb schliesst `full.txt` die
 Gruppe aus, und `scripts/profiles/kuhl.txt` baut die Runtime mit dem Noetigsten
 drumherum (Binary `akmesh-kuhl`, 21,2 MiB).
+
+### kpm im selben Block (06.12.2026)
+
+kpm ist der Paketmanager zu kuhl (Lock, Store, Registry, TypeScript- und
+ESM-Umbau) und liegt im selben Modul. Es bekommt einen eigenen Tabelleneintrag
+`kpm` in derselben Gruppe `Scripts`: zwei Kommandos, nicht ein Kommando mit
+Schalter, weil der Dispatcher ueber den gestarteten Namen sucht.
+
+Das Modul-internale Paket `internal/kpm` ist von aussen nicht importierbar, und
+das soll so bleiben. Der Einbetter bekommt deshalb in `package kuhl` einen
+oeffentlichen Griff: `kuhl.KPMCommand(args, stdout, stderr) int`. `toolnode`
+ruft nur diesen.
+
+Groesse: kpm bringt esbuild mit und kostet gestrippt 4.329.472 Bytes
+(22.241.507 -> 26.570.979, also 4,13 MiB). `akmesh-kuhl` liegt damit bei
+26.570.979 Bytes (25,3 MiB): ueber der Warnlinie von 25 MB, unter dem harten
+Limit von 30 MB. `scripts/profiles/kuhl.txt` behaelt beide (`keep kuhl`,
+`keep kpm`).
+
+Geprueft im akmesh-kuhl-Binary: `kpm --help` antwortet, `kpm add ms@2.1.3` legt
+Lock und node_modules an, `kuhl t.js` mit `require("ms")` gibt dieselbe Zeile
+wie node, `help-audit.sh ./akmesh-kuhl` endet mit 0.

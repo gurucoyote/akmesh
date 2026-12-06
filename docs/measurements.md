@@ -9177,6 +9177,16 @@ Gemessen (linux, gestrippt, -s -w):
     ./scripts/build-bb.sh linux full-kuhl   akmesh-full-kuhl   34.472.163 Bytes  32,9 MiB (ueber dem Limit, Messprofil)
     ./scripts/build-bb.sh linux kuhl        akmesh-kuhl        22.241.507 Bytes  21,2 MiB
 
+kpm (Paketmanager zu kuhl, mit esbuild) im selben Block, 06.12.2026:
+
+    ./scripts/build-bb.sh linux kuhl        akmesh-kuhl        26.570.979 Bytes  25,3 MiB
+    Zuwachs gegen den Block ohne kpm: 4.329.472 Bytes (4,13 MiB)
+    ueber der Warnlinie 25.000.000, unter dem harten Limit 30.000.000
+
+Standalone gestrippt: kpm 11.120.905 Bytes (11,1 MB), kuhl 15.712.521 Bytes
+(15,7 MB). Im gemeinsamen Binary teilen beide die stdlib, deshalb 26,6 und nicht
+26,8 MB.
+
 Die full-Binary ist byte-gleich zur vorherigen (24.023.267), ihre Liste hat
 keine Gruppe Scripts, und "akmesh node" meldet "command is not present".
 

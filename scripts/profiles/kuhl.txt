@@ -9,6 +9,7 @@
 # The command is called kuhl. A harness that looks for "node" uses an alias or
 # a two-line wrapper - docs/design/akmesh.md, "kuhl: JavaScript-Runtime".
 keep kuhl
+keep kpm
 keep sh echo pwd true false env
 keep cat ls rm mkdir mv cp chmod touch
 keep stat file df du free uname hostname

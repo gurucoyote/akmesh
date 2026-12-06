@@ -426,7 +426,13 @@ NAME`, `narwal start NAME`, `narwal restart NAME`, `narwal rm NAME`,
 `narwal version`. `ps`, `images` und `version` sprechen auf `--format json`
 Docker-Form (ein Objekt je Zeile).
 
-Aufbau (internal/narwal):
+Der Befehl lebt seit 06.12.2026 in einem eigenen Projekt (~/narwal, Modul
+github.com/gurucoyote/narwal) mit eigener Historie, eigenen Tests und eigener
+AGENTS.md. akmesh haelt nur noch die Einbettung: cmd/narwal setzt die Policy und
+reicht an narwal.Run weiter, unter Windows an internal/wslrun. Der Aufbau unten
+gilt unveraendert, er steht nur nicht mehr in diesem Baum.
+
+Aufbau (internal/narwal, jetzt in ~/narwal):
 
 - `pull.go` spricht die Registry v2 selbst: Token-Challenge, Manifest-Index mit
   Plattformwahl, Schichten als Blobs. Jeder Blob wird gegen seinen sha256

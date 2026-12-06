@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/gurucoyote/akmesh/internal/mount"
-	"github.com/gurucoyote/akmesh/internal/narwal"
+	"github.com/gurucoyote/narwal"
 )
 
 // mount is ours and not u-root's (acmesh-2p6w): WSL starts its distribution

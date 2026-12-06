@@ -6,6 +6,10 @@ are English; documents meant for Martin are German.
 
 ## Project Layout
 
+- `../narwal/`: the container command as a repository of its own (module
+  `github.com/gurucoyote/narwal`, own history, own tests, own AGENTS.md). akmesh
+  requires it and replaces it with the local checkout; `cmd/narwal` here is only
+  the adapter that applies the policy (and, on Windows, forwards into WSL).
 - `scripts/build-bb.sh`: the only build entry point. Pins the u-root commit and
   the command list, calls `makebb`.
 - `scripts/cmds.txt`: the command list per platform (one name per line,

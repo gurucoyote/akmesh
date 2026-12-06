@@ -9,6 +9,7 @@ require (
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-regexp/pcre2 v0.1.0
 	github.com/gurucoyote/kuhl v0.0.0
+	github.com/gurucoyote/narwal v0.0.0
 	github.com/itchyny/gojq v0.12.20
 	github.com/phpdave11/gofpdf v1.4.3
 	github.com/refraction-networking/utls v1.8.2
@@ -48,3 +49,9 @@ require (
 // published path would need one. scripts/build-bb.sh puts the same directory
 // into the build's go.work, which is what makebb needs.
 replace github.com/gurucoyote/kuhl => ../kuhl
+
+// The container command is a repository of its own as well (own tests, own
+// history). Only the Windows forwarding stays here, in cmd/narwal, because it
+// names akmesh artefacts. Same rule as with kuhl: no remote yet, local replace,
+// and scripts/build-bb.sh puts the same directory into the build's go.work.
+replace github.com/gurucoyote/narwal => ../narwal

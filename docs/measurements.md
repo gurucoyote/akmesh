@@ -7963,6 +7963,10 @@ Lesecursor am Prompt mit dem getippten Befehl stehen.
 
 ## narwal (02.12.2026)
 
+Ab 06.12.2026 fuehrt narwal seine Messungen selbst: ~/narwal/docs/measurements.md.
+Die Abschnitte hier bleiben als Herkunft stehen und decken den eingebetteten
+Bau mit ab.
+
 - Groesse des Sammelbinarys mit narwal: 22.778.083 Bytes (21,7 MiB), genommen aus
   der `report:`-Zeile von `./scripts/build-bb.sh linux`.
 - `pull docker.io/library/alpine:3.20` (eine Schicht), frisches NARWAL_ROOT:

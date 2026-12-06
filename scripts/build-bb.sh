@@ -68,6 +68,16 @@ if [ ! -f "$KUHL_DIR/go.mod" ]; then
 	exit 1
 fi
 KUHL_DIR=$(cd "$KUHL_DIR" && pwd)
+# narwal is a module of its own too: boxes are their own subject, with their own
+# tests and their own commit history. The akmesh binary embeds the same package
+# (its cmd/narwal imports it), nothing is copied. NARWAL_DIR points at that
+# checkout (default: next to this one).
+NARWAL_DIR=${NARWAL_DIR:-$ROOT/../narwal}
+if [ ! -f "$NARWAL_DIR/go.mod" ]; then
+	echo "narwal not found: $NARWAL_DIR has no go.mod (set NARWAL_DIR)" >&2
+	exit 1
+fi
+NARWAL_DIR=$(cd "$NARWAL_DIR" && pwd)
 
 export GOCACHE="$ROOT/.cache"
 export GOPATH="$ROOT/.gopath"
@@ -348,6 +358,7 @@ use (
 	$UROOT_DIR
 	$ROOT
 	$KUHL_DIR
+	$NARWAL_DIR
 )
 EOF
 export GOWORK="$WORKFILE"

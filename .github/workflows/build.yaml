@@ -73,16 +73,26 @@ jobs:
             exit 1
           fi
 
-      - name: go vet
+      # go vet and go test do not run on a bare checkout: two dependencies carry
+      # a local patch (github.com/rwtodd/Go.Sed with NewQuietExtended,
+      # mvdan.cc/sh/v3 with interp.JobControl) and the patched sources exist
+      # only in the vendor tree makebb generates. A plain "go vet ./..." on the
+      # checkout fails with "undefined: sed.NewQuietExtended" - not a bug in our
+      # code, but the state of the two modules on the proxy.
+      #
+      # So the source job builds first and then checks against the tree it
+      # produced; scripts/check-source.sh stages the patched sources as
+      # replacement modules so the tests really run on our own code.
+      - name: build, which writes the tree the checks need
         working-directory: akmesh
-        run: go vet ./...
+        run: ./scripts/build-bb.sh linux core
 
       # Some tests want root (they start processes, read /proc, apply a policy),
-      # so the test step runs as root. HOME stays the runner's, otherwise the Go
+      # so the check runs as root. HOME stays the runner's, otherwise the Go
       # cache lands somewhere root cannot write later.
-      - name: go test
+      - name: go vet and go test in the generated tree
         working-directory: akmesh
-        run: sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./...
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" ./scripts/check-source.sh
 
   binaries:
     name: build ${{ matrix.goos }}/${{ matrix.goarch }}

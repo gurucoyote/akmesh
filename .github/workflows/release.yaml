@@ -74,8 +74,10 @@ jobs:
             for f in $unformatted; do gofmt -d "$f" | head -40; done
             exit 1
           fi
-          go vet ./...
-          sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./...
+          # vet and test need the patched vendor tree makebb writes; see
+          # scripts/check-source.sh for why a bare checkout cannot be checked.
+          ./scripts/build-bb.sh linux core
+          sudo -E env "PATH=$PATH" "HOME=$HOME" ./scripts/check-source.sh
 
   build:
     name: ${{ matrix.profile }} on ${{ matrix.target }}

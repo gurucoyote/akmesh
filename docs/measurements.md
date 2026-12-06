@@ -8942,10 +8942,10 @@ bzw. aus `ls -l` nach dem Bau:
 
 Stand nach acmesh-s1hn.6 (Modi und Daten-Dot-Befehle eingebaut):
 
-    akmesh       linux/amd64   27.922.659 Bytes   27,9 MB (26,6 MiB)   dynamisch, gestrippt
+    akmesh       linux/amd64   27.947.235 Bytes   27,9 MB (26,7 MiB)   dynamisch, gestrippt
     akmesh.exe   windows/amd64 24.858.624 Bytes   24,9 MB (23,7 MiB)   PE, gestrippt
 
-Zuwachs gegenüber dem Stand ohne sqlite3: Linux 3.952.743 Bytes, Windows
+Zuwachs gegenüber dem Stand ohne sqlite3: Linux 3.977.319 Bytes, Windows
 3.606.016 Bytes (gemessen an den vorherigen Bauten 23.969.916 bzw. 21.252.608
 Bytes). Die Linux-Binary liegt damit über der Warnlinie von 25.000.000 Bytes
 (acmesh-94e.15, acmesh-m5j, acmesh-54s.1). Der Schnitt für die Downloads
@@ -8985,6 +8985,24 @@ Einzige bewusste Abweichung: Fall 052 (unbekannter Dot-Befehl). akmesh nennt
 die unterstützten Dot-Befehle und endet mit 2, die Referenz sagt nur
 "unknown command" und endet mit 1. Die Erwartung des Falls trägt den
 akmesh-Text, damit die Abweichung sichtbar bleibt statt still zu bestehen.
+
+### Download-Schnitt (acmesh-s1hn.7, 06.12.2026)
+
+Entscheidung Martin: sqlite3 fährt nur im vollen Download mit. Capability db,
+kein Profil nennt keep-cap db. Am gebauten Binary geprüft:
+
+- akmesh-core (92 Namen): sqlite3 fehlt, 66 Prüfungen, 1 Fehler (statisch, siehe
+  unten). Befehl: ./scripts/test-tiers.sh --profile core ./akmesh-core
+- akmesh-docs (14 Namen): sqlite3 fehlt. Befehl: ./scripts/test-tiers.sh
+  --profile docs ./akmesh-docs
+- akmesh (voll): sqlite3 vorhanden, 12 Prüfungen, 1 Fehler (statisch).
+
+Der eine Fehler je Profil ist die Bindung: die lokalen Linux-Bauten sind
+dynamisch (musl), test-tiers verlangt statisch. Das betrifft alle Profile gleich
+und ist vom sqlite3-Schnitt unabhängig; die Release-Workflow-Bauten sind davon
+zu trennen. Für die kleineren Profile core und docs wurden die Binaries mit
+./scripts/build-bb.sh linux core bzw. linux docs gebaut; dabei meldet der Bau
+"keeping capabilities files shell inspect (92 names)" bzw. "docs (14 names)".
 
 Während der Batterie kamen vier Verhaltenslücken ans Licht, die jetzt
 implementiert und durch Fälle belegt sind: .parameter set/list/unset/clear mit

@@ -81,30 +81,30 @@ core_checks() {
 		mount umount mknod losetup blkid setsid ip dhclient \
 		wsl-init wsl-list wsl-default wsl-delete wslconf \
 		curl wget ping netstat ssh scp httpd netcat sendmail \
-		any2md pdf2md docx2md epub2md md2pdf md2docx narwal init login crond syslogd
+		any2md pdf2md docx2md epub2md md2pdf md2docx narwal sqlite3 init login crond syslogd
 }
 
 # net: the fetch commands, and still no login and no installer.
 net_checks() {
 	expect_present "$1" curl wget ping netstat ls sh
-	expect_absent "$1" ssh scp httpd sendmail apk mount passwd pdf2md narwal init
+	expect_absent "$1" ssh scp httpd sendmail apk mount passwd pdf2md narwal sqlite3 init
 }
 
 # remote: the deliberate second step.
 remote_checks() {
 	expect_present "$1" ssh scp httpd netcat sendmail mount umount ip curl ls
-	expect_absent "$1" apk apkbuild passwd su any2md pdf2md narwal init kuhl
+	expect_absent "$1" apk apkbuild passwd su any2md pdf2md narwal sqlite3 init kuhl
 }
 
 # docs: the converters alone, not a userland.
 docs_checks() {
 	expect_present "$1" any2md pdf2md docx2md md2pdf
-	expect_absent "$1" ls cat sh curl apk mount
+	expect_absent "$1" ls cat sh curl apk mount sqlite3
 }
 
 # full: the bootstrap package - apk and the daemons live here, and nowhere else.
 full_checks() {
-	expect_present "$1" apk apkbuild ssh curl ls pdf2md init crond
+	expect_present "$1" apk apkbuild ssh curl ls pdf2md sqlite3 init crond
 	expect_absent "$1" kuhl kpm
 }
 

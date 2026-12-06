@@ -152,11 +152,13 @@ dort die Auswahl eine Frage des Abbilds ist und nicht des Downloads.
    und lokaler Lauf dieselben Schritte gehen; die Pakete heißen
    akmesh-<version>-<os>-<arch>[-profil], das Binary darin immer akmesh.
 5. Messung: siehe docs/measurements.md, Abschnitt "Download-Profile".
-6. sqlite3 liegt in der Klasse files und damit in jedem Download, der Dateien
-   lesen und schreiben darf (core, net, remote, full), nicht in docs. Das ist
-   der Vorschlag aus acmesh-s1hn.7: ein Agent, der eine Datenbank vorfindet,
-   soll sie mit dem Werkzeug oeffnen koennen, das die Policy deckt; die
-   Engine kostet rund 5 MB und ist damit der Preis dieser Entscheidung.
+6. sqlite3 liegt in der eigenen Klasse db und damit zunaechst nur in full
+   (Entscheidung Martin, 06.12.2026). Die Engine kostet rund 5 MB; in den
+   kleinen Downloads waere sie der groesste Einzelposten. Kein Profil nennt
+   keep-cap db, also faellt das Kommando aus core, net, remote und docs
+   heraus, ohne dass dort eine Zeile geaendert werden muss. Wenn ein kleiner
+   Download Datenbanken lesen soll, wird db in sein Profil aufgenommen und
+   die Grenze in scripts/test-tiers.sh mitgezogen.
 7. Grenztest am gebauten Binary: scripts/test-tiers.sh - core darf apk, ssh,
    mount, passwd, curl und die Konverter nicht kennen, net darf curl aber nicht
    ssh oder apk, remote darf ssh und mount aber nicht apk, docs nur die

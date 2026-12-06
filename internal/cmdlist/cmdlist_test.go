@@ -192,6 +192,7 @@ func TestTheDownloadCutHolds(t *testing.T) {
 		"curl", "wget", "ping", "netstat", // fetch
 		"ssh", "scp", "httpd", "netcat", "sendmail", // remote
 		"any2md", "pdf2md", "md2pdf", "docx2md", "epub2md", // docs
+		"sqlite3",               // db (only the full download, decision 06.12.2026)
 		"narwal", "kuhl", "kpm", // containers, scripts
 		"init", "login", "crond", "syslogd", // daemons
 	} {

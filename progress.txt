@@ -400,3 +400,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 06.12.2026 acmesh-s1hn.5: Daten-Dot-Befehle (.tables, .schema, .fullschema, .indexes, .databases, .show, .read, .import, .dump inkl. virtueller Tabellen, .backup/.restore/.save, .open, .changes, .timer, .stats) gegen 3.50.2 byte-gleich, beide Ziele gebaut
 06.12.2026 acmesh-s1hn.6: Golden-Batterie (44 Faelle, byte-gleich auf Linux und Windows), .parameter, Fehlerpfeil, -echo, .once aus Skript, Umbruch bei .width; als Pruefung sqlite3-golden verdrahtet
 06.12.2026 acmesh-s1hn.7 (Teil): README, Lizenzabsatz, Design-Doku und Download-Doku um sqlite3 ergaenzt; Download-Schnitt wartet auf Martins Entscheidung
+06.12.2026 acmesh-s1hn.7: sqlite3 nur im vollen Download (Capability db), Grenzpruefungen fuer core/docs/full am Binary belegt, Groessen und Doku nachgezogen

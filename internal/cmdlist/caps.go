@@ -24,6 +24,7 @@ import (
 // the end that changes a system.
 const (
 	CapFiles      = "files"      // read, write, text
+	CapDB         = "db"         // open and write databases
 	CapShell      = "shell"      // a shell to run other names in
 	CapInspect    = "inspect"    // look at processes, disks, time
 	CapKeys       = "keys"       // create and read certificates and keys
@@ -41,7 +42,7 @@ const (
 
 // capOrder is the order of the capabilities in CapIDs and in any listing.
 var capOrder = []string{
-	CapFiles, CapShell, CapInspect, CapKeys, CapInstall, CapAccounts,
+	CapFiles, CapDB, CapShell, CapInspect, CapKeys, CapInstall, CapAccounts,
 	CapPrivileged, CapHost, CapFetch, CapRemote, CapDocs, CapContainers,
 	CapScripts, CapDaemons,
 }
@@ -99,7 +100,7 @@ var caps = map[string]string{
 	"shuf":      CapFiles,
 	"sort":      CapFiles,
 	"split":     CapFiles,
-	"sqlite3":   CapFiles,
+	"sqlite3":   CapDB,
 	"stat":      CapFiles,
 	"strings":   CapFiles,
 	"sum":       CapFiles,

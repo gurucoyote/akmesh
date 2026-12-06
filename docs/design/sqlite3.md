@@ -160,5 +160,5 @@ unterstützten Befehle und endet mit 2 (Referenz: "unknown command", 1).
 
 ## Offen
 
-- Download-Schnitt (acmesh-s1hn.7), Entscheidung mit Martin.
+- Download-Schnitt: entschieden (nur full, Capability db, 06.12.2026).
 - Ob .dbinfo später doch kommt, obwohl die Referenz es nicht hat.

@@ -553,3 +553,12 @@ Beide unter der Warnlinie von 25 MB. Ein Binary mit beiden Kommandos waere
 Geprueft: `akmesh-kpm kpm add ms@2.1.3` legt Lock und node_modules an;
 `akmesh-kpm kuhl` und `akmesh-kuhl kpm` melden "command is not present";
 `help-audit.sh` endet fuer beide mit 0.
+
+Neu dazugekommen (06.12.2026): modernc.org/sqlite (BSD-3-Clause) fuer das
+Kommando sqlite3. Die Engine ist eine Go-Uebersetzung der SQLite-Amalgamation
+(modernc.org/libsqlite3, erzeugt mit modernc.org/ccgo); SQLite selbst steht
+gemeinfrei (public domain), der erzeugte Code traegt keinen Shell-Anteil.
+shell.c wurde nur als Verhaltensreferenz gelesen, kein Code daraus uebernommen;
+die Shell-Semantik ist in internal/sqlite3 neu geschrieben. Der BSD-Hinweis von
+modernc.org/sqlite und der Hinweis auf SQLite public domain gehoeren in
+dasselbe NOTICE-Dokument.

@@ -126,9 +126,12 @@ hier.
 ## Registrierung
 
 Gruppe "Files and text", Capability files (liest und schreibt Dateien, lädt
-keinen Fremdcode). Eintrag in scripts/cmds.txt, internal/cmdlist,
-internal/usage. In welchem Download das Kommando landet, entscheidet
-acmesh-s1hn.7 mit Martin: über die Capability files, die 5 MB sind der Preis.
+keinen Fremdcode). Eintrag in internal/cmdlist, internal/usage und
+internal/cmds; because the engine is about 5 MB, sqlite3 is a block of its
+own (internal/toolsqlite) and not a single main under cmd/, so the capability
+cut keeps it out of the small profiles. In welchem Download das Kommando
+landet, entscheidet acmesh-s1hn.7 mit Martin: über die Capability files, die
+5 MB sind der Preis.
 
 ## Lizenz
 
@@ -136,6 +139,24 @@ SQLite ist public domain, modernc.org/sqlite BSD-3-Clause. shell.c wird nur
 als Verhaltensreferenz gelesen, kein Code übernommen; das Kommando ist neu
 geschrieben. Die Lizenzhinweise gehören in docs/design/akmesh.md, sobald das
 Kommando ausgeliefert wird.
+
+## Ergebnis (06.12.2026)
+
+Stufe 1 ist umgesetzt und belegt:
+
+- Golden-Batterie: 44 aufgezeichnete Fälle, byte-gleich auf Linux und Windows
+  (scripts/test-sqlite3-golden.sh, in test-akmesh als sqlite3-golden).
+- Modi: list, csv, tabs, line, column, table, box, markdown, json, quote,
+  insert, html, ascii, dazu .width mit Umbruch.
+- Dot-Befehle: .tables, .indexes, .schema, .fullschema, .databases, .show,
+  .read, .import, .dump (inkl. virtueller Tabellen), .backup, .restore,
+  .save, .open, .parameter, .changes, .timer, .stats, .echo, .print,
+  .output, .once, .mode, .headers, .separator, .nullvalue, .width, .crlf.
+- Größe: akmesh 27.922.659 Bytes (26,6 MiB), akmesh.exe 24.858.624 Bytes
+  (23,7 MiB), beide gestrippt; Zahlen in docs/measurements.md.
+
+Einzige bewusste Abweichung: ein unbekannter Dot-Befehl nennt die
+unterstützten Befehle und endet mit 2 (Referenz: "unknown command", 1).
 
 ## Offen
 

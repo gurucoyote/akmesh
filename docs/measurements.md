@@ -8788,3 +8788,66 @@ Namen gezaehlt aus der Liste, die das Binary selbst druckt:
 Befehl: `./scripts/build-bb.sh linux core` (usw.), Grenztest: `./scripts/test-tiers.sh .`
 ergab 124 Checks, 0 Fehler.
 
+## sqlite3-Kommando: Golden-Basis und Engine-Abweichungen (06.12.2026)
+
+Referenz und Erzeugung:
+
+    sqlite3 --version
+    # 3.50.2 2025-06-28 14:00:48 (Debian-Build, /usr/bin/sqlite3)
+    sh internal/sqlite3/testdata/make-golden.sh
+    # 44 Fälle, je cmd, out, err, code; zweiter Lauf nach diff -r identisch
+
+Normalisiert werden nur der temporäre Arbeitspfad (zu `<work>`) und die
+Laufzeitzeile von .timer (zu `<timer>`); alles andere ist byte-gleich.
+
+Engine: modernc.org/sqlite v1.64.0, SQLite 3.54.1, CGO_ENABLED=0, geprüft per
+`select sqlite_version()` in einer Probe mit database/sql.
+
+### Nutzung in unseren Sitzungen
+
+Abfrage auf /root/.hermes/state.db (416.795 Nachrichten):
+
+    select count(*) from messages
+      where content like '%sqlite3%' or tool_calls like '%sqlite3%';
+    # 1370 Zeilen, davon 952 Tool-Aufrufe mit sqlite3 in den Argumenten
+
+Flags in diesen echten Aufrufen: -readonly 53, -json 22, -header 19,
+-column 15, --version 6, -noheader 2, -separator 1, --help 1.
+Dot-Befehle in echten Aufrufen: .dump 5, .read 4. Andere Treffer wie .cursor,
+.execute, .loads stammen aus Python-Code und sind gefiltert.
+
+Grenze: gezählt werden gespeicherte Tool-Aufrufe; ein Befehl in einem Heredoc
+zählt einmal pro Nachricht, nicht pro Ausführung.
+
+### Shell-Verhalten, an den Fällen gemessen
+
+- Der Exitcode ist der SQLite-Ergebniscode: 8 bei readonly, 19 bei
+  UNIQUE-Verletzung, 1 bei Öffnen, Parse-Fehler und unbekanntem Dot-Befehl.
+- `.import` legt bei fehlender Tabelle eine an, nimmt die Kopfzeile als
+  Spaltennamen (alle TEXT) und überspringt sie; `.schema imported` zeigt das.
+- `.mode csv` schreibt CRLF am Zeilenende.
+- `.dump` schreibt Steuerzeichen als `unistr('\u000a')` und generierte Spalten
+  mit einem Wert. Der Dump aus 3.50.2 läuft in 3.54.1: 4 users, note mit
+  Newline, 2 Zeilen in gen.
+- `.databases` und `.show` nennen den absoluten Pfad (im Golden `<work>`).
+- `.timer` schreibt die Laufzeit nur für Statements aus stdin.
+- `.dbinfo` fehlt in diesem Referenz-Build ("unknown command"), ebenso
+  `.archive`, `.recover`, `.dbdata`; `.dbtotxt` scheitert an fehlendem
+  sqlite_dbpage. `.expert`, `.sha3sum`, `.session` und `.selftest` sind im
+  Debian-Build vorhanden.
+
+### Engine 3.54.1 gegen Shell 3.50.2
+
+- FTS3/FTS4 fehlen in modernc: `create virtual table t4 using fts4(a)` endet
+  mit "no such module: fts4"; fts5, rtree und geopoly laufen.
+- LIKE auf BLOB: `select x'41' like 'A'` gibt 1 in 3.50.2 und 0 in 3.54.1
+  (SQLITE_LIKE_DOESNT_MATCH_BLOBS).
+- `pragma compile_options`: MAX_VARIABLE_NUMBER 250000 gegen 32766;
+  SECURE_DELETE und USE_URI nur in 3.50.2; DEFAULT_MEMSTATUS=0,
+  ENABLE_DBPAGE_VTAB, ENABLE_SNAPSHOT, ENABLE_STAT4 und MAX_SCHEMA nur in
+  3.54.1; FTS3, FTS3_PARENTHESIS und FTS4 nur in 3.50.2.
+- `select json_object('a', x'00ff00')` scheitert in beiden mit
+  "JSON cannot hold BLOB values"; die Shell gibt Blobs im -json-Modus als Text
+  aus, unabhängig davon.
+- `unistr()` und `json_group_array()` sind in beiden vorhanden.
+

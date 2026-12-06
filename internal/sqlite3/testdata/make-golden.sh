@@ -1,0 +1,160 @@
+#!/bin/sh
+# Regenerates the golden files for the sqlite3 command from a reference
+# sqlite3 binary. Every case records the exact argv, the stdin, and the
+# program's stdout, stderr and exit code, so the test battery can compare
+# byte for byte after normalisation.
+#
+# The reference is the shell that ships on this host:
+#   sqlite3 3.50.2 2025-06-28 (see docs/measurements.md).
+# Override with SQLITE=/path/to/sqlite3 when measuring against another build.
+#
+# Usage: ./make-golden.sh [OUTDIR]   (default: cases/ next to this script)
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+out=${1:-$here/cases}
+SQLITE=${SQLITE:-sqlite3}
+version=$("$SQLITE" --version)
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# A fixed clock and locale: dates, printf formats and message language must not
+# depend on the machine that regenerates the cases.
+TZ=UTC
+LC_ALL=C
+export TZ LC_ALL
+
+# The fixture database. Kept small, but it carries what .dump has to get
+# right: text with quotes and newlines, a NUL-free UTF-8 string, a blob, a
+# NULL, an index, a view, a trigger, a WITHOUT ROWID table and a generated
+# column.
+cat >"$work/fixture.sql" <<'SQL'
+CREATE TABLE users(
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  score REAL,
+  note TEXT,
+  avatar BLOB
+);
+CREATE INDEX users_name ON users(name);
+CREATE VIEW named_users AS SELECT id, name FROM users;
+CREATE TABLE audit(what TEXT, at TEXT DEFAULT '');
+CREATE TRIGGER users_ai AFTER INSERT ON users
+BEGIN
+  INSERT INTO audit(what) VALUES ('insert ' || new.name);
+END;
+CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
+CREATE TABLE gen(a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL);
+INSERT INTO users VALUES
+  (1, 'Ada', 9.5, 'first line
+second line', x'00ff00'),
+  (2, 'O''Brien', NULL, '', x''),
+  (3, 'Ümlaut', 3, NULL, NULL),
+  (4, 'quote"inside', -0.25, 'tab	here', x'0102');
+INSERT INTO kv VALUES ('a', '1'), ('b', '2');
+INSERT INTO gen(a) VALUES (1), (21);
+SQL
+
+cat >"$work/read.sql" <<'SQL'
+.headers on
+.mode csv
+SELECT id, name FROM users ORDER BY id;
+SQL
+
+cat >"$work/import.csv" <<'CSV'
+id,name,note
+10,Imported,from csv
+11,"Quoted, name",has comma
+CSV
+
+"$SQLITE" "$work/fixture.db" <"$work/fixture.sql"
+
+rm -rf "$out"
+mkdir -p "$out"
+
+# run NAME CMDLINE...
+# CMDLINE is a shell snippet run inside the work directory with "$DB" pointing
+# at a fresh copy of the fixture. The snippet is written to cmd verbatim, so a
+# failure can be reproduced by hand.
+run() {
+  name=$1
+  shift
+  snippet=$*
+  dir=$out/$name
+  mkdir -p "$dir"
+  printf '%s\n' "$snippet" >"$dir/cmd"
+  cp "$work/fixture.db" "$work/db.sqlite"
+  set +e
+  ( cd "$work" && DB=db.sqlite && eval "$snippet" ) >"$dir/out" 2>"$dir/err"
+  code=$?
+  set -e
+  printf '%s\n' "$code" >"$dir/code"
+}
+
+# Output modes.
+run 001-list-types '$SQLITE "$DB" "SELECT id, name, score, note, avatar FROM users ORDER BY id"'
+run 002-list-nullvalue '$SQLITE -nullvalue NULL "$DB" "SELECT id, note, score FROM users ORDER BY id"'
+run 003-csv-header '$SQLITE -header -csv "$DB" "SELECT id, name, note FROM users ORDER BY id"'
+run 004-json '$SQLITE -json "$DB" "SELECT id, name, score, note, avatar FROM users ORDER BY id"'
+run 005-column-width '$SQLITE -header -column -cmd ".width 3 12 8" "$DB" "SELECT id, name, note FROM users ORDER BY id"'
+run 006-line '$SQLITE -line "$DB" "SELECT id, name, note FROM users ORDER BY id"'
+run 007-box '$SQLITE -box "$DB" "SELECT id, name FROM users ORDER BY id"'
+run 008-markdown '$SQLITE -markdown "$DB" "SELECT id, name FROM users ORDER BY id"'
+run 009-quote '$SQLITE -cmd ".mode quote" "$DB" "SELECT id, name, note, avatar FROM users ORDER BY id"'
+run 010-insert '$SQLITE -cmd ".mode insert users" "$DB" "SELECT id, name, note FROM users ORDER BY id"'
+run 011-html '$SQLITE -html "$DB" "SELECT id, name FROM users ORDER BY id"'
+
+# Schema and metadata.
+run 020-tables '$SQLITE "$DB" ".tables"'
+run 021-tables-pattern '$SQLITE "$DB" ".tables users%"'
+run 022-schema '$SQLITE "$DB" ".schema"'
+run 023-schema-pattern '$SQLITE "$DB" ".schema users"'
+run 024-indexes '$SQLITE "$DB" ".indexes users"'
+run 025-databases '$SQLITE "$DB" ".databases"'
+run 026-show '$SQLITE "$DB" ".show"'
+run 027-fullschema '$SQLITE "$DB" ".fullschema"'
+
+# Data transfer.
+run 030-dump '$SQLITE "$DB" ".dump"'
+run 031-dump-table '$SQLITE "$DB" ".dump users"'
+run 032-read '$SQLITE "$DB" ".read read.sql"'
+run 033-import '$SQLITE -cmd ".mode csv" -cmd ".import import.csv imported" "$DB" "SELECT * FROM imported ORDER BY id"'
+run 034-backup '$SQLITE -cmd ".backup copy.db" "$DB" "SELECT count(*) FROM users" && $SQLITE copy.db "SELECT count(*) FROM users"'
+run 035-backup-restore '$SQLITE -cmd ".backup copy.db" -cmd "DELETE FROM users" -cmd ".restore copy.db" "$DB" "SELECT count(*) FROM users"'
+run 036-output-file '$SQLITE -cmd ".output result.txt" "$DB" "SELECT 1" && cat result.txt'
+run 037-once-file '$SQLITE -cmd ".once once.txt" -cmd "SELECT 2" -cmd "SELECT 3" "$DB" && cat once.txt'
+
+# Settings.
+run 040-headers-off '$SQLITE -header -noheader "$DB" "SELECT 1 AS a"'
+run 041-separator '$SQLITE -header -separator ";" "$DB" "SELECT id, name FROM users ORDER BY id"'
+run 042-changes '$SQLITE -cmd ".changes on" "$DB" "UPDATE users SET score = score WHERE id = 1"'
+run 043-echo '$SQLITE -echo -cmd ".tables" "$DB" "SELECT 1"'
+run 044-parameter '$SQLITE -cmd ".parameter set :name Ada" "$DB" "SELECT :name"'
+run 045-version '$SQLITE -version'
+run 046-timer 'printf ".timer on\nSELECT 1;\n" | $SQLITE "$DB"'
+
+# Errors and exit codes.
+run 050-error-sql '$SQLITE "$DB" "SELECT * FROM no_such_table"'
+run 051-error-syntax '$SQLITE "$DB" "SELEC 1"'
+run 052-error-dot '$SQLITE "$DB" ".nonsense"'
+run 053-readonly-write '$SQLITE -readonly "$DB" "CREATE TABLE x(y)"'
+run 054-missing-file '$SQLITE no_such_dir/db.sqlite "SELECT 1"'
+run 055-unique-constraint '$SQLITE "$DB" "CREATE TABLE u(a UNIQUE); INSERT INTO u VALUES(1); INSERT INTO u VALUES(1)"'
+
+# The agent path: statements and dot commands on stdin.
+run 060-stdin-sql 'printf "SELECT id, name FROM users ORDER BY id;\n" | $SQLITE "$DB"'
+run 061-stdin-dot 'printf ".headers on\n.mode csv\n.tables\nSELECT count(*) FROM users;\n" | $SQLITE "$DB"'
+run 062-stdin-continuation 'printf "CREATE TABLE two(\n a,\n b\n);\n.tables two\n" | $SQLITE "$DB"'
+run 063-import-schema '$SQLITE -cmd ".mode csv" -cmd ".import import.csv imported" "$DB" ".schema imported"'
+
+printf 'golden cases written to %s from %s\n' "$out" "$version"
+
+# The temporary work directory leaks into .databases and into error messages
+# that name a file. Rewrite it to <work> so the checked-in cases are stable;
+# the harness applies the same substitution before comparing.
+for f in $(find "$out" -type f); do
+  sed -i "s|$work|<work>|g" "$f"
+  # .timer prints wall-clock numbers that differ on every run.
+  sed -i -E 's/Run Time: real [0-9.]+ user [0-9.]+ sys [0-9.]+/Run Time: <timer>/' "$f"
+done

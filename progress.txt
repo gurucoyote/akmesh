@@ -393,3 +393,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 06.12. Downloads nach Faehigkeit: Faehigkeitsklassen in internal/cmdlist, keep-cap in den Profilen, vier Schnitte gebaut und am Binary geprueft, Release-Matrix mit fuenf Paketen mal drei Plattformen.
 06.12. CI gruen: Lauf 47698626410 auf 396b58e, gofmt, vet und Tests plus drei Bauten; die Modul-Patches muessen vor dem Bau in den Cache, sed braucht dort ein beschreibbares Verzeichnis.
 06.12.2026 sqlite3-Epic acmesh-s1hn angelegt: Kommando auf modernc.org/sqlite v1.64.0, sieben Tasks (Messung, Design, Gerüst, Modi, Dot-Befehle, Batterie, Doku) und Stufe-2-Ticket acmesh-hggz; Schätzung P1 15 bis 22 Arbeitstage
+06.12.2026 acmesh-s1hn.1: 44 Golden-Fälle gegen sqlite3 3.50.2 erzeugt (deterministisch), Engine-Abweichungen gemessen: FTS3/FTS4 fehlen, LIKE auf BLOB 0 statt 1, MAX_VARIABLE_NUMBER 32766, Exitcodes 8/19/1; Messabschnitt in docs/measurements.md

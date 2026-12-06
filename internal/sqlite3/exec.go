@@ -5,32 +5,41 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 )
 
-const supportedModes = "list, csv, tabs, line"
-const supportedDots = ".exit, .help, .quit, .version"
+const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
+const supportedDots = ".bail, .crlf, .echo, .exit, .headers, .help, .mode, .nullvalue, .once, .output, .print, .quit, .separator, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
 if the file does not previously exist. Defaults to :memory:.
 
 OPTIONS include:
+   -ascii               set output mode to 'ascii'
    -bail                stop after hitting an error
+   -box                 set output mode to 'box'
    -cmd COMMAND         run COMMAND before reading stdin
+   -column              set output mode to 'column'
    -csv                 set output mode to 'csv'
    -echo                print inputs before execution
    -header              turn headers on
    -help                show this message
+   -html                set output mode to 'html'
    -init FILENAME       read/process named file
+   -json                set output mode to 'json'
    -line                set output mode to 'line'
    -list                set output mode to 'list'
+   -markdown            set output mode to 'markdown'
    -newline SEP         set output row separator
    -noheader            turn headers off
    -nofollow            refuse to open symbolic links
    -nullvalue TEXT      text for NULL, default empty
+   -quote               set output mode to 'quote'
    -readonly            open the database read-only
    -separator SEP       set output column separator
+   -table               set output mode to 'table'
    -tabs                set output mode to 'tabs'
    -version             show the SQLite version
 
@@ -41,10 +50,39 @@ Output modes: ` + supportedModes + `
 // printer writes result rows and dot command answers.
 type printer struct {
 	w         *bufio.Writer
+	stdout    io.Writer
+	file      *os.File
 	o         *options
 	e         *engine
 	cols      []string
 	lineFirst bool
+	buf       [][]cell
+	jsonOpen  bool
+	oneShot   bool
+}
+
+// switchOutput points the printer at f, or back at stdout when f is nil.
+func (p *printer) switchOutput(f *os.File) {
+	p.w.Flush()
+	if p.file != nil {
+		p.file.Close()
+		p.file = nil
+	}
+	if f == nil {
+		p.w = bufio.NewWriter(p.stdout)
+		return
+	}
+	p.file = f
+	p.w = bufio.NewWriter(f)
+}
+
+// closeOutput flushes the last writer; Run calls it before returning.
+func (p *printer) closeOutput() {
+	p.w.Flush()
+	if p.file != nil {
+		p.file.Close()
+		p.file = nil
+	}
 }
 
 // parseLines feeds text line by line through the same path as stdin, so that
@@ -168,16 +206,22 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		for {
 			rc = p.e.step(stmt)
 			if rc == resRow {
-				if p.o.headers && !headerDone {
-					p.header(names)
+				if !headerDone {
+					p.header()
 					headerDone = true
 				}
-				vals := make([][]byte, n)
-				nulls := make([]bool, n)
-				for i := range vals {
-					vals[i], nulls[i] = p.e.columnValue(stmt, i, p.o.nullValue)
+				cells := make([]cell, n)
+				for i := range cells {
+					raw, typ, isNull := p.e.column(stmt, i)
+					c := cell{raw: raw, typ: typ, null: isNull}
+					if isNull {
+						c.disp = []byte(p.o.nullValue)
+					} else {
+						c.disp = cutNUL(raw)
+					}
+					cells[i] = c
 				}
-				p.row(vals, nulls)
+				p.row(cells)
 				continue
 			}
 			if rc == resDone {
@@ -192,6 +236,7 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 			}
 			break
 		}
+		p.endStatement()
 		p.e.finalize(stmt)
 
 		if strings.TrimSpace(tail) == "" {
@@ -203,6 +248,16 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		}
 	}
 	return exit
+}
+
+// cutNUL cuts a value where the C shell's printf %s would stop.
+func cutNUL(b []byte) []byte {
+	for i, c := range b {
+		if c == 0 {
+			return b[:i]
+		}
+	}
+	return b
 }
 
 // report writes a statement error in the shape the C shell uses.
@@ -220,7 +275,7 @@ func (p *printer) report(stderr io.Writer, argv bool, lineNo int, phase, msg str
 
 // dot runs one dot command. stop reports that the program must end with code.
 func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
-	fields := strings.Fields(line)
+	fields := splitArgs(line)
 	name := strings.TrimPrefix(fields[0], ".")
 	args := fields[1:]
 
@@ -238,16 +293,231 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 			return c, true
 		}
 		return 0, true
+	case "mode":
+		return p.dotMode(args, stderr), false
+	case "headers":
+		return p.dotOnOff(args, "headers", stderr, func(on bool) { p.o.headers = on }), false
+	case "echo":
+		return p.dotOnOff(args, "echo", stderr, func(on bool) { p.o.echo = on }), false
+	case "crlf":
+		// Measured against 3.50.2 on Linux: .crlf never changes the separators
+		// there, it only reports the flag on stderr ("crlf is OFF").
+		fmt.Fprintln(stderr, "crlf is OFF")
+		return 0, false
+	case "bail":
+		return p.dotOnOff(args, "bail", stderr, func(on bool) { p.o.bail = on }), false
+	case "separator":
+		if len(args) < 1 {
+			fmt.Fprintln(stderr, "Usage: .separator COL ?ROW?")
+			return 1, false
+		}
+		p.o.colSep = unescape(args[0])
+		if len(args) > 1 {
+			p.o.rowSep = unescape(args[1])
+		}
+		return 0, false
+	case "nullvalue":
+		if len(args) < 1 {
+			fmt.Fprintln(stderr, "Usage: .nullvalue STRING")
+			return 1, false
+		}
+		p.o.nullValue = unescape(args[0])
+		return 0, false
+	case "width":
+		spec := make([]int, 0, len(args))
+		for _, a := range args {
+			n, err := strconv.Atoi(a)
+			if err != nil {
+				fmt.Fprintf(stderr, "Error: .width needs numbers, got %q\n", a)
+				return 1, false
+			}
+			spec = append(spec, n)
+		}
+		p.o.widthSpec = spec
+		return 0, false
+	case "print":
+		p.w.WriteString(strings.Join(args, " "))
+		p.w.WriteString("\n")
+		return 0, false
+	case "output":
+		if len(args) == 0 || args[0] == "stdout" || args[0] == "off" {
+			p.switchOutput(nil)
+			return 0, false
+		}
+		f, err := os.Create(args[0])
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: cannot write %q: %v\n", args[0], err)
+			return 1, false
+		}
+		p.switchOutput(f)
+		return 0, false
+	case "once":
+		if len(args) == 0 {
+			fmt.Fprintln(stderr, "Usage: .once FILE")
+			return 1, false
+		}
+		f, err := os.Create(args[0])
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: cannot write %q: %v\n", args[0], err)
+			return 1, false
+		}
+		p.switchOutput(f)
+		p.oneShot = true
+		return 0, false
 	default:
 		fmt.Fprintf(stderr, ".%s: not supported by akmesh sqlite3 (supported: %s)\n", name, supportedDots)
 		return 2, true
 	}
 }
 
+// dotMode sets the output mode and its defaults. A csv mode takes the column
+// separator as its argument, insert mode the target table.
+func (p *printer) dotMode(args []string, stderr io.Writer) int {
+	if len(args) == 0 {
+		p.w.WriteString(p.o.mode + "\n")
+		return 0
+	}
+	mode := args[0]
+	if !supportedMode(mode) {
+		fmt.Fprintf(stderr, ".mode: unknown mode %q (supported: %s)\n", mode, supportedModes)
+		return 1
+	}
+	rest := args[1:]
+	switch mode {
+	case "csv":
+		// 3.50.2 ignores the separator argument of .mode csv (measured): the
+		// output stays comma separated. Take it, do not act on it.
+		if len(rest) > 1 {
+			fmt.Fprintf(stderr, "extra argument: %q\n", rest[1])
+			return 1
+		}
+	case "insert":
+		if len(rest) > 1 {
+			fmt.Fprintf(stderr, "extra argument: %q\n", rest[1])
+			return 1
+		}
+	default:
+		if len(rest) > 0 {
+			fmt.Fprintf(stderr, ".mode: option %q is not supported by akmesh sqlite3\n", rest[0])
+			return 1
+		}
+	}
+	p.o.mode = mode
+	applyModeDefaults(p.o)
+	if mode == "csv" && len(rest) == 1 {
+		// ignored, see above
+	}
+	if mode == "insert" && len(rest) == 1 {
+		p.o.insertTable = rest[0]
+	}
+	return 0
+}
+
+// applyModeDefaults resets the separators the way each mode expects them. The
+// C shell switches csv to CRLF; the -csv flag keeps LF (measured).
+func applyModeDefaults(o *options) {
+	switch o.mode {
+	case "csv":
+		o.colSep, o.rowSep = ",", "\r\n"
+	case "tabs":
+		o.colSep, o.rowSep = "\t", "\n"
+	case "quote":
+		o.colSep, o.rowSep = ",", "\n"
+	default:
+		o.colSep, o.rowSep = "|", "\n"
+	}
+}
+
+// dotOnOff reads the on/off argument of a boolean dot command.
+func (p *printer) dotOnOff(args []string, name string, stderr io.Writer, set func(bool)) int {
+	if len(args) != 1 {
+		fmt.Fprintf(stderr, "Usage: .%s on|off\n", name)
+		return 1
+	}
+	switch strings.ToLower(args[0]) {
+	case "on", "1", "yes", "true":
+		set(true)
+	case "off", "0", "no", "false":
+		set(false)
+	default:
+		fmt.Fprintf(stderr, "Error: .%s needs on or off, got %q\n", name, args[0])
+		return 1
+	}
+	return 0
+}
+
+// splitArgs splits a dot command line at spaces, honouring single and double
+// quotes and a backslash escape, as the C shell's tokenizer does.
+func splitArgs(line string) []string {
+	var out []string
+	var cur strings.Builder
+	in := false
+	quote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+				continue
+			}
+			if c == '\\' && quote == '"' && i+1 < len(line) {
+				i++
+				cur.WriteByte(line[i])
+				continue
+			}
+			cur.WriteByte(c)
+		case c == '\'' || c == '"':
+			quote = c
+			in = true
+		case c == ' ' || c == '\t':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteByte(c)
+			in = true
+		}
+	}
+	if in {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// unescape turns the two-character forms \t, \n and \\ into their bytes, as
+// the shell's .separator and .nullvalue do.
+func unescape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case 't':
+				b.WriteByte('\t')
+				i++
+				continue
+			case 'n':
+				b.WriteByte('\n')
+				i++
+				continue
+			case '\\':
+				b.WriteByte('\\')
+				i++
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
 // supportedMode tells whether the output mode exists in this build.
 func supportedMode(mode string) bool {
 	switch mode {
-	case "list", "csv", "tabs", "line":
+	case "list", "csv", "tabs", "line", "column", "table", "box", "markdown",
+		"json", "quote", "insert", "html", "ascii":
 		return true
 	}
 	return false

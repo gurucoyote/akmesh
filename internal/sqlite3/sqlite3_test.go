@@ -64,7 +64,7 @@ func TestLineMode(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d", code)
 	}
-	want := "a = 1\nb = x\n"
+	want := "    a = 1\n    b = x\n"
 	if out != want {
 		t.Fatalf("out=%q want %q", out, want)
 	}
@@ -219,9 +219,99 @@ func TestInitFile(t *testing.T) {
 	}
 }
 
-func TestUnsupportedModeSaysSo(t *testing.T) {
-	_, errs, code := run(t, []string{"-json", ":memory:", "select 1"}, "")
-	if code != 1 || !strings.Contains(errs, `output mode "json" is not implemented yet`) {
+func TestModes(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-header", "-column", ":memory:", "select 1 as id, 'Ada' as name"},
+			"id  name\n--  ----\n1   Ada \n"},
+		{[]string{"-table", ":memory:", "select 1 as id, 'Ada' as name"},
+			"+----+------+\n| id | name |\n+----+------+\n| 1  | Ada  |\n+----+------+\n"},
+		{[]string{"-box", ":memory:", "select 1 as id"},
+			"┌────┐\n│ id │\n├────┤\n│ 1  │\n└────┘\n"},
+		{[]string{"-markdown", ":memory:", "select 1 as id"},
+			"| id |\n|----|\n| 1  |\n"},
+		{[]string{"-json", ":memory:", `select 1 as id, 'a"b' as t, null as n`},
+			`[{"id":1,"t":"a\"b","n":null}]` + "\n"},
+		{[]string{"-quote", ":memory:", "select 1, 'a''b', null, x'00'"},
+			"1,'a''b',NULL,X'00'\n"},
+		{[]string{"-cmd", ".mode insert t", ":memory:", "select 1, 'a''b', x'00'"},
+			"INSERT INTO t VALUES(1,'a''b',X'00');\n"},
+		{[]string{"-html", ":memory:", "select 'a<b'"},
+			"<TR><TD>a&lt;b</TD>\n</TR>\n"},
+		{[]string{"-ascii", ":memory:", "select 1, 'x'"},
+			"1\x1fx\x1e"},
+	}
+	for _, c := range cases {
+		out, errs, code := run(t, c.args, "")
+		if code != 0 || errs != "" {
+			t.Fatalf("%v: code=%d stderr=%q", c.args, code, errs)
+		}
+		if out != c.want {
+			t.Fatalf("%v: out=%q want %q", c.args, out, c.want)
+		}
+	}
+}
+
+func TestDotCommands(t *testing.T) {
+	out, _, code := run(t, []string{"-cmd", ".mode column", "-cmd", ".width 4 0", "-cmd", ".headers on", ":memory:",
+		"select 1 as id, 'x' as name"}, "")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	want := "id    name\n----  ----\n1     x   \n"
+	if out != want {
+		t.Fatalf("out=%q want %q", out, want)
+	}
+}
+
+func TestOutputAndOnce(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "out.txt")
+	out, _, code := run(t, []string{":memory:"}, ".output "+f+"\nselect 1 as a;\n.output\nselect 2 as b;\n")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if out != "2\n" {
+		t.Fatalf("stdout=%q", out)
+	}
+	data, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "1\n" {
+		t.Fatalf("file=%q", data)
+	}
+	f2 := filepath.Join(dir, "once.txt")
+	out, _, code = run(t, []string{":memory:"}, ".once "+f2+"\nselect 3 as c;\nselect 4 as d;\n")
+	if code != 0 || out != "4\n" {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+	data, _ = os.ReadFile(f2)
+	if string(data) != "3\n" {
+		t.Fatalf("once file=%q", data)
+	}
+}
+
+func TestSeparatorAndNullvalue(t *testing.T) {
+	out, _, code := run(t, []string{"-cmd", ".separator , ;", "-cmd", ".nullvalue NULL", ":memory:",
+		"select 1, null"}, "")
+	if code != 0 || out != "1,NULL;" {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
+
+func TestEmptyResultPrintsNoTable(t *testing.T) {
+	out, _, code := run(t, []string{"-table", ":memory:", "select 1 as a where 0"}, "")
+	if code != 0 || out != "" {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
+
+func TestUnknownModeIsRejected(t *testing.T) {
+	_, errs, code := run(t, []string{":memory:"}, ".mode nope\n")
+	if code != 1 || !strings.Contains(errs, "unknown mode") {
 		t.Fatalf("code=%d stderr=%q", code, errs)
 	}
 }

@@ -163,27 +163,32 @@ func (e *engine) columnName(stmt uintptr, i int) string {
 	return libc.GoString(sqlite.Xsqlite3_column_name(e.tls, stmt, int32(i)))
 }
 
-// columnValue renders column i the way sqlite3's shell does: the text SQLite
-// produces for every storage class (a BLOB included, which SQLite converts to
-// text), cut at the first NUL byte because the shell prints it with %s, and
-// nullValue for NULL.
-func (e *engine) columnValue(stmt uintptr, i int, nullValue string) (val []byte, isNull bool) {
+// column returns column i as SQLite holds it: the raw bytes (a BLOB keeps its
+// full length, text keeps everything up to its byte count), its storage class
+// and whether it is NULL.
+func (e *engine) column(stmt uintptr, i int) (raw []byte, typ int32, isNull bool) {
 	col := int32(i)
-	if sqlite.Xsqlite3_column_type(e.tls, stmt, col) == typeNull {
-		return []byte(nullValue), true
+	typ = sqlite.Xsqlite3_column_type(e.tls, stmt, col)
+	if typ == typeNull {
+		return nil, typ, true
 	}
 	n := int(sqlite.Xsqlite3_column_bytes(e.tls, stmt, col))
-	p := sqlite.Xsqlite3_column_text(e.tls, stmt, col)
-	if p == 0 || n <= 0 {
-		return nil, false
+	if n <= 0 {
+		return nil, typ, false
 	}
-	b := libc.GoBytes(p, n)
-	for j, c := range b {
-		if c == 0 {
-			return b[:j], false
-		}
+	var p uintptr
+	if typ == typeBlob {
+		p = sqlite.Xsqlite3_column_blob(e.tls, stmt, col)
+	} else {
+		p = sqlite.Xsqlite3_column_text(e.tls, stmt, col)
 	}
-	return b, false
+	if p == 0 {
+		return nil, typ, false
+	}
+	// libc.GoBytes is a view on SQLite's memory, not a copy: a buffered row
+	// would change under us when the next step reuses the page. Copy it.
+	b := append([]byte(nil), libc.GoBytes(p, n)...)
+	return b, typ, false
 }
 
 // lastErrorCode turns a failed step or prepare into the exit status the C

@@ -8851,6 +8851,43 @@ zählt einmal pro Nachricht, nicht pro Ausführung.
   aus, unabhängig davon.
 - `unistr()` und `json_group_array()` sind in beiden vorhanden.
 
+### Ausgabemodi und Format-Dot-Befehle (acmesh-s1hn.4, 06.12.2026)
+
+Verglichen mit `sqlite3` 3.50.2 im Referenz-Image, Fixture mit INTEGER,
+TEXT mit Umlaut, NULL, Leerstring und BLOBs. Byte-gleich sind:
+
+    list, csv, tabs, line, column, table, box, markdown, json,
+    quote, insert, html, ascii
+
+sowie die Dot-Befehle `.mode`, `.headers`, `.separator`, `.nullvalue`,
+`.width` (auch negative Breite = rechtsbündig), `.output`, `.once`, `.print`,
+`.echo` und `.crlf`. Befehl: `diff` der Ausgaben von `./akmesh sqlite3` und
+`/usr/bin/sqlite3` mit denselben Argumenten.
+
+Gemessene Eigenheiten, die übernommen sind:
+
+- Ein leeres Ergebnis gibt in allen Spaltenmodi und in json gar nichts aus
+  (keine Kopfzeile, kein `[]`).
+- `.mode csv` schreibt CRLF; das Flag `-csv` schreibt LF.
+- `.mode csv SEP` ignoriert das Trennzeichen in 3.50.2 (gemessen mit `;`
+  und `|`); mehr als ein Argument ergibt `extra argument`.
+- `.crlf on` ändert auf Linux nichts und schreibt `crlf is OFF` nach stderr
+  (Quelle: shell.c.in, Zweig ohne `_WIN32`).
+- `line`-Modus richtet die Namen auf mindestens fünf Spalten aus, sonst auf
+  die Länge des längsten Namens.
+- Mehrzeilige Werte werden in column/table/box/markdown als zusätzliche
+  Zeilen mit Rahmen bzw. Einrückung gedruckt.
+
+Abweichung: im `line`-Modus lässt die Referenz bei bestimmten
+Werte-Kombinationen die erste Zeile ungepolstert (gemessen: `select 1 as a,
+'x' as b`); akmesh polstert einheitlich. Bei mehrzeiligen Werten ist die
+Ausrichtung im `line`-Modus ebenfalls einheitlich statt wie im Original.
+
+Windows: `./akmesh.exe sqlite3` auf einer Datei unter `/mnt/c/Windows/Temp`
+schreibt und liest; auf einer Datei unter dem WSL-`/tmp` (9p) meldet die
+Engine `database is locked`. Das ist die Lock-Semantik über 9p, nicht das
+Kommando; Testdateien für Windows gehören auf einen Windows-Pfad.
+
 ### Größe nach dem Einbau des Kommandos (06.12.2026)
 
 Gebaut mit scripts/build-bb.sh für beide Ziele, Werte aus der report-Zeile

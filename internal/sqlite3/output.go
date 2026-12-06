@@ -2,46 +2,277 @@ package sqlite3
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
-// header writes the column names of a result set in the current mode.
-func (p *printer) header(names []string) {
-	vals := make([][]byte, len(names))
-	nulls := make([]bool, len(names))
+// cell is one column of one row: what the mode prints (disp), the raw bytes
+// (a BLOB keeps every byte), its storage class, and whether it is NULL.
+type cell struct {
+	disp []byte
+	raw  []byte
+	typ  int32
+	null bool
+}
+
+// headerCells turns the column names into a row, for the modes that print a
+// header as part of the table.
+func headerCells(names []string) []cell {
+	cells := make([]cell, len(names))
 	for i, n := range names {
-		vals[i] = []byte(n)
+		cells[i] = cell{disp: []byte(n), raw: []byte(n), typ: typeText}
+	}
+	return cells
+}
+
+// header prints the column names when the mode and the headers setting want
+// them. Columnar modes always print them as part of flush.
+func (p *printer) header() {
+	switch p.o.mode {
+	case "list", "csv", "tabs", "line", "insert", "quote", "json", "html", "ascii":
+		if !p.o.headers {
+			return
+		}
 	}
 	switch p.o.mode {
-	case "line":
-		// line mode prints the name with every value, no header row.
+	case "column", "table", "box", "markdown":
 		return
-	default:
-		p.row(vals, nulls)
+	}
+	p.row(headerCells(p.cols))
+}
+
+// row either streams one row or keeps it for a columnar mode.
+func (p *printer) row(cells []cell) {
+	switch p.o.mode {
+	case "column", "table", "box", "markdown":
+		p.buf = append(p.buf, cells)
+		return
+	}
+	p.writeRow(cells)
+}
+
+// endStatement closes the result set: it flushes buffered rows, ends a JSON
+// array and returns a .once redirection to stdout.
+func (p *printer) endStatement() {
+	switch p.o.mode {
+	case "column", "table", "box", "markdown":
+		p.flushTable()
+	case "json":
+		p.endJSON()
+	}
+	p.buf = nil
+	if p.oneShot {
+		p.oneShot = false
+		p.switchOutput(nil)
 	}
 }
 
-// row writes one result row. In list and csv mode the columns are joined by
-// the separator; line mode is the aligned "name = value" shape.
-func (p *printer) row(vals [][]byte, nulls []bool) {
-	switch p.o.mode {
-	case "list":
-		p.w.Write(join(vals, p.o.colSep))
-		p.w.WriteString(p.o.rowSep)
-	case "tabs":
-		p.w.Write(join(vals, "\t"))
-		p.w.WriteString(p.o.rowSep)
-	case "csv":
-		for i, v := range vals {
-			if i > 0 {
-				p.w.WriteByte(',')
-			}
-			if i < len(nulls) && nulls[i] {
-				// A NULL prints as the null value, unquoted, as sqlite3 does.
-				p.w.Write(v)
+// flushTable computes the widths of one result set and prints it.
+func (p *printer) flushTable() {
+	if len(p.buf) == 0 {
+		// The C shell prints nothing at all when a result set is empty, not
+		// even the header row.
+		return
+	}
+	n := len(p.cols)
+	width := make([]int, n)
+	for i, name := range p.cols {
+		width[i] = runeLenS(name)
+	}
+	for _, cells := range p.buf {
+		for i := 0; i < n && i < len(cells); i++ {
+			c := cells[i]
+			if c.null {
 				continue
 			}
-			p.w.Write(csvField(v, ','))
+			for _, line := range splitLines(c.disp) {
+				if l := runeLen(line); l > width[i] {
+					width[i] = l
+				}
+			}
+		}
+	}
+	right := make([]bool, n)
+	// .width: positive sets the width, negative sets it and right aligns,
+	// zero leaves the computed width.
+	for i, spec := range p.o.widthSpec {
+		if i >= n || spec == 0 {
+			continue
+		}
+		if spec < 0 {
+			width[i] = -spec
+			right[i] = true
+			continue
+		}
+		width[i] = spec
+		right[i] = false
+	}
+
+	switch p.o.mode {
+	case "column":
+		p.columnHeader(width)
+		for _, cells := range p.buf {
+			p.columnRow(cells, width, right)
+		}
+	case "table":
+		p.border(width, '-', '+', '+', '+')
+		p.framedRow(headerCells(p.cols), width, '|', true)
+		p.border(width, '-', '+', '+', '+')
+		for _, cells := range p.buf {
+			p.framedRow(cells, width, '|', false)
+		}
+		p.border(width, '-', '+', '+', '+')
+	case "box":
+		p.border(width, '─', '┌', '┬', '┐')
+		p.framedRow(headerCells(p.cols), width, '│', true)
+		p.border(width, '─', '├', '┼', '┤')
+		for _, cells := range p.buf {
+			p.framedRow(cells, width, '│', false)
+		}
+		p.border(width, '─', '└', '┴', '┘')
+	case "markdown":
+		p.framedRow(headerCells(p.cols), width, '|', true)
+		p.w.WriteByte('|')
+		for i := range p.cols {
+			if i > 0 {
+				p.w.WriteByte('|')
+			}
+			p.w.WriteString(strings.Repeat("-", width[i]+2))
+		}
+		p.w.WriteString("|\n")
+		for _, cells := range p.buf {
+			p.framedRow(cells, width, '|', false)
+		}
+	}
+}
+
+// columnHeader prints the names and the dashed rule of column mode.
+func (p *printer) columnHeader(width []int) {
+	for i, name := range p.cols {
+		if i > 0 {
+			p.w.WriteString("  ")
+		}
+		p.w.WriteString(name)
+		if pad := width[i] - runeLenS(name); pad > 0 {
+			p.w.WriteString(strings.Repeat(" ", pad))
+		}
+	}
+	p.w.WriteString("\n")
+	for i := range p.cols {
+		if i > 0 {
+			p.w.WriteString("  ")
+		}
+		p.w.WriteString(strings.Repeat("-", width[i]))
+	}
+	p.w.WriteString("\n")
+}
+
+func (p *printer) columnRow(cells []cell, width []int, right []bool) {
+	height := 1
+	for _, c := range cells {
+		if n := len(splitLines(c.disp)); n > height {
+			height = n
+		}
+	}
+	for line := 0; line < height; line++ {
+		for i := range p.cols {
+			if i > 0 {
+				p.w.WriteString("  ")
+			}
+			var v []byte
+			if i < len(cells) {
+				if lines := splitLines(cells[i].disp); line < len(lines) {
+					v = lines[line]
+				}
+			}
+			pad := width[i] - runeLen(v)
+			if pad < 0 {
+				pad = 0
+			}
+			if right[i] {
+				p.w.WriteString(strings.Repeat(" ", pad))
+				p.w.Write(v)
+			} else {
+				p.w.Write(v)
+				p.w.WriteString(strings.Repeat(" ", pad))
+			}
+		}
+		p.w.WriteByte('\n')
+	}
+}
+
+// border writes a full rule of a table or box.
+func (p *printer) border(width []int, fill, left, mid, right rune) {
+	p.w.WriteRune(left)
+	for i, w := range width {
+		if i > 0 {
+			p.w.WriteRune(mid)
+		}
+		p.w.WriteString(strings.Repeat(string(fill), w+2))
+	}
+	p.w.WriteRune(right)
+	p.w.WriteByte('\n')
+}
+
+// framedRow writes one row of table, box or markdown mode with one space of
+// padding per cell. The header is centered, values are left aligned.
+func (p *printer) framedRow(cells []cell, width []int, sep rune, centered bool) {
+	height := 1
+	for _, c := range cells {
+		if n := len(splitLines(c.disp)); n > height {
+			height = n
+		}
+	}
+	for line := 0; line < height; line++ {
+		p.w.WriteRune(sep)
+		for i := range p.cols {
+			p.w.WriteByte(' ')
+			var v []byte
+			if i < len(cells) {
+				if lines := splitLines(cells[i].disp); line < len(lines) {
+					v = lines[line]
+				}
+			}
+			pad := width[i] - runeLen(v)
+			if pad < 0 {
+				pad = 0
+			}
+			if centered {
+				l := pad / 2
+				p.w.WriteString(strings.Repeat(" ", l))
+				p.w.Write(v)
+				p.w.WriteString(strings.Repeat(" ", pad-l))
+			} else {
+				p.w.Write(v)
+				p.w.WriteString(strings.Repeat(" ", pad))
+			}
+			p.w.WriteByte(' ')
+			p.w.WriteRune(sep)
+		}
+		p.w.WriteByte('\n')
+	}
+}
+
+// writeRow streams one row for the non-columnar modes.
+func (p *printer) writeRow(cells []cell) {
+	switch p.o.mode {
+	case "list":
+		p.w.Write(join(cells, p.o.colSep))
+		p.w.WriteString(p.o.rowSep)
+	case "tabs":
+		p.w.Write(join(cells, "\t"))
+		p.w.WriteString(p.o.rowSep)
+	case "csv":
+		for i, c := range cells {
+			if i > 0 {
+				p.w.WriteString(p.o.colSep)
+			}
+			if c.null {
+				p.w.Write(c.disp)
+				continue
+			}
+			p.w.Write(csvField(c.disp, p.o.colSep))
 		}
 		p.w.WriteString(p.o.rowSep)
 	case "line":
@@ -49,27 +280,110 @@ func (p *printer) row(vals [][]byte, nulls []bool) {
 			p.w.WriteByte('\n')
 		}
 		p.lineFirst = false
-		width := 0
+		// Line mode pads the names to at least five columns, or to the
+		// longest name when that is longer (measured against 3.50.2).
+		width := 5
 		for _, n := range p.cols {
-			if len(n) > width {
-				width = len(n)
+			if runeLenS(n) > width {
+				width = runeLenS(n)
 			}
 		}
-		for i, v := range vals {
+		for i, c := range cells {
 			name := p.nameFor(i)
-			if pad := width - len(name); pad > 0 {
+			if pad := width - runeLenS(name); pad > 0 {
 				p.w.WriteString(strings.Repeat(" ", pad))
 			}
 			p.w.WriteString(name)
 			p.w.WriteString(" = ")
-			p.w.Write(v)
+			p.w.Write(c.disp)
 			p.w.WriteByte('\n')
 		}
+	case "insert":
+		p.w.WriteString("INSERT INTO ")
+		p.w.WriteString(p.o.insertTable)
+		p.w.WriteString(" VALUES(")
+		for i, c := range cells {
+			if i > 0 {
+				p.w.WriteByte(',')
+			}
+			if c.null {
+				p.w.WriteString("NULL")
+				continue
+			}
+			p.w.Write(sqlLiteral(c))
+		}
+		p.w.WriteString(");\n")
+	case "quote":
+		for i, c := range cells {
+			if i > 0 {
+				p.w.WriteString(p.o.colSep)
+			}
+			if c.null {
+				p.w.WriteString("NULL")
+				continue
+			}
+			p.w.Write(sqlLiteral(c))
+		}
+		p.w.WriteString(p.o.rowSep)
+	case "json":
+		p.writeJSONRow(cells)
+	case "html":
+		p.w.WriteString("<TR>")
+		for _, c := range cells {
+			p.w.WriteString("<TD>")
+			p.w.WriteString(htmlEscape(c.disp))
+			p.w.WriteString("</TD>\n")
+		}
+		p.w.WriteString("</TR>\n")
+	case "ascii":
+		for i, c := range cells {
+			if i > 0 {
+				p.w.WriteByte(0x1f)
+			}
+			p.w.Write(c.disp)
+		}
+		p.w.WriteByte(0x1e)
 	}
 }
 
-// nameFor exists because line mode needs the column name at row time. The
-// runSQL loop stores the names of the current result set on the printer.
+func (p *printer) writeJSONRow(cells []cell) {
+	if !p.jsonOpen {
+		p.jsonOpen = true
+		p.w.WriteByte('[')
+	} else {
+		p.w.WriteString(",\n")
+	}
+	p.w.WriteByte('{')
+	for i, c := range cells {
+		if i > 0 {
+			p.w.WriteByte(',')
+		}
+		p.w.Write(jsonString([]byte(p.nameFor(i))))
+		p.w.WriteByte(':')
+		if c.null {
+			p.w.WriteString("null")
+			continue
+		}
+		switch c.typ {
+		case typeInteger, typeFloat:
+			p.w.Write(c.raw)
+		case typeBlob:
+			p.w.Write(jsonBytes(c.raw))
+		default:
+			p.w.Write(jsonString(c.raw))
+		}
+	}
+	p.w.WriteByte('}')
+}
+
+func (p *printer) endJSON() {
+	if !p.jsonOpen {
+		return
+	}
+	p.jsonOpen = false
+	p.w.WriteString("]\n")
+}
+
 func (p *printer) nameFor(i int) string {
 	if i < len(p.cols) {
 		return p.cols[i]
@@ -77,13 +391,36 @@ func (p *printer) nameFor(i int) string {
 	return ""
 }
 
-func join(vals [][]byte, sep string) []byte {
+// helpers
+
+func runeLen(v []byte) int { return utf8.RuneCount(v) }
+
+// splitLines splits a value at the newlines the shell prints literally.
+func splitLines(v []byte) [][]byte {
+	if bytes.IndexByte(v, '\n') < 0 {
+		return [][]byte{v}
+	}
+	return bytes.Split(v, []byte{'\n'})
+}
+
+// runeLenPrefix counts the runes before the first newline: the shell sizes a
+// column by the part of a multi-line value that fits the row.
+func runeLenPrefix(v []byte) int {
+	if i := bytes.IndexByte(v, '\n'); i >= 0 {
+		v = v[:i]
+	}
+	return utf8.RuneCount(v)
+}
+
+func runeLenS(s string) int { return utf8.RuneCountInString(s) }
+
+func join(cells []cell, sep string) []byte {
 	var b bytes.Buffer
-	for i, v := range vals {
+	for i, c := range cells {
 		if i > 0 {
 			b.WriteString(sep)
 		}
-		b.Write(v)
+		b.Write(c.disp)
 	}
 	return b.Bytes()
 }
@@ -92,10 +429,14 @@ func join(vals [][]byte, sep string) []byte {
 // 3.50.2): quote it when it is empty or holds a space, a control character,
 // anything non-ASCII, a quote, an apostrophe or the separator. Punctuation
 // such as + / : ; | stays unquoted.
-func csvField(v []byte, sep byte) []byte {
+func csvField(v []byte, sep string) []byte {
+	s := byte(',')
+	if len(sep) > 0 {
+		s = sep[0]
+	}
 	need := len(v) == 0
 	for _, c := range v {
-		if c <= ' ' || c >= 0x7f || c == '"' || c == '\'' || c == sep {
+		if c <= ' ' || c >= 0x7f || c == '"' || c == '\'' || c == s {
 			need = true
 			break
 		}
@@ -113,4 +454,90 @@ func csvField(v []byte, sep byte) []byte {
 	}
 	b.WriteByte('"')
 	return b.Bytes()
+}
+
+// sqlLiteral renders one value the way quote and insert mode do: numbers as
+// they stand, NULL as NULL, text in single quotes with doubled quotes, a BLOB
+// as X'hex'.
+func sqlLiteral(c cell) []byte {
+	switch c.typ {
+	case typeBlob:
+		return []byte("X'" + hexString(c.raw) + "'")
+	case typeInteger, typeFloat:
+		return c.raw
+	default:
+		var b bytes.Buffer
+		b.WriteByte('\'')
+		b.Write(bytes.ReplaceAll(c.raw, []byte("'"), []byte("''")))
+		b.WriteByte('\'')
+		return b.Bytes()
+	}
+}
+
+func hexString(v []byte) string {
+	const digits = "0123456789abcdef"
+	out := make([]byte, 0, len(v)*2)
+	for _, c := range v {
+		out = append(out, digits[c>>4], digits[c&0xf])
+	}
+	return string(out)
+}
+
+// jsonString escapes a byte string for JSON. A BLOB is handed in byte by byte,
+// which is how the shell shows it (every byte as \u00XX when it is not
+// printable).
+func jsonString(v []byte) []byte { return jsonEscape(v, false) }
+
+// jsonBytes is the form for a BLOB: every non-ASCII byte becomes \u00XX.
+func jsonBytes(v []byte) []byte { return jsonEscape(v, true) }
+
+func jsonEscape(v []byte, escapeHigh bool) []byte {
+	var b bytes.Buffer
+	b.WriteByte('"')
+	for _, c := range v {
+		switch c {
+		case '"', '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if c < 0x20 || (escapeHigh && c >= 0x7f) {
+				fmt.Fprintf(&b, `\u%04x`, c)
+			} else {
+				b.WriteByte(c)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.Bytes()
+}
+
+func htmlEscape(v []byte) string {
+	var b bytes.Buffer
+	for _, c := range v {
+		switch c {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '\'':
+			b.WriteString("&#39;")
+		case '"':
+			b.WriteString("&quot;")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }

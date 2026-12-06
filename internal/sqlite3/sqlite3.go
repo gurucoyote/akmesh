@@ -24,15 +24,19 @@ type options struct {
 	initFile    string
 	sql         []string
 	wantVersion bool
+	widthSpec   []int
+	insertTable string
+	onceFile    string
 }
 
 func defaultOptions() *options {
 	return &options{
-		dbName:    ":memory:",
-		mode:      "list",
-		colSep:    "|",
-		rowSep:    "\n",
-		nullValue: "",
+		dbName:      ":memory:",
+		mode:        "list",
+		colSep:      "|",
+		rowSep:      "\n",
+		nullValue:   "",
+		insertTable: "table",
 	}
 }
 
@@ -115,6 +119,12 @@ func parseOptions(args []string) (*options, int, string) {
 		case "-list", "-csv", "-tabs", "-line", "-column", "-box", "-table",
 			"-markdown", "-quote", "-html", "-ascii", "-json":
 			o.mode = strings.TrimPrefix(a, "-")
+			applyModeDefaults(o)
+			if o.mode == "csv" {
+				// The -csv flag keeps LF; .mode csv switches to CRLF
+				// (measured against 3.50.2).
+				o.rowSep = "\n"
+			}
 		case "-batch", "-interactive":
 			// Both are accepted and change nothing: stdin is read the same way
 			// whether or not a terminal is attached, because akmesh never
@@ -165,11 +175,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	out := bufio.NewWriter(stdout)
 	defer out.Flush()
-	p := &printer{w: out, o: o, e: e}
-
-	if len(o.sql) > 0 {
-		return p.runSQL(strings.Join(o.sql, " "), 0, true, stderr)
-	}
+	p := &printer{w: out, stdout: stdout, o: o, e: e}
+	defer p.closeOutput()
 
 	for _, c := range o.cmds {
 		if code := p.runLine(c, 0, stderr); code != 0 {
@@ -185,6 +192,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if code := p.runScript(string(data), stderr); code != 0 && o.bail {
 			return code
 		}
+	}
+
+	if len(o.sql) > 0 {
+		return p.runSQL(strings.Join(o.sql, " "), 0, true, stderr)
 	}
 	return p.runScriptReader(stdin, stderr)
 }

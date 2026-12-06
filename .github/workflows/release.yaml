@@ -71,6 +71,7 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "not gofmt'ed:"
             echo "$unformatted"
+            for f in $unformatted; do gofmt -d "$f" | head -40; done
             exit 1
           fi
           go vet ./...

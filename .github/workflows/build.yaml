@@ -65,6 +65,11 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "not gofmt'ed:"
             echo "$unformatted"
+            # The diff, not just the name: local and CI differ on the same
+            # commit more often than not, and a bare file name sends everyone
+            # guessing. (Measured: a file that was clean under the same gofmt
+            # version locally came out dirty on the runner.)
+            for f in $unformatted; do gofmt -d "$f" | head -40; done
             exit 1
           fi
 

@@ -214,6 +214,10 @@ rename_in_dispatcher() {
 		done_rename=0
 		for old in "$@"; do
 			if grep -q "$old" "$file"; then
+				# The module cache is read-only by design; sed -i writes a
+				# temporary file next to the target and fails there without
+				# write access (the runner's first arm64 build died exactly so).
+				chmod u+w "$file" 2>/dev/null || true
 				sed -i "s/$old/$new/" "$file"
 				done_rename=1
 				break

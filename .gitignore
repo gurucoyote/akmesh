@@ -19,6 +19,10 @@
 /akmesh-kuhl
 /akmesh-kuhl.exe
 /akmesh-kuhl-*
+# The kpm profile: same rule, a built binary is never tracked.
+/akmesh-kpm
+/akmesh-kpm.exe
+/akmesh-kpm-*
 /.build/
 /.cache/
 /.gopath/

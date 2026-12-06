@@ -488,3 +488,33 @@ podmans Shim.
 Der Name kommt aus dem Bazaarat-Deck (Karte 84, Narwal) und ist die Anspielung
 auf Dockers Wal; die Begruendung samt geprueften Namenskollisionen steht in
 /root/docs/container-runtime-go.md.
+
+## kuhl: JavaScript-Runtime als eigener Block (06.12.2026, acmesh-duda)
+
+Die Runtime ist ein eigenes Repository (github.com/gurucoyote/kuhl), mit eigener
+Binary, eigenen Tests und eigenem Tracker. akmesh bindet sie als Modul ein:
+`require github.com/gurucoyote/kuhl` plus `replace => ../kuhl`,
+`internal/toolnode` als Block, `cmd/kuhl` als duennes main, Gruppe `Scripts`
+(id `scripts`) in der Befehlsliste.
+
+Das Kommando heisst `kuhl`, und nur so (Martin, 06.12.2026). Ein zweiter
+Tabelleneintrag waere kein Alias: der Dispatcher sucht einen Befehl unter dem
+Namen, als der er gestartet wurde, also waere `node` ein zweiter Befehl mit
+eigener Hilfe und eigenem Fehlerpraefix. Wer einem Agenten geben will, was er
+sucht, macht den Alias auf seiner Seite:
+
+    # im Harness-Image, zwei Zeilen
+    printf '#!/bin/sh\nexec kuhl "$@"\n' > /usr/local/bin/node
+    chmod +x /usr/local/bin/node
+
+    # oder in einer Shell-Sitzung
+    alias node=kuhl
+
+Beides laeuft auf `kuhl` hinaus, `process.version`, `require`, `process.exit`
+und die Exit-Codes sind dieselben. Der Wrapper ist die Variante fuer Programme,
+die `node` ueber PATH suchen; das Alias nur fuer interaktive Sitzungen.
+
+Groesse: der Block kostet gestrippt 10,4 MB auf einer full-Binary (gemessen
+06.12.2026: 34.472.163 gegen 24.023.267 Bytes). Deshalb schliesst `full.txt` die
+Gruppe aus, und `scripts/profiles/kuhl.txt` baut die Runtime mit dem Noetigsten
+drumherum (Binary `akmesh-kuhl`, 21,2 MiB).

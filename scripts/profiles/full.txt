@@ -3,6 +3,6 @@
 # Except the script runtime: kuhl (goja plus the Node surface) adds 10,4 MB
 # stripped on top of this build (measured 06.12.2026: 34.472.163 against
 # 24.023.267 bytes), which is over the hard limit of 30 MB. So it has its own
-# profile (node.txt) and its own repository (github.com/gurucoyote/kuhl).
+# profile (kuhl.txt) and its own repository (github.com/gurucoyote/kuhl).
 # Reason and numbers: acmesh-duda.
 exclude-group scripts

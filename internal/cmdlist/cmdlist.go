@@ -36,10 +36,11 @@ const (
 	// system query: it is the one block that reaches out to a registry.
 	Containers = "Containers (pull an image and run it as a box, no daemon):"
 	Shell      = "Shell:"
-	// Scripts is the JavaScript runtime: goja and the Node surface, about 15 MB
-	// stripped. A block of its own so that a build either offers a script
-	// runtime or does not carry the bytes at all (measured 06.12.2026).
-	Scripts = "Scripts (a node-shaped JavaScript runtime, answered as kuhl or node):"
+	// Scripts is the JavaScript runtime: goja and the Node surface, 10,4 MB
+	// stripped on top of a full build. A block of its own so that a build
+	// either offers a script runtime or does not carry the bytes at all
+	// (measured 06.12.2026, acmesh-duda).
+	Scripts = "Scripts (a JavaScript runtime of the node kind; the command is kuhl):"
 	Other   = "Other:"
 )
 
@@ -70,9 +71,10 @@ var groups = map[string]string{
 	"sh":   Shell,
 	"gosh": Shell,
 
-	// Scripts: one runtime, two names.
+	// Scripts: the JavaScript runtime. One name on purpose - a harness that
+	// wants "node" gets an alias or wrapper on its side, see
+	// docs/design/akmesh.md (Martin, 06.12.2026).
 	"kuhl": Scripts,
-	"node": Scripts,
 
 	// Files and text.
 	"awk":       Files,

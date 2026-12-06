@@ -9152,10 +9152,16 @@ Die JavaScript-Runtime ist ein eigenes Repository (github.com/gurucoyote/kuhl,
 Checkout ueber KUHL_DIR, Vorgabe ../kuhl). akmesh bindet sie als Modul ein und
 kopiert nichts.
 
-Bauform: internal/toolnode mit den Namen kuhl und node, cmd/kuhl und cmd/node als
-duenne mains, Merge in internal/cmds, cmdlist-Gruppe "Scripts" (id scripts).
-scripts/build-bb.sh nimmt KUHL_DIR als drittes Modul in die erzeugte go.work auf;
-makebb vendort es mit (vier Zeilen in .build/gen/vendor/modules.txt).
+Bauform: internal/toolnode mit dem Namen kuhl, cmd/kuhl als duennes main, Merge
+in internal/cmds, cmdlist-Gruppe "Scripts" (id scripts). scripts/build-bb.sh
+nimmt KUHL_DIR als drittes Modul in die erzeugte go.work auf; makebb vendort es
+mit (vier Zeilen in .build/gen/vendor/modules.txt).
+
+Name: nur kuhl (Entscheidung Martin, 06.12.2026). Ein Tabelleneintrag "node"
+waere kein Alias, sondern ein zweiter Befehl; der Alias entsteht beim Aufrufer.
+Gemessen: ein Wrapper /usr/local/bin/node mit "exec kuhl \"$@\"" liefert
+node -p "process.version" -> v22.11.0, require("path") funktioniert, und
+"akmesh-kuhl node" meldet "command is not present".
 
 Groesse: goja plus Runtime kosten gestrippt rund 14,5 MB gegen ein Hallo-Binary;
 in der full-Binary sind viele Pakete schon da (net/http, crypto, regexp,
@@ -9169,16 +9175,16 @@ Gemessen (linux, gestrippt, -s -w):
 
     ./scripts/build-bb.sh linux full        akmesh             24.023.267 Bytes  22,9 MiB
     ./scripts/build-bb.sh linux full-kuhl   akmesh-full-kuhl   34.472.163 Bytes  32,9 MiB (ueber dem Limit, Messprofil)
-    ./scripts/build-bb.sh linux node        akmesh-node        22.241.507 Bytes  21,2 MiB
+    ./scripts/build-bb.sh linux kuhl        akmesh-kuhl        22.241.507 Bytes  21,2 MiB
 
 Die full-Binary ist byte-gleich zur vorherigen (24.023.267), ihre Liste hat
 keine Gruppe Scripts, und "akmesh node" meldet "command is not present".
 
-Geprueft im akmesh-node-Binary: node --version gibt v22.11.0; kuhl -p "1+2"
+Geprueft im akmesh-kuhl-Binary: kuhl --version gibt v22.11.0; kuhl -p "1+2"
 gibt 3; ein Skript aus stdin mit "- a b" sieht process.argv.slice(2) als
 ["a","b"] wie node; require("stream") laedt; process.exit(3) liefert Exit 3;
 ein fehlendes Skript liefert Exit 1 mit "kuhl: cannot find module"; --help nennt
-den aufgerufenen Namen (Usage: node).
+den Namen kuhl. Der Wrapper-Alias (siehe oben) verhaelt sich identisch.
 
 Vorbestehend und nicht Teil dieser Arbeit: sendmail fehlt in der cmdlist-Tabelle,
 deshalb ist TestEveryCommandIsPlaced rot und sendmail landet unter "Other".

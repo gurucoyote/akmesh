@@ -197,6 +197,13 @@ prepare_gen() {
 # text, the build stops here instead of shipping the old name.
 DISPATCHER_FILES="$UROOT_DIR/vendor/github.com/u-root/gobusybox/src/pkg/bb/bbmain/register.go
 $(ls -d "$GOPATH"/pkg/mod/github.com/u-root/gobusybox/*/pkg/bb/bbmain/register.go 2>/dev/null || true)"
+# The module cache is read-only by design: sed -i writes a temporary file next to
+# the target, so the directory has to be writable, not only the file. The first
+# runner builds died here with "couldn't open temporary file ... Permission
+# denied" on all three targets.
+for file in $DISPATCHER_FILES; do
+	[ -f "$file" ] && chmod -R u+w "$(dirname "$file")" 2>/dev/null
+done
 # rename_in_dispatcher NEW OLD...: the first argument is what has to stand in
 # the file, the rest are the wordings that may stand there now. A checkout
 # patched by an earlier build already carries the binary name, so accepting only

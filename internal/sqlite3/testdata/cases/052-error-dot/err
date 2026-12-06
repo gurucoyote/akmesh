@@ -1,1 +1,1 @@
-Error: unknown command or invalid arguments:  "nonsense". Enter ".help" for help
+.nonsense: not supported by akmesh sqlite3 (supported: .parameter, .backup, .bail, .changes, .crlf, .databases, .dump, .echo, .exit, .fullschema, .headers, .help, .import, .indexes, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timer, .version, .width)

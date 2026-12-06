@@ -105,6 +105,15 @@ func (e *engine) errcode() int32 {
 	return sqlite.Xsqlite3_errcode(e.tls, e.db)
 }
 
+// errorOffset is the byte offset of the syntax error in the last statement,
+// or -1 when SQLite does not know one.
+func (e *engine) errorOffset() int32 {
+	if e == nil || e.db == 0 {
+		return -1
+	}
+	return sqlite.Xsqlite3_error_offset(e.tls, e.db)
+}
+
 // complete reports whether text is a complete SQL statement, using SQLite's
 // own parser. The interactive rule of the C shell is the same call.
 func (e *engine) complete(text string) bool {

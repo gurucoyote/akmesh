@@ -8940,12 +8940,56 @@ gehört als eigenes Ticket geprüft.
 Gebaut mit scripts/build-bb.sh für beide Ziele, Werte aus der report-Zeile
 bzw. aus `ls -l` nach dem Bau:
 
-    akmesh       linux/amd64   27.795.683 Bytes   27,8 MB (26,5 MiB)   dynamisch, gestrippt
-    akmesh.exe   windows/amd64 24.755.200 Bytes   24,8 MB (23,6 MiB)   PE, gestrippt
+Stand nach acmesh-s1hn.6 (Modi und Daten-Dot-Befehle eingebaut):
 
-Zuwachs gegenüber dem Stand ohne sqlite3: Linux 3.809.383 Bytes, Windows
-3.501.568 Bytes (gemessen an den vorherigen Bauten 23.969.916 bzw. 21.252.608
+    akmesh       linux/amd64   27.922.659 Bytes   27,9 MB (26,6 MiB)   dynamisch, gestrippt
+    akmesh.exe   windows/amd64 24.858.624 Bytes   24,9 MB (23,7 MiB)   PE, gestrippt
+
+Zuwachs gegenüber dem Stand ohne sqlite3: Linux 3.952.743 Bytes, Windows
+3.606.016 Bytes (gemessen an den vorherigen Bauten 23.969.916 bzw. 21.252.608
 Bytes). Die Linux-Binary liegt damit über der Warnlinie von 25.000.000 Bytes
 (acmesh-94e.15, acmesh-m5j, acmesh-54s.1). Der Schnitt für die Downloads
-gehoert zu acmesh-s1hn.7.
+gehört zu acmesh-s1hn.7.
+
+### Golden-Batterie (acmesh-s1hn.6, 06.12.2026)
+
+scripts/test-sqlite3-golden.sh spielt die 44 aufgezeichneten Fälle aus
+internal/sqlite3/testdata/cases gegen eine übergebene Binary ab und vergleicht
+stdout, stderr und Exitcode byteweise. Aufruf:
+
+    ./scripts/test-sqlite3-golden.sh ./akmesh
+    ./scripts/test-sqlite3-golden.sh ./akmesh.exe
+    ./scripts/test-akmesh.sh ./akmesh -g sqlite3
+
+Ergebnis beider Ziele: "cases: 44, failures: 0". Die Batterie hängt als
+Prüfung sqlite3-golden in scripts/test-akmesh.sh, damit sie mit der Binary des
+jeweiligen Ziels läuft.
+
+Normalisiert werden nur die maschinenabhängigen Teile, jede mit Grund:
+
+- Arbeitsverzeichnis und Datenbankpfad werden zu <work>; auf Windows wird auch
+  die Form mit Rückwärts-Schrägstrichen ersetzt, die .databases dort druckt.
+- Die Zeile "Run Time: real ... user ... sys ..." von .timer wird zu
+  "Run Time: <timer>".
+- Die Versionszeile von -version wird auf beiden Seiten zu <version>, weil die
+  Engine 3.54.1 ist und die Referenz 3.50.2 (Engine-Abweichung, siehe oben).
+- Steuerzeichen im aufgezeichneten stdout stehen in Caret-Schreibweise (^A);
+  der Lauf wird vor dem Vergleich genauso umgeschrieben. Tabulator, Zeilenende
+  und Wagenrücklauf bleiben roh.
+
+Gegenprobe: mit einer absichtlich veränderten Erwartung (eine Zeile an
+case 001 angehängt) meldet die Batterie "cases: 44, failures: 1", sie ist also
+nicht blind.
+
+Einzige bewusste Abweichung: Fall 052 (unbekannter Dot-Befehl). akmesh nennt
+die unterstützten Dot-Befehle und endet mit 2, die Referenz sagt nur
+"unknown command" und endet mit 1. Die Erwartung des Falls trägt den
+akmesh-Text, damit die Abweichung sichtbar bleibt statt still zu bestehen.
+
+Während der Batterie kamen vier Verhaltenslücken ans Licht, die jetzt
+implementiert und durch Fälle belegt sind: .parameter set/list/unset/clear mit
+Bindung, der Fehlerpfeil unter Syntaxfehlern, -echo für SQL aus der
+Kommandozeile, und .once, das auf die nächste Anweisung aus Skript oder stdin
+wartet (nicht auf -cmd). Die Spaltenmodi brechen bei .width um, Tabulatoren
+werden dabei auf das Achtspaltenraster expandiert.
 

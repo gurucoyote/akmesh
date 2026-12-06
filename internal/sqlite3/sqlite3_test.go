@@ -420,3 +420,25 @@ func TestReadScript(t *testing.T) {
 		t.Fatalf("code=%d out=%q", code, out)
 	}
 }
+
+func TestParameterBinding(t *testing.T) {
+	out, errs, code := run(t, []string{"-cmd", ".parameter set :name Ada", ":memory:", "SELECT :name"}, "")
+	if code != 0 || errs != "" || out != "Ada\n" {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out, errs)
+	}
+	out, _, _ = run(t, []string{"-cmd", ".parameter set :name Ada", ":memory:", ".parameter list"}, "")
+	if out != ":name = Ada\n" {
+		t.Fatalf("list=%q", out)
+	}
+}
+
+func TestWidthWrapsColumn(t *testing.T) {
+	out, errs, code := run(t, []string{"-header", "-column", "-cmd", ".width 2 6", ":memory:", "SELECT 1 AS id, 'abcdefgh' AS v"}, "")
+	if code != 0 || errs != "" {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+	want := "id  v     \n--  ------\n1   abcdef\n    gh    \n"
+	if out != want {
+		t.Fatalf("out=%q want=%q", out, want)
+	}
+}

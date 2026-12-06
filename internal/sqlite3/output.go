@@ -169,22 +169,31 @@ func (p *printer) columnHeader(width []int) {
 }
 
 func (p *printer) columnRow(cells []cell, width []int, right []bool) {
+	var lines [][][]byte
 	height := 1
-	for _, c := range cells {
-		if n := len(splitLines(c.disp)); n > height {
-			height = n
+	for i := range p.cols {
+		var v []byte
+		if i < len(cells) {
+			v = cells[i].disp
+		}
+		w := wrapLines(v, width[i])
+		lines = append(lines, w)
+		if len(w) > height {
+			height = len(w)
 		}
 	}
+	if len(p.o.widthSpec) > 0 && p.rowsDone > 0 {
+		p.w.WriteByte('\n')
+	}
+	p.rowsDone++
 	for line := 0; line < height; line++ {
 		for i := range p.cols {
 			if i > 0 {
 				p.w.WriteString("  ")
 			}
 			var v []byte
-			if i < len(cells) {
-				if lines := splitLines(cells[i].disp); line < len(lines) {
-					v = lines[line]
-				}
+			if i < len(lines) && line < len(lines[i]) {
+				v = lines[i][line]
 			}
 			pad := width[i] - runeLen(v)
 			if pad < 0 {
@@ -218,10 +227,17 @@ func (p *printer) border(width []int, fill, left, mid, right rune) {
 // framedRow writes one row of table, box or markdown mode with one space of
 // padding per cell. The header is centered, values are left aligned.
 func (p *printer) framedRow(cells []cell, width []int, sep rune, centered bool) {
+	var all [][][]byte
 	height := 1
-	for _, c := range cells {
-		if n := len(splitLines(c.disp)); n > height {
-			height = n
+	for i := range p.cols {
+		var d []byte
+		if i < len(cells) {
+			d = cells[i].disp
+		}
+		w := wrapLines(d, width[i])
+		all = append(all, w)
+		if len(w) > height {
+			height = len(w)
 		}
 	}
 	for line := 0; line < height; line++ {
@@ -229,10 +245,8 @@ func (p *printer) framedRow(cells []cell, width []int, sep rune, centered bool) 
 		for i := range p.cols {
 			p.w.WriteByte(' ')
 			var v []byte
-			if i < len(cells) {
-				if lines := splitLines(cells[i].disp); line < len(lines) {
-					v = lines[line]
-				}
+			if i < len(all) && line < len(all[i]) {
+				v = all[i][line]
 			}
 			pad := width[i] - runeLen(v)
 			if pad < 0 {
@@ -310,7 +324,7 @@ func (p *printer) writeRow(cells []cell) {
 				p.w.WriteString("NULL")
 				continue
 			}
-			p.w.Write(sqlLiteral(c))
+			p.w.Write(sqlLiteral(c, true))
 		}
 		p.w.WriteString(");\n")
 	case "quote":
@@ -322,7 +336,7 @@ func (p *printer) writeRow(cells []cell) {
 				p.w.WriteString("NULL")
 				continue
 			}
-			p.w.Write(sqlLiteral(c))
+			p.w.Write(sqlLiteral(c, false))
 		}
 		p.w.WriteString(p.o.rowSep)
 	case "json":
@@ -395,6 +409,46 @@ func (p *printer) nameFor(i int) string {
 
 func runeLen(v []byte) int { return utf8.RuneCount(v) }
 
+// wrapLines splits a value at its newlines and at the column width, which the
+// columnar modes use when .width makes a column narrower than its value.
+func wrapLines(v []byte, width int) [][]byte {
+	if width <= 0 {
+		return splitLines(v)
+	}
+	var out [][]byte
+	for _, line := range splitLines(v) {
+		if bytes.IndexByte(line, '\t') >= 0 {
+			var b []byte
+			col := 0
+			for _, ch := range string(line) {
+				if ch == '\t' {
+					n := 8 - col%8
+					b = append(b, bytes.Repeat([]byte{' '}, n)...)
+					col += n
+					continue
+				}
+				b = append(b, []byte(string(ch))...)
+				col++
+			}
+			line = b
+		}
+		if runeLen(line) <= width {
+			out = append(out, line)
+			continue
+		}
+		runes := []rune(string(line))
+		for len(runes) > width {
+			out = append(out, []byte(string(runes[:width])))
+			runes = runes[width:]
+		}
+		out = append(out, []byte(string(runes)))
+	}
+	if len(out) == 0 {
+		out = [][]byte{{}}
+	}
+	return out
+}
+
 // splitLines splits a value at the newlines the shell prints literally.
 func splitLines(v []byte) [][]byte {
 	if bytes.IndexByte(v, '\n') < 0 {
@@ -459,13 +513,20 @@ func csvField(v []byte, sep string) []byte {
 // sqlLiteral renders one value the way quote and insert mode do: numbers as
 // they stand, NULL as NULL, text in single quotes with doubled quotes, a BLOB
 // as X'hex'.
-func sqlLiteral(c cell) []byte {
+func sqlLiteral(c cell, unistr bool) []byte {
 	switch c.typ {
 	case typeBlob:
 		return []byte("X'" + hexString(c.raw) + "'")
 	case typeInteger, typeFloat:
 		return c.raw
 	default:
+		if unistr {
+			for _, ch := range c.raw {
+				if ch < 0x20 {
+					return []byte(dumpValue(c.raw, typeText, false))
+				}
+			}
+		}
 		var b bytes.Buffer
 		b.WriteByte('\'')
 		b.Write(bytes.ReplaceAll(c.raw, []byte("'"), []byte("''")))

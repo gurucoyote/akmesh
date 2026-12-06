@@ -8,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"modernc.org/libc"
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".backup, .bail, .changes, .crlf, .databases, .dump, .echo, .exit, .fullschema, .headers, .help, .import, .indexes, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timer, .version, .width"
+const supportedDots = ".parameter, .backup, .bail, .changes, .crlf, .databases, .dump, .echo, .exit, .fullschema, .headers, .help, .import, .indexes, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timer, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -50,17 +52,19 @@ Output modes: ` + supportedModes + `
 
 // printer writes result rows and dot command answers.
 type printer struct {
-	w         *bufio.Writer
-	stdout    io.Writer
-	file      *os.File
-	o         *options
-	e         *engine
-	cols      []string
-	lineFirst bool
-	buf       [][]cell
-	jsonOpen  bool
-	oneShot   bool
-	stmtStart time.Time
+	w           *bufio.Writer
+	stdout      io.Writer
+	file        *os.File
+	o           *options
+	e           *engine
+	cols        []string
+	lineFirst   bool
+	buf         [][]cell
+	jsonOpen    bool
+	oneShot     bool
+	pendingOnce *os.File
+	rowsDone    int
+	stmtStart   time.Time
 }
 
 // switchOutput points the printer at f, or back at stdout when f is nil.
@@ -80,6 +84,10 @@ func (p *printer) switchOutput(f *os.File) {
 
 // closeOutput flushes the last writer; Run calls it before returning.
 func (p *printer) closeOutput() {
+	if p.pendingOnce != nil {
+		p.pendingOnce.Close()
+		p.pendingOnce = nil
+	}
 	p.w.Flush()
 	if p.file != nil {
 		p.file.Close()
@@ -133,6 +141,11 @@ func (p *printer) runScriptReader(r io.Reader, stderr io.Writer) int {
 		}
 
 		if buf.Len() > 0 && p.e.complete(buf.String()) {
+			if p.pendingOnce != nil {
+				p.switchOutput(p.pendingOnce)
+				p.pendingOnce = nil
+				p.oneShot = true
+			}
 			if code := p.runSQL(buf.String(), startLine, false, stderr); code != 0 {
 				exit = code
 				if p.o.bail {
@@ -186,6 +199,7 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		stmt, tail, rc := p.e.prepare(sql)
 		if rc != resOK {
 			p.report(stderr, argv, lineNo, "in prepare", p.e.errmsg(), 0)
+			p.caret(stderr, sql)
 			if argv {
 				return int(rc)
 			}
@@ -204,6 +218,7 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		for i := range names {
 			names[i] = p.e.columnName(stmt, i)
 		}
+		held := p.e.bindNamed(stmt, p.o.params)
 		p.cols = names
 		p.lineFirst = true
 		headerDone := false
@@ -243,6 +258,9 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		}
 		p.endStatement()
 		p.e.finalize(stmt)
+		for _, z := range held {
+			libc.Xfree(p.e.tls, z)
+		}
 		if !argv {
 			p.stopTimer()
 		}
@@ -266,6 +284,28 @@ func cutNUL(b []byte) []byte {
 		}
 	}
 	return b
+}
+
+// caret points at the syntax error inside the statement, as the reference
+// does below its "near ..." line.
+func (p *printer) caret(stderr io.Writer, sql string) {
+	off := int(p.e.errorOffset())
+	if off < 0 || off > len(sql) {
+		return
+	}
+	start := strings.LastIndexByte(sql[:off], '\n') + 1
+	end := strings.IndexByte(sql[off:], '\n')
+	var line string
+	if end < 0 {
+		line = sql[start:]
+	} else {
+		line = sql[start : off+end]
+	}
+	if strings.TrimSpace(line) == "" {
+		return
+	}
+	fmt.Fprintf(stderr, "  %s\n", line)
+	fmt.Fprintf(stderr, "  %s^--- error here\n", strings.Repeat(" ", off-start))
 }
 
 // report writes a statement error in the shape the C shell uses.
@@ -385,6 +425,8 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		return p.dotOpen(args, stderr), false
 	case "changes":
 		return p.dotOnOff(args, "changes", stderr, func(on bool) { p.o.changes = on }), false
+	case "parameter", "param":
+		return p.dotParameter(args, stderr), false
 	case "timer":
 		return p.dotOnOff(args, "timer", stderr, func(on bool) { p.o.timer = on }), false
 	case "stats":
@@ -399,8 +441,9 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 			fmt.Fprintf(stderr, "Error: cannot write %q: %v\n", args[0], err)
 			return 1, false
 		}
-		p.switchOutput(f)
-		p.oneShot = true
+		// .once applies to the next statement from a script or stdin, not to
+		// -cmd statements (measured: golden case 037).
+		p.pendingOnce = f
 		return 0, false
 	default:
 		fmt.Fprintf(stderr, ".%s: not supported by akmesh sqlite3 (supported: %s)\n", name, supportedDots)

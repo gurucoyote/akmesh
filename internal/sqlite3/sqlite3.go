@@ -30,6 +30,7 @@ type options struct {
 	stats       bool
 	timer       bool
 	changes     bool
+	params      map[string]string
 }
 
 func defaultOptions() *options {
@@ -40,6 +41,7 @@ func defaultOptions() *options {
 		rowSep:      "\n",
 		nullValue:   "",
 		insertTable: "table",
+		params:      map[string]string{},
 	}
 }
 
@@ -219,7 +221,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 		if i < len(o.sql) {
-			return p.runSQL(strings.Join(o.sql[i:], " "), 0, true, stderr)
+			sql := strings.Join(o.sql[i:], " ")
+			if o.echo {
+				p.w.WriteString(sql + "\n")
+			}
+			return p.runSQL(sql, 0, true, stderr)
 		}
 		return last
 	}

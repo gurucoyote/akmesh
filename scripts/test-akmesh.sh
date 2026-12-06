@@ -220,6 +220,12 @@ check dirname "/usr/local/bin" "$(run dirname /usr/local/bin/foo.txt | tr -d '\r
 check tac "3 2 1" "$(printf '1\n2\n3\n' | run tac | tr -d '\r' | tr '\n' ' ' | sed 's/ $//')"
 check nl-numbered "     1	a" "$(printf 'a\n' | run nl | tr -d '\r')"
 
+# The golden battery replays the recorded reference invocations of the sqlite3
+# shell in internal/sqlite3/testdata/cases: stdout, stderr and exit code of all
+# 44 cases, compared byte for byte after the documented normalisation.
+golden=$("$REPO_DIR/scripts/test-sqlite3-golden.sh" "$BIN" 2>&1 | tail -1)
+check sqlite3-golden "cases: 44, failures: 0" "$golden"
+
 # hashing against the system tool when there is one
 printf 'hallo\n' > h.txt
 if command -v sha256sum >/dev/null 2>&1; then

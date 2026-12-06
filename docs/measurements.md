@@ -9157,14 +9157,19 @@ duenne mains, Merge in internal/cmds, cmdlist-Gruppe "Scripts" (id scripts).
 scripts/build-bb.sh nimmt KUHL_DIR als drittes Modul in die erzeugte go.work auf;
 makebb vendort es mit (vier Zeilen in .build/gen/vendor/modules.txt).
 
-Groesse: goja plus Runtime kosten gestrippt rund 14,5 MB. In der full-Binary
-waeren das etwa 38 MB gegen das harte Limit von 30 MB, deshalb schliesst
-full.txt die Gruppe scripts aus und es gibt ein eigenes Profil node.txt.
+Groesse: goja plus Runtime kosten gestrippt rund 14,5 MB gegen ein Hallo-Binary;
+in der full-Binary sind viele Pakete schon da (net/http, crypto, regexp,
+compress), deshalb addiert sich das nicht einfach. Gemessen mit einem Profil,
+das alles plus die Runtime baut: 34.472.163 Bytes gegen 24.023.267, also
+10.448.896 Bytes (10,45 MB, 9,96 MiB) Zuwachs. Damit liegt die full-Binary ueber
+dem harten Limit von 30 MB, deshalb schliesst full.txt die Gruppe scripts aus
+und es gibt ein eigenes Profil node.txt.
 
 Gemessen (linux, gestrippt, -s -w):
 
-    ./scripts/build-bb.sh linux full   akmesh        24.023.267 Bytes  22,9 MiB
-    ./scripts/build-bb.sh linux node   akmesh-node   22.241.507 Bytes  21,2 MiB
+    ./scripts/build-bb.sh linux full        akmesh             24.023.267 Bytes  22,9 MiB
+    ./scripts/build-bb.sh linux full-kuhl   akmesh-full-kuhl   34.472.163 Bytes  32,9 MiB (ueber dem Limit, Messprofil)
+    ./scripts/build-bb.sh linux node        akmesh-node        22.241.507 Bytes  21,2 MiB
 
 Die full-Binary ist byte-gleich zur vorherigen (24.023.267), ihre Liste hat
 keine Gruppe Scripts, und "akmesh node" meldet "command is not present".

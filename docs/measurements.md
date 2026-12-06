@@ -9221,3 +9221,22 @@ Health-Race, drei Laeufe mit `narwal compose up -d --force-recreate`:
 Vor dem Fix schwankte dieselbe Datei zwischen "api healthy" und "api starting".
 Groesse unveraendert: `report: akmesh is 22.9 MiB (24023267 bytes), dynamically
 linked, stripped` aus `./scripts/build-bb.sh linux`.
+
+## narwal compose ps: Health live gemessen (06.12.2026, acmesh-o3rf)
+
+Vorher las ps Health aus der State-Datei. Repro: up, dann die Marke in der Box
+entfernen (`narwal exec api rm -f /tmp/api.up`). Die Datei sagte weiter
+
+    jq -c .health /root/.cache/narwal/compose/dogfood.json
+    {"api":"healthy","cache":"healthy","db":"healthy"}
+
+ps nach dem Fix:
+
+    narwal compose ps --format=json | jq -sr '.[] | select(.Service=="api") | .Health'
+    unhealthy
+
+Marke zurueck (`narwal exec api touch /tmp/api.up`), ps wieder healthy.
+Dauer mit `time narwal compose ps --format=json`:
+
+    gesund (drei Dienste, alle healthy)      0m0.031s
+    ein kranker Dienst (vier Proben)         0m0.658s

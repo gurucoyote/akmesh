@@ -73,26 +73,29 @@ jobs:
             exit 1
           fi
 
-      # go vet and go test do not run on a bare checkout: two dependencies carry
-      # a local patch (github.com/rwtodd/Go.Sed with NewQuietExtended,
-      # mvdan.cc/sh/v3 with interp.JobControl) and the patched sources exist
-      # only in the vendor tree makebb generates. A plain "go vet ./..." on the
-      # checkout fails with "undefined: sed.NewQuietExtended" - not a bug in our
-      # code, but the state of the two modules on the proxy.
-      #
-      # So the source job builds first and then checks against the tree it
-      # produced; scripts/check-source.sh stages the patched sources as
-      # replacement modules so the tests really run on our own code.
-      - name: build, which writes the tree the checks need
+      # The build patches three modules in the module cache
+      # (docs/design/patches: go-sed, mvdan.cc/sh, goldmark-pdf). Those patches
+      # are what a bare checkout lacks - go vet there says "undefined:
+      # sed.NewQuietExtended". The fork scripts are the same ones build-bb.sh
+      # calls, so the check sees the code the binary is built from.
+      - name: patches the build applies to the module cache
         working-directory: akmesh
-        run: ./scripts/build-bb.sh linux core
+        run: |
+          go mod download
+          ./scripts/apply-goldmark-pdf-fork.sh
+          ./scripts/apply-go-sed-fork.sh
+          ./scripts/apply-sh-fork.sh
+
+      - name: go vet
+        working-directory: akmesh
+        run: go vet ./...
 
       # Some tests want root (they start processes, read /proc, apply a policy),
-      # so the check runs as root. HOME stays the runner's, otherwise the Go
+      # so the test step runs as root. HOME stays the runner's, otherwise the Go
       # cache lands somewhere root cannot write later.
-      - name: go vet and go test in the generated tree
+      - name: go test
         working-directory: akmesh
-        run: sudo -E env "PATH=$PATH" "HOME=$HOME" ./scripts/check-source.sh
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./...
 
   binaries:
     name: build ${{ matrix.goos }}/${{ matrix.goarch }}

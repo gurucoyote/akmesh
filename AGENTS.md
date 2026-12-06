@@ -136,12 +136,13 @@ reach for powershell or python, which is worse than a slightly larger binary.
 
 - A build is not a proof. The binary is run on the target: on Linux directly,
   on Windows from this WSL shell (`./akmesh.exe ls C:/Windows`), which needs no wine.
-- `scripts/check-source.sh` is the vet and test gate: it needs `.build/gen` from
-  a previous `build-bb.sh` run and stages the two patched modules
-  (`github.com/rwtodd/Go.Sed`, `mvdan.cc/sh/v3` - the only copies with
-  `NewQuietExtended` and `interp.JobControl`) out of that vendor tree. A plain
-  `go vet ./...` on a fresh checkout fails with "undefined:
-  sed.NewQuietExtended", which is the state of the published modules, not a bug.
+- Three dependencies are patched in the module cache, not in the repository
+  (`docs/design/patches`: go-sed, mvdan.cc/sh, goldmark-pdf). Build, vet and
+  test all need the cache filled and patched first - `go mod download`, then
+  `scripts/apply-goldmark-pdf-fork.sh`, `apply-go-sed-fork.sh`,
+  `apply-sh-fork.sh`; `build-bb.sh` does both. Without that a fresh checkout
+  fails with "undefined: sed.NewQuietExtended", which is the published module,
+  not our code.
 - GNU comparisons run in the pinned reference container: image plus digest and
   the tool version are in `docs/reference-image.txt`, and each measurement
   section names the version it compared against.

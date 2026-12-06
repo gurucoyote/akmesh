@@ -74,10 +74,14 @@ jobs:
             for f in $unformatted; do gofmt -d "$f" | head -40; done
             exit 1
           fi
-          # vet and test need the patched vendor tree makebb writes; see
-          # scripts/check-source.sh for why a bare checkout cannot be checked.
-          ./scripts/build-bb.sh linux core
-          sudo -E env "PATH=$PATH" "HOME=$HOME" ./scripts/check-source.sh
+          # The build patches modules in the module cache; vet and test need the
+          # cache filled and patched first (same scripts build-bb.sh calls).
+          go mod download
+          ./scripts/apply-goldmark-pdf-fork.sh
+          ./scripts/apply-go-sed-fork.sh
+          ./scripts/apply-sh-fork.sh
+          go vet ./...
+          sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./...
 
   build:
     name: ${{ matrix.profile }} on ${{ matrix.target }}

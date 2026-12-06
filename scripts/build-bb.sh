@@ -111,6 +111,11 @@ MAKEBB_MODULE=github.com/u-root/gobusybox/src
 MAKEBB_VERSION=v0.6.0
 # The slimmed goldmark-pdf fork lives as a patch, not as a copy of the module:
 # apply it to the module cache before the compiler reads the module (acmesh-y9r).
+#
+# A fork script can only patch what is in the cache, and a fresh machine has
+# nothing there yet: the first CI run died on "not in the module cache". So fill
+# it first, then patch.
+GOTOOLCHAIN=auto go mod download
 "$ROOT/scripts/apply-goldmark-pdf-fork.sh"
 # Same shape for Go.Sed: sed has to read a regexp the way GNU sed does
 # (acmesh-4ne), which the library's Go-flavoured engine does not.

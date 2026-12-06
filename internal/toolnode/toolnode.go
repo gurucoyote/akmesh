@@ -1,7 +1,7 @@
 // Package toolnode carries the JavaScript runtime: kuhl, from the module
-// github.com/gurucoyote/kuhl. Its package manager kpm comes from the same
-// module and gets a table entry of its own, so both are separate commands
-// rather than one command with a flag.
+// github.com/gurucoyote/kuhl. The package manager kpm comes from the same
+// module but has its own adapter (internal/toolkpm), so a build can offer one
+// without the other.
 //
 // The code does not live here: kuhl is a repository of its own that also builds
 // standalone binaries. This package is the whole adapter - one table entry and
@@ -28,7 +28,6 @@ import (
 // Commands is the table of this block.
 var Commands = map[string]cmdrun.Func{
 	"kuhl": runKuhl,
-	"kpm":  runKPM,
 }
 
 // Run is the entry point for cmd/<name>/main.go.
@@ -37,8 +36,3 @@ func Run(name string) int { return cmdrun.Run(Commands, name) }
 func runKuhl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	return kuhl.Command(args, stdin, stdout, stderr, "kuhl")
 }
-
-func runKPM(args []string, stdin *os.File, stdout, stderr *os.File) int {
-	return kuhl.KPMCommand(args, stdout, stderr)
-}
-

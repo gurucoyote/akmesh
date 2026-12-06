@@ -213,6 +213,7 @@ var groups = map[string]string{
 	"netstat":  Network,
 	"ping":     Network,
 	"scp":      Network,
+	"sendmail": Network,
 	"ssh":      Network,
 	"wget":     Network,
 }

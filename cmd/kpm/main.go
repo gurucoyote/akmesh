@@ -6,9 +6,9 @@ package main
 import (
 	"os"
 
-	"github.com/gurucoyote/akmesh/internal/toolnode"
+	"github.com/gurucoyote/akmesh/internal/toolkpm"
 )
 
 func main() {
-	os.Exit(toolnode.Run("kpm"))
+	os.Exit(toolkpm.Run("kpm"))
 }

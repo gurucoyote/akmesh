@@ -1,0 +1,19 @@
+# The package manager of the script runtime: kpm, plus the tools an agent
+# needs around it (look, read, check a download). Nothing else - no runtime,
+# no document writers, no daemons. Building kpm with kuhl is a different
+# profile on purpose: kpm carries esbuild and costs 4,3 MB stripped, and a
+# build that only wants to run scripts must not pay for it.
+#
+# kpm is a module of its own (github.com/gurucoyote/kuhl, checkout in KUHL_DIR),
+# the same module that brings kuhl. Standalone it is 11,1 MB stripped.
+#
+# What kpm does: kuhl.lock -> node_modules, plus TypeScript and ES modules to
+# CommonJS. No process, no lifecycle scripts. Its store lives per user under
+# ~/.cache/kuhl/kpm-store, so several projects share one copy per version.
+keep kpm
+keep sh echo pwd true false env
+keep cat ls rm mkdir mv cp chmod touch
+keep stat file df du free uname hostname
+keep ps kill timeout tracedeps
+keep grep head tail wc sort tr cut sed awk diff patch
+keep sha256sum base64 find xargs nl

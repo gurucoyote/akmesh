@@ -519,24 +519,31 @@ Groesse: der Block kostet gestrippt 10,4 MB auf einer full-Binary (gemessen
 Gruppe aus, und `scripts/profiles/kuhl.txt` baut die Runtime mit dem Noetigsten
 drumherum (Binary `akmesh-kuhl`, 21,2 MiB).
 
-### kpm im selben Block (06.12.2026)
+### kpm: eigenes Profil (06.12.2026)
 
 kpm ist der Paketmanager zu kuhl (Lock, Store, Registry, TypeScript- und
-ESM-Umbau) und liegt im selben Modul. Es bekommt einen eigenen Tabelleneintrag
-`kpm` in derselben Gruppe `Scripts`: zwei Kommandos, nicht ein Kommando mit
-Schalter, weil der Dispatcher ueber den gestarteten Namen sucht.
+ESM-Umbau) und liegt im selben Modul. Er ist optional (Martin, 06.12.2026),
+deshalb hat er ein eigenes Profil `scripts/profiles/kpm.txt` (`keep kpm` plus
+die Werkzeuge drumherum) und `kuhl.txt` traegt nur noch `keep kuhl`. Zwei
+Binaries, zwei Tabelleneintraege in der Gruppe `Scripts`, weil der Dispatcher
+einen Befehl unter dem Namen sucht, als der er gestartet wurde.
 
-Das Modul-internale Paket `internal/kpm` ist von aussen nicht importierbar, und
-das soll so bleiben. Der Einbetter bekommt deshalb in `package kuhl` einen
-oeffentlichen Griff: `kuhl.KPMCommand(args, stdout, stderr) int`. `toolnode`
-ruft nur diesen.
+Damit das Profil wirklich Groesse spart, musste der Adapter geteilt werden: ein
+einziges Paket `internal/toolnode` mit beiden Kommandos zieht jedes Kommando in
+jedes Binary, das es importiert (Go linkt auf Paketebene, nicht pro Aufruf).
+Deshalb liegt kpm in `internal/toolkpm` mit eigenem `cmd/kpm`. Aus demselben
+Grund ist das Paket in kuhl von `internal/kpm` nach `kpm/` gewandert: aus einem
+anderen Modul ist `internal/` nicht importierbar, und ein Griff ueber
+`package kuhl` haette die ganze Laufzeit samt goja in jedes kpm-Binary gezogen.
 
-Groesse: kpm bringt esbuild mit und kostet gestrippt 4.329.472 Bytes
-(22.241.507 -> 26.570.979, also 4,13 MiB). `akmesh-kuhl` liegt damit bei
-26.570.979 Bytes (25,3 MiB): ueber der Warnlinie von 25 MB, unter dem harten
-Limit von 30 MB. `scripts/profiles/kuhl.txt` behaelt beide (`keep kuhl`,
-`keep kpm`).
+Groesse (linux, gestrippt, -s -w, 06.12.2026):
 
-Geprueft im akmesh-kuhl-Binary: `kpm --help` antwortet, `kpm add ms@2.1.3` legt
-Lock und node_modules an, `kuhl t.js` mit `require("ms")` gibt dieselbe Zeile
-wie node, `help-audit.sh ./akmesh-kuhl` endet mit 0.
+    ./scripts/build-bb.sh linux kuhl   akmesh-kuhl   22.253.795 Bytes  21,2 MiB
+    ./scripts/build-bb.sh linux kpm    akmesh-kpm    17.432.803 Bytes  16,6 MiB
+
+Beide unter der Warnlinie von 25 MB. Ein Binary mit beiden Kommandos waere
+26.570.979 Bytes (25,3 MiB) gewesen.
+
+Geprueft: `akmesh-kpm kpm add ms@2.1.3` legt Lock und node_modules an;
+`akmesh-kpm kuhl` und `akmesh-kuhl kpm` melden "command is not present";
+`help-audit.sh` endet fuer beide mit 0.

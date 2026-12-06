@@ -4,12 +4,12 @@
 #
 # kuhl is a module of its own (github.com/gurucoyote/kuhl, checkout in KUHL_DIR);
 # inside akmesh it adds 10,4 MB stripped (measured 06.12.2026, acmesh-duda).
-# Everything else here is a few hundred kilobytes.
+# Everything else here is a few hundred kilobytes. The package manager kpm is
+# not part of this profile, it has its own (scripts/profiles/kpm.txt).
 #
 # The command is called kuhl. A harness that looks for "node" uses an alias or
 # a two-line wrapper - docs/design/akmesh.md, "kuhl: JavaScript-Runtime".
 keep kuhl
-keep kpm
 keep sh echo pwd true false env
 keep cat ls rm mkdir mv cp chmod touch
 keep stat file df du free uname hostname

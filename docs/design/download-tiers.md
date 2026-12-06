@@ -40,8 +40,9 @@ Drei Regeln dazu:
   fail closed, wie bei der Policy.
 - Ein Download ist eine Allowlist: er nennt die Klassen, die er enthält. Was
   niemand nennt, ist nicht drin. Eine Verbotsliste wäre das Gegenteil.
-- Daemons stehen in keinem Download. Sie gehören in ein Image, das sie
-  supervidiert.
+- Daemons sind der Teil, der akmesh zu einem kleinen System macht, und ein
+  Harness braucht sie nie. Sie stehen deshalb nur im vollen Paket: dort sind sie
+  erreichbar, ohne dass ein Betriebs-Download sie mitbringt.
 
 ## Die Downloads
 
@@ -49,7 +50,7 @@ Drei Regeln dazu:
     akmesh-net       core + fetch                              ~98 Namen
     akmesh-remote    net + remote + privileged                ~111 Namen
     akmesh-docs      docs (nur die Konverter)                   14 Namen
-    akmesh-full      alles ausser daemons, inklusive apk      ~145 Namen
+    akmesh-full      alles, inklusive apk und Daemons          152 Namen
 
 core enthält bewusst kein install, kein accounts, kein privileged, kein host,
 kein fetch, kein remote, kein docs. Damit kann ein Agent Dateien und Text
@@ -64,6 +65,27 @@ braucht.
 
 akmesh-full bleibt als vollständiges Binary für die Batterie und für Leute, die
 alles wollen; es ist die Referenz, gegen die die kleineren geprüft werden.
+
+## Die Daemons, und wie man sie bekommt
+
+Die Gruppe services sind sieben Namen, die akmesh zu einem kleinen System machen:
+
+- init: PID 1, liest /etc/inittab und betreut Prozesse (sysinit, wait, once,
+  respawn, shutdown)
+- getty: bedient ein Konsolengerät
+- login: fragt Benutzer und Passwort und startet die Login-Shell mit /etc/profile
+- crond: führt Zeitpläne aus /etc/crontabs aus
+- syslogd: sammelt Meldungen auf /dev/log
+- logger: schreibt eine Meldung in diesen Socket
+- logread: liest den Ringpuffer
+
+Sie wirken nur, wenn jemand sie als System startet - init als PID 1, der Rest
+von init gestartet. In einem Download sind sie tote Namen, bis das passiert.
+
+Bekommen tut man sie über akmesh-full; die Betriebs-Downloads (core, net,
+remote, docs) kennen sie nicht. Wer ein Abbild bauen will, nimmt
+scripts/make-image.sh - dieses Abbild wird aber nicht verteilt, es entsteht
+lokal.
 
 ## Wo apk lebt: genau einmal, im vollen Download
 

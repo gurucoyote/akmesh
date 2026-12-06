@@ -8749,3 +8749,20 @@ Gemessen am neu gebauten Binary: eine unbekannte Befehlsliste nennt sendmail
 unter Network; sendmail --help Exit 0, unbekannter Schalter -Z Exit 2, ohne
 Empfaenger (-t, nur Subject) Exit 2; go test ./internal/cmdlist/ gruen.
 
+## Download-Profile: Kern, Kern+Netz, nur Dateien (06.12.2026)
+
+Wegwerf-Profile (`scripts/profiles/zz-*.txt`, nach der Messung geloescht),
+linux amd64, go 1.27.4, gestrippt; Zahlen aus der report-Zeile:
+
+    nur Dateien und Text (65 Namen, Gruppe files)           14651619 Bytes  14,0 MB
+    Kern: files + system + shell (117 Namen)                16748771 Bytes  16,0 MB
+    Kern + Netz (128 Namen)                                 21528803 Bytes  20,5 MB
+    voll (152 Namen)                                        24031459 Bytes  24,0 MB
+
+Befehl je Zeile: `./scripts/build-bb.sh linux zz-core` / `zz-corenet` / `zz-min`.
+
+Deltas: Dateien liegen bei 14,0 MB, Shell und System kosten 2,5 MB, das Netz
+
+4,5 MB (TLS-Stapel), Dokumente und Container zusammen 2,5 MB.
+
+

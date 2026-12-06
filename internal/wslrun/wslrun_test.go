@@ -20,7 +20,8 @@ func TestTranslate(t *testing.T) {
 		{`\\wsl.localhost\akmesh\root\box.tar`, "/root/box.tar"},
 		{`\\wsl$\akmesh\home\akmesh`, "/home/akmesh"},
 		{`\\wsl.localhost\golang\root\x`, `\\wsl.localhost\golang\root\x`}, // another distribution is not ours
-		{"alpine", "alpine"},                                               // a name, not a path
+		// a name, not a path
+		{"alpine", "alpine"},
 		{"/root/already/linux", "/root/already/linux"},
 	}
 	for _, c := range cases {

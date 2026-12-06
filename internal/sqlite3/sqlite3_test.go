@@ -158,11 +158,11 @@ func TestUnknownOptionListsFlags(t *testing.T) {
 }
 
 func TestUnsupportedDotCommand(t *testing.T) {
-	_, errs, code := run(t, []string{":memory:"}, ".tables\n")
+	_, errs, code := run(t, []string{":memory:"}, ".nonsense\n")
 	if code != 2 {
 		t.Fatalf("code=%d", code)
 	}
-	if !strings.Contains(errs, ".tables: not supported by akmesh sqlite3") {
+	if !strings.Contains(errs, ".nonsense: not supported by akmesh sqlite3") {
 		t.Fatalf("stderr=%q", errs)
 	}
 }
@@ -313,5 +313,110 @@ func TestUnknownModeIsRejected(t *testing.T) {
 	_, errs, code := run(t, []string{":memory:"}, ".mode nope\n")
 	if code != 1 || !strings.Contains(errs, "unknown mode") {
 		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+}
+
+func TestTablesSchemaShow(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "d.db")
+	if _, _, code := run(t, []string{db, "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT); CREATE VIEW v AS SELECT id FROM users;"}, ""); code != 0 {
+		t.Fatalf("setup code=%d", code)
+	}
+	out, errs, code := run(t, []string{db, ".tables"}, "")
+	if code != 0 || errs != "" {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(out, "users") || !strings.Contains(out, "v") {
+		t.Fatalf("tables=%q", out)
+	}
+	out, _, _ = run(t, []string{db, ".schema"}, "")
+	if !strings.Contains(out, "CREATE TABLE users") || !strings.Contains(out, "/* v(id) */;") {
+		t.Fatalf("schema=%q", out)
+	}
+	out, _, _ = run(t, []string{db, ".databases"}, "")
+	if !strings.Contains(out, "main: "+db+" r/w") {
+		t.Fatalf("databases=%q", out)
+	}
+	out, _, _ = run(t, []string{db, ".show"}, "")
+	if !strings.Contains(out, "filename: d.db") || !strings.Contains(out, "colseparator: \"|\"") {
+		t.Fatalf("show=%q", out)
+	}
+}
+
+func TestDumpAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "s.db")
+	if _, _, code := run(t, []string{src, "CREATE TABLE t(a INTEGER, b TEXT, c BLOB); INSERT INTO t VALUES(1,'x''y',x'00ff'),(2,NULL,'');"}, ""); code != 0 {
+		t.Fatalf("setup code=%d", code)
+	}
+	out, errs, code := run(t, []string{src, ".dump"}, "")
+	if code != 0 || errs != "" {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+	for _, want := range []string{"BEGIN TRANSACTION;", "INSERT INTO t VALUES(1,'x''y',X'00ff');", "INSERT INTO t VALUES(2,NULL,'');", "COMMIT;"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("dump misses %q in %q", want, out)
+		}
+	}
+	dst := filepath.Join(dir, "r.db")
+	if _, _, code := run(t, []string{dst}, out); code != 0 {
+		t.Fatalf("replay code=%d", code)
+	}
+	got, _, _ := run(t, []string{dst, "SELECT count(*) FROM t"}, "")
+	if got != "2\n" {
+		t.Fatalf("count=%q", got)
+	}
+}
+
+func TestImportCSV(t *testing.T) {
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "in.csv")
+	if err := os.WriteFile(csvPath, []byte("id,name\n10,Ada\n11,\"a,b\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(dir, "i.db")
+	out, errs, code := run(t, []string{"-cmd", ".mode csv", "-cmd", ".import " + csvPath + " imp", db, "SELECT * FROM imp ORDER BY id"}, "")
+	if code != 0 || errs != "" {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+	if out != "10,Ada\n11,\"a,b\"\n" {
+		t.Fatalf("rows=%q", out)
+	}
+	schema, _, _ := run(t, []string{db, ".schema imp"}, "")
+	if !strings.Contains(schema, `CREATE TABLE IF NOT EXISTS "imp"(`) {
+		t.Fatalf("schema=%q", schema)
+	}
+}
+
+func TestBackupRestore(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "b.db")
+	if _, _, code := run(t, []string{db, "CREATE TABLE t(a); INSERT INTO t VALUES(1),(2);"}, ""); code != 0 {
+		t.Fatalf("setup code=%d", code)
+	}
+	copyPath := filepath.Join(dir, "c.db")
+	if _, errs, code := run(t, []string{"-cmd", ".backup " + copyPath, db, "DELETE FROM t"}, ""); code != 0 {
+		t.Fatalf("backup code=%d stderr=%q", code, errs)
+	}
+	out, _, _ := run(t, []string{copyPath, "SELECT count(*) FROM t"}, "")
+	if out != "2\n" {
+		t.Fatalf("copy count=%q", out)
+	}
+	out, errs, code := run(t, []string{"-cmd", ".restore " + copyPath, db, "SELECT count(*) FROM t"}, "")
+	if code != 0 || out != "2\n" {
+		t.Fatalf("restore code=%d out=%q stderr=%q", code, out, errs)
+	}
+}
+
+func TestReadScript(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "rd.db")
+	script := filepath.Join(dir, "s.sql")
+	if err := os.WriteFile(script, []byte(".headers on\n.mode csv\nSELECT 1 AS a;\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := run(t, []string{db, ".read " + script}, "")
+	if code != 0 || out != "a\r\n1\r\n" {
+		t.Fatalf("code=%d out=%q", code, out)
 	}
 }

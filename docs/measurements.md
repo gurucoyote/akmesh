@@ -8888,6 +8888,53 @@ schreibt und liest; auf einer Datei unter dem WSL-`/tmp` (9p) meldet die
 Engine `database is locked`. Das ist die Lock-Semantik über 9p, nicht das
 Kommando; Testdateien für Windows gehören auf einen Windows-Pfad.
 
+### Daten-Dot-Befehle (acmesh-s1hn.5, 06.12.2026)
+
+Umgesetzt und gegen `sqlite3` 3.50.2 byte-gleich geprüft (Fixture aus
+make-golden.sh, Befehl jeweils `diff` der Ausgabe mit demselben Argument):
+
+- .tables [LIKE], .indexes [LIKE], .schema [PATTERN], .fullschema,
+  .databases, .show, .read FILE, .import FILE TABLE, .dump [PATTERN...],
+  .backup ?DB? FILE, .restore ?DB? FILE, .save FILE, .open ?OPTION? FILE,
+  .changes, .timer, .stats.
+
+Gemessene Eigenheiten, die übernommen sind:
+
+- .schema hängt "IF NOT EXISTS" nur an Tabellen, deren gespeichertes SQL den
+  Namen in Anführungszeichen trägt (z.B. von .import angelegt); einfache
+  Namen bleiben wie gespeichert. Views bekommen in .schema den Kommentar
+  /* name(spalten) */, in .fullschema nicht; .fullschema endet mit
+  "/* No STAT tables available */".
+- .tables richtet auf die längste Namenslänge aus und füllt 80 Spalten; die
+  letzte Spalte einer Zeile wird nur auf die Namenslänge gepolstert.
+- .import legt eine fehlende Tabelle als "CREATE TABLE IF NOT EXISTS" mit
+  allen Spalten TEXT an, überspringt die Kopfzeile und schaltet für die
+  folgende Ausgabe den Zeilentrenner auf LF (auch wenn .mode csv vorher CRLF
+  gesetzt hatte). Fehlende Datei: "Error: cannot open \"name\"" ohne
+  Betriebssystemtext.
+- .open auf eine nicht öffnable Datei meldet den Fehler und arbeitet mit
+  einer Ersatz-In-Memory-Datenbank weiter ("Notice: using substitute
+  in-memory database instead of ..."), Exit 0.
+- .databases druckt für :memory: den leeren Dateinamen als "".
+- .dump: BEGIN/COMMIT-Rahmen, INSERT mit unistr() für Steuerzeichen, BLOBs
+  als X'hex', generierte Spalten ausgelassen. Virtuelle Tabellen: Warnzeile
+  "/* WARNING: Script requires that SQLITE_DBCONFIG_DEFENSIVE be disabled */",
+  PRAGMA writable_schema=ON/OFF und ein INSERT in sqlite_schema statt CREATE;
+  Shadow-Tabellen mit IF NOT EXISTS; sqlite_sequence wird mitgedumpt.
+- .backup/.restore über die backup-API der Engine; .save ist derselbe Weg.
+- .timer schreibt "Run Time: real S user S sys S" nur für Anweisungen aus
+  stdin (argv-Anweisungen nicht), .changes schaltet nur den Schalter.
+
+Abweichungen: keine in den verglichenen Fällen. Die Golden-Fälle
+020-027, 030-035, 042, 046 und 063 sind mit der akmesh-Binary byte-gleich
+(nach der vorhandenen Normalisierung von Arbeitspfad und Timer).
+
+Offen (nicht Teil dieses Tickets): `scripts/test-tiers.sh .` meldet 29
+Fehler, vor allem "akmesh-net: ssh is present" und fehlende Kernbefehle in
+akmesh-net; die Binaries der Profile stammen aus dem Bau, akmesh-core ist
+älter als der letzte Bau. Das ist vom sqlite3-Kommando unabhängig und
+gehört als eigenes Ticket geprüft.
+
 ### Größe nach dem Einbau des Kommandos (06.12.2026)
 
 Gebaut mit scripts/build-bb.sh für beide Ziele, Werte aus der report-Zeile

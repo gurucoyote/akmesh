@@ -27,6 +27,9 @@ type options struct {
 	widthSpec   []int
 	insertTable string
 	onceFile    string
+	stats       bool
+	timer       bool
+	changes     bool
 }
 
 func defaultOptions() *options {
@@ -195,7 +198,30 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	if len(o.sql) > 0 {
-		return p.runSQL(strings.Join(o.sql, " "), 0, true, stderr)
+		// Leading dot commands are executed one argument at a time; the rest
+		// is SQL, joined like the C shell does.
+		i := 0
+		last := 0
+		for ; i < len(o.sql); i++ {
+			arg := strings.TrimSpace(o.sql[i])
+			if !strings.HasPrefix(arg, ".") {
+				break
+			}
+			code, stop := p.dot(arg, stderr)
+			if stop {
+				return code
+			}
+			if code != 0 {
+				last = code
+				if o.bail {
+					return code
+				}
+			}
+		}
+		if i < len(o.sql) {
+			return p.runSQL(strings.Join(o.sql[i:], " "), 0, true, stderr)
+		}
+		return last
 	}
 	return p.runScriptReader(stdin, stderr)
 }

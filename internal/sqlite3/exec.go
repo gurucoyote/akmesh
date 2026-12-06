@@ -7,10 +7,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".bail, .crlf, .echo, .exit, .headers, .help, .mode, .nullvalue, .once, .output, .print, .quit, .separator, .version, .width"
+const supportedDots = ".backup, .bail, .changes, .crlf, .databases, .dump, .echo, .exit, .fullschema, .headers, .help, .import, .indexes, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timer, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -59,6 +60,7 @@ type printer struct {
 	buf       [][]cell
 	jsonOpen  bool
 	oneShot   bool
+	stmtStart time.Time
 }
 
 // switchOutput points the printer at f, or back at stdout when f is nil.
@@ -178,6 +180,9 @@ func (p *printer) runLine(line string, lineNo int, stderr io.Writer) int {
 func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) int {
 	exit := 0
 	for {
+		if !argv {
+			p.startTimer()
+		}
 		stmt, tail, rc := p.e.prepare(sql)
 		if rc != resOK {
 			p.report(stderr, argv, lineNo, "in prepare", p.e.errmsg(), 0)
@@ -238,6 +243,9 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		}
 		p.endStatement()
 		p.e.finalize(stmt)
+		if !argv {
+			p.stopTimer()
+		}
 
 		if strings.TrimSpace(tail) == "" {
 			break
@@ -351,6 +359,36 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		}
 		p.switchOutput(f)
 		return 0, false
+	case "tables":
+		return p.dotTables(args, stderr), false
+	case "schema":
+		return p.dotSchema(false, args, stderr), false
+	case "fullschema":
+		return p.dotSchema(true, args, stderr), false
+	case "indexes":
+		return p.dotIndexes(args, stderr), false
+	case "databases":
+		return p.dotDatabases(stderr), false
+	case "show":
+		return p.dotShow(), false
+	case "read":
+		return p.dotRead(args, stderr), false
+	case "import":
+		return p.dotImport(args, stderr), false
+	case "dump":
+		return p.dotDump(args, stderr), false
+	case "backup", "save":
+		return p.dotBackup(args, stderr), false
+	case "restore":
+		return p.dotRestore(args, stderr), false
+	case "open":
+		return p.dotOpen(args, stderr), false
+	case "changes":
+		return p.dotOnOff(args, "changes", stderr, func(on bool) { p.o.changes = on }), false
+	case "timer":
+		return p.dotOnOff(args, "timer", stderr, func(on bool) { p.o.timer = on }), false
+	case "stats":
+		return p.dotOnOff(args, "stats", stderr, func(on bool) { p.o.stats = on }), false
 	case "once":
 		if len(args) == 0 {
 			fmt.Fprintln(stderr, "Usage: .once FILE")

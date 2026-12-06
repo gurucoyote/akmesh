@@ -9188,3 +9188,36 @@ den Namen kuhl. Der Wrapper-Alias (siehe oben) verhaelt sich identisch.
 
 Vorbestehend und nicht Teil dieser Arbeit: sendmail fehlt in der cmdlist-Tabelle,
 deshalb ist TestEveryCommandIsPlaced rot und sendmail landet unter "Other".
+
+## narwal compose: Teilzustand und Health-Race (06.12.2026)
+
+Szenario mit drei abhaengigen Diensten: docs/narwal-compose-dogfood.md.
+
+Vor dem Fix (akmesh vom 06.12. 13:33, Befehl `narwal compose up -d` mit einem
+cache, dessen Healthcheck nie gruen wird):
+
+    Started db (db) / db starting
+    Started cache (cache) / cache starting
+    narwal compose: service "cache": health check did not pass within 2s (2 attempts)
+    Exit 1
+    narwal compose ps --format=json   -> api/cache/db alle "created", ID leer
+    narwal compose down               -> "narwal compose: this project is not up"
+    narwal ps --format json           -> cache und db "running"
+
+Nach dem Fix, gleicher Ablauf:
+
+    narwal compose ps --format=json | jq -sr '.[] | [.Service,.State,.Health] | @tsv'
+    api	created
+    cache	running	unhealthy
+    db	running	healthy
+    narwal compose down               -> Removed db, Removed cache; danach 0 Boxen
+
+Health-Race, drei Laeufe mit `narwal compose up -d --force-recreate`:
+
+    run 1: exit=0 healthy=3 starting=0
+    run 2: exit=0 healthy=3 starting=0
+    run 3: exit=0 healthy=3 starting=0
+
+Vor dem Fix schwankte dieselbe Datei zwischen "api healthy" und "api starting".
+Groesse unveraendert: `report: akmesh is 22.9 MiB (24023267 bytes), dynamically
+linked, stripped` aus `./scripts/build-bb.sh linux`.

@@ -382,3 +382,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 05.12.2026 sendmail-Befehl gebaut (acmesh-0qo7): -t, -f, -F, SMTP 25/465/587, Policy-Gate, Batterie 585/0; Windows-Multicall durch narwal-Compose-Bruch blockiert, eigenes Ticket
 05.12.2026 Windows-Build repariert (acmesh-96ro): compose.go als linux-only getaggt, akmesh.exe 21,3 MiB, Batterie 411/0
 05.12.2026 date: "next <Wochentag>" folgt GNU (Entscheidung, acmesh-c8vp): Ticket mit Messung, Zielverhalten und Testabnahme, Compat-Doku korrigiert; Code noch offen
+06.12.2026 narwal compose Dogfood (acmesh-p0wj, acmesh-m56s): Teilzustand bei abgebrochenem up geschrieben, Health-Probe wiederholt; Szenario in docs/narwal-compose-dogfood.md, 3 Laeufe healthy/0 starting

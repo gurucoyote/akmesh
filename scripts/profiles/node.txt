@@ -1,0 +1,14 @@
+# The script runtime: kuhl, answered as kuhl and as node, plus the tools an
+# agent needs around it (look, read, edit, check a download). No document
+# writers, no package tools, no daemons.
+#
+# kuhl is a module of its own (github.com/gurucoyote/kuhl, checkout in KUHL_DIR);
+# it brings goja and about 15 MB stripped. Everything else here is a few hundred
+# kilobytes.
+keep kuhl node
+keep sh echo pwd true false env
+keep cat ls rm mkdir mv cp chmod touch
+keep stat file df du free uname hostname
+keep ps kill timeout tracedeps
+keep grep head tail wc sort tr cut sed awk diff patch
+keep sha256sum base64 find xargs nl

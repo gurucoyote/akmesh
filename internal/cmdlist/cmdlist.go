@@ -36,11 +36,15 @@ const (
 	// system query: it is the one block that reaches out to a registry.
 	Containers = "Containers (pull an image and run it as a box, no daemon):"
 	Shell      = "Shell:"
-	Other      = "Other:"
+	// Scripts is the JavaScript runtime: goja and the Node surface, about 15 MB
+	// stripped. A block of its own so that a build either offers a script
+	// runtime or does not carry the bytes at all (measured 06.12.2026).
+	Scripts = "Scripts (a node-shaped JavaScript runtime, answered as kuhl or node):"
+	Other   = "Other:"
 )
 
 // order is the order of the blocks in the output.
-var order = []string{Documents, Files, System, Services, Network, Containers, Shell, Other}
+var order = []string{Documents, Files, System, Services, Network, Containers, Shell, Scripts, Other}
 
 // groups maps a command name to its block. Adding a command means adding a line
 // here; forgetting it fails TestEveryCommandIsPlaced.
@@ -65,6 +69,10 @@ var groups = map[string]string{
 	// Shell.
 	"sh":   Shell,
 	"gosh": Shell,
+
+	// Scripts: one runtime, two names.
+	"kuhl": Scripts,
+	"node": Scripts,
 
 	// Files and text.
 	"awk":       Files,
@@ -248,6 +256,7 @@ var ids = map[string]string{
 	Network:    "network",
 	Containers: "containers",
 	Shell:      "shell",
+	Scripts:    "scripts",
 	Other:      "other",
 }
 

@@ -5,3 +5,6 @@ tags nonet
 exclude curl wget ssh scp
 # u-root applets that open sockets or configure interfaces.
 exclude netcat ping ping6 ip ipconfig tftp httpd dhclient wget2
+# No script runtime in a networking-free build: kuhl reaches the net (http,
+# browser) and is not built with the nonet tag.
+exclude-group scripts

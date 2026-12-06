@@ -15,6 +15,10 @@
 /akmesh-shell
 /akmesh-shell.exe
 /akmesh-shell-*
+# The script-runtime profile (acmesh-duda): kuhl and node.
+/akmesh-node
+/akmesh-node.exe
+/akmesh-node-*
 /.build/
 /.cache/
 /.gopath/

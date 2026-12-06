@@ -59,6 +59,15 @@ full) ;;
 esac
 UROOT_COMMIT=869f00f6b224ce02b1db51806159d6cd9c246f76
 UROOT_DIR="$ROOT/.build/uroot"
+# The script runtime is a module of its own and stays one: this build reads the
+# same sources the kuhl repository builds its own binary from, nothing is copied
+# into this tree. KUHL_DIR points at that checkout (default: next to this one).
+KUHL_DIR=${KUHL_DIR:-$ROOT/../kuhl}
+if [ ! -f "$KUHL_DIR/go.mod" ]; then
+	echo "kuhl runtime not found: $KUHL_DIR has no go.mod (set KUHL_DIR)" >&2
+	exit 1
+fi
+KUHL_DIR=$(cd "$KUHL_DIR" && pwd)
 
 export GOCACHE="$ROOT/.cache"
 export GOPATH="$ROOT/.gopath"
@@ -338,13 +347,14 @@ go $GOVER
 use (
 	$UROOT_DIR
 	$ROOT
+	$KUHL_DIR
 )
 EOF
 export GOWORK="$WORKFILE"
 
 # Every name our own tools provide. Where u-root also builds the same name for
 # the target, u-root wins: it is already in the list and needs no extra bytes.
-OURS_ALL="apk apkbuild apkreport apkguard adduser addgroup deluser delgroup rmdir id awk basename blkid init crond getty syslogd logger logread certinfo ls head find grep chmod cp echo false curl cut df diff dirname du env file free hostname ln narwal wsl-init wsl-list wsl-default wsl-delete wslconf gosh iconv jq iconv kill killall pgrep pkill chown clear unzip od setsid sum su passwd mkpasswd login mkcert md5sum nl seq patch ps sed sendmail rg sha1sum sha256sum sha512sum shuf sort split stat sync uniq comm tac timeout truncate uname verify wget sh policy ssh scp pwd true xargs tar hexdump base64 wc tr touch tracedeps any2md html2md httpd docx2md rtf2md pdf2md md2txt-l md2pdf md2docx md2epub epub2md pdf2html html2docx html2epub epub2html"
+OURS_ALL="apk apkbuild apkreport apkguard adduser addgroup deluser delgroup rmdir id awk basename blkid init crond getty syslogd logger logread certinfo ls head find grep chmod cp echo false curl cut df diff dirname du env file free hostname ln narwal wsl-init wsl-list wsl-default wsl-delete wslconf gosh iconv jq iconv kill killall pgrep pkill chown clear unzip od setsid sum su passwd mkpasswd login mkcert md5sum nl seq patch ps sed sendmail rg sha1sum sha256sum sha512sum shuf sort split stat sync uniq comm tac timeout truncate uname verify wget sh policy ssh scp pwd true xargs tar hexdump base64 wc tr touch tracedeps any2md html2md httpd docx2md rtf2md pdf2md md2txt-l md2pdf md2docx md2epub epub2md pdf2html html2docx html2epub epub2html kuhl node"
 # mount is ours and Linux only (acmesh-2p6w): WSL starts a distribution with
 # "/bin/mount --internal-only -t drvfs C: /mnt/c", and that filesystem type has
 # to be handed to WSL's own /init. On Windows the command does not exist, as

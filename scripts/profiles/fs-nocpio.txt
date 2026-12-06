@@ -4,3 +4,4 @@ tags nonet
 exclude curl wget ssh scp
 exclude netcat ping ping6 ip ipconfig tftp httpd dhclient wget2
 exclude cpio time
+exclude-group scripts

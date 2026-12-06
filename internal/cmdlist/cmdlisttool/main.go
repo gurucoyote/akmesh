@@ -19,7 +19,7 @@ func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: cmdlisttool GROUPID [GROUPID...]")
-		fmt.Fprintln(os.Stderr, "known ids: documents, files, system, services, network, shell, other")
+		fmt.Fprintln(os.Stderr, "known ids: documents, files, system, services, network, containers, shell, scripts, other")
 		os.Exit(2)
 	}
 	for _, id := range args {

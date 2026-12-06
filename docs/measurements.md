@@ -9145,3 +9145,35 @@ go test ./internal/narwal/ gruen. Windows-Bau erfolgreich: akmesh.exe
 21,3 MiB (21251072 Bytes), Windows PE, stripped; sendmail --help Exit 0,
 kein Empfaenger Exit 2. Batterie auf dem Windows-Ziel:
 ./scripts/test-akmesh.sh ./akmesh.exe: 411 Pruefungen 0 Fehler.
+
+## kuhl als eigener Block (06.12.2026, acmesh-duda)
+
+Die JavaScript-Runtime ist ein eigenes Repository (github.com/gurucoyote/kuhl,
+Checkout ueber KUHL_DIR, Vorgabe ../kuhl). akmesh bindet sie als Modul ein und
+kopiert nichts.
+
+Bauform: internal/toolnode mit den Namen kuhl und node, cmd/kuhl und cmd/node als
+duenne mains, Merge in internal/cmds, cmdlist-Gruppe "Scripts" (id scripts).
+scripts/build-bb.sh nimmt KUHL_DIR als drittes Modul in die erzeugte go.work auf;
+makebb vendort es mit (vier Zeilen in .build/gen/vendor/modules.txt).
+
+Groesse: goja plus Runtime kosten gestrippt rund 14,5 MB. In der full-Binary
+waeren das etwa 38 MB gegen das harte Limit von 30 MB, deshalb schliesst
+full.txt die Gruppe scripts aus und es gibt ein eigenes Profil node.txt.
+
+Gemessen (linux, gestrippt, -s -w):
+
+    ./scripts/build-bb.sh linux full   akmesh        24.023.267 Bytes  22,9 MiB
+    ./scripts/build-bb.sh linux node   akmesh-node   22.241.507 Bytes  21,2 MiB
+
+Die full-Binary ist byte-gleich zur vorherigen (24.023.267), ihre Liste hat
+keine Gruppe Scripts, und "akmesh node" meldet "command is not present".
+
+Geprueft im akmesh-node-Binary: node --version gibt v22.11.0; kuhl -p "1+2"
+gibt 3; ein Skript aus stdin mit "- a b" sieht process.argv.slice(2) als
+["a","b"] wie node; require("stream") laedt; process.exit(3) liefert Exit 3;
+ein fehlendes Skript liefert Exit 1 mit "kuhl: cannot find module"; --help nennt
+den aufgerufenen Namen (Usage: node).
+
+Vorbestehend und nicht Teil dieser Arbeit: sendmail fehlt in der cmdlist-Tabelle,
+deshalb ist TestEveryCommandIsPlaced rot und sendmail landet unter "Other".

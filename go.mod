@@ -8,6 +8,7 @@ require (
 	github.com/bluekeyes/go-gitdiff v0.9.0
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-regexp/pcre2 v0.1.0
+	github.com/gurucoyote/kuhl v0.0.0
 	github.com/itchyny/gojq v0.12.20
 	github.com/phpdave11/gofpdf v1.4.3
 	github.com/refraction-networking/utls v1.8.2
@@ -19,16 +20,30 @@ require (
 	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
+	gopkg.in/yaml.v3 v3.0.1
 	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
 	github.com/andybalholm/brotli v1.2.7 // indirect
+	github.com/dlclark/regexp2/v2 v2.11.0 // indirect
+	github.com/dop251/base64dec v0.0.0-20231022112746-c6c9f9a96217 // indirect
+	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84 // indirect
+	github.com/dop251/goja_nodejs v0.0.0-20261204204235-85041cb04762 // indirect
+	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
+	github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8 // indirect
 	github.com/grafana/regexp v0.0.0-20250905101755-5eb4f3acbf71 // indirect
 	github.com/itchyny/timefmt-go v0.1.9 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/petar-dambovaliev/aho-corasick v0.0.0-20250424160509-463d218d4745 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/vishvananda/netns v0.0.4 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
+	golang.org/x/net v0.60.0 // indirect
+	golang.org/x/text v0.43.0 // indirect
 )
+
+// The script runtime is a repository of its own (with its own binary and its
+// own tests). Locally replaced because nothing here has a remote yet: a
+// published path would need one. scripts/build-bb.sh puts the same directory
+// into the build's go.work, which is what makebb needs.
+replace github.com/gurucoyote/kuhl => ../kuhl

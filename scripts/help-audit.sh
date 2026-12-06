@@ -61,6 +61,24 @@ if [ -z "$CMDS" ]; then
 	echo "no command list found in scripts/cmds.txt and scripts/build-bb.sh" >&2
 	exit 2
 fi
+# The names come from the sources, the binary decides which of them it carries:
+# a profile that leaves a block out (the script runtime in full, the network
+# tools in fs) must not be audited for commands it does not offer. The
+# dispatcher answers an unknown name with its grouped list, one name per line.
+BINLIST=$("$BIN" "__help_audit_unknown__" </dev/null 2>&1 | sed -n 's/^ - //p' | tr '\n' ' ')
+if [ -n "$BINLIST" ]; then
+	KEPT=""
+	for c in $CMDS; do
+		case " $BINLIST " in
+		*" $c "*) KEPT="$KEPT $c" ;;
+		esac
+	done
+	CMDS=$KEPT
+fi
+if [ -z "$CMDS" ]; then
+	echo "the binary $BIN answered no command name from scripts/cmds.txt and OURS_ALL" >&2
+	exit 2
+fi
 
 probe() {
 	cmd=$1

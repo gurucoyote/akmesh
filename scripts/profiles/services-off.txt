@@ -2,3 +2,5 @@
 # (acmesh-17s). The names come from internal/cmdlist, so this file cannot drift
 # from the real table - a renamed daemon is excluded with no edit here.
 exclude-group services
+# The script runtime is not part of the full build either; see full.txt.
+exclude-group scripts

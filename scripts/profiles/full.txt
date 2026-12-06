@@ -1,1 +1,7 @@
 # Everything. This is the default profile.
+#
+# Except the script runtime: kuhl (goja plus the Node surface) is about 15 MB
+# stripped and does not belong here. With it this binary lands near 38 MB, over
+# the hard limit of 30 MB, so it has its own profile (node.txt) and its own
+# repository (github.com/gurucoyote/kuhl). Reason and numbers: acmesh-duda.
+exclude-group scripts

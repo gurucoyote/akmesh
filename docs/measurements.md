@@ -8762,7 +8762,6 @@ linux amd64, go 1.27.4, gestrippt; Zahlen aus der report-Zeile:
 Befehl je Zeile: `./scripts/build-bb.sh linux zz-core` / `zz-corenet` / `zz-min`.
 
 Deltas: Dateien liegen bei 14,0 MB, Shell und System kosten 2,5 MB, das Netz
-
 4,5 MB (TLS-Stapel), Dokumente und Container zusammen 2,5 MB.
 
 

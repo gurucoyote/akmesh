@@ -1,0 +1,143 @@
+# sqlite3: SQLite-CLI als eigenes akmesh-Kommando
+
+Status: beauftragt. Epic acmesh-s1hn, Aufgaben acmesh-s1hn.1 bis .7,
+zweite Stufe acmesh-hggz. Messungen in docs/measurements.md, Abschnitt
+"sqlite3-Kommando: Golden-Basis und Engine-Abweichungen (06.12.2026)".
+
+## Anlass
+
+akmesh hat kein SQL-Werkzeug. Ein Agent greift sonst zu python3 oder zum
+sqlite3 des Hosts, also zu etwas, das die Policy nicht deckt. Die Engine ist in
+fast allen unseren Projekten schon da: modernc.org/sqlite (kleinkai 1.49.1,
+lait 1.53.0, ernest 1.63.0, japan-fotoalbum 1.53.0), dazu ncruces/go-sqlite3 in
+einzelnen Experimenten.
+
+## Entscheidung
+
+- Engine: modernc.org/sqlite v1.64.0, SQLite 3.54.1, CGO_ENABLED=0, statisch.
+  Am 06.12.2026 gemessen: ein Mini-Programm mit dieser Engine ist 6,53 MB
+  (6.533.282 Bytes), statisch, gestrippt; ein nacktes Hello-World liegt bei
+  etwa 1,2 MB, also rund 5 MB Zuwachs am Binary.
+- Die CLI wird neu geschrieben, auf der Engine, in Go. Kein C, kein cgo, kein
+  Fremdprozess.
+- Nicht der Weg: shell.c mit ccgo übersetzen. Das ging 2018
+  (modernc.org/sqlite3shell, 123.121 Zeilen für linux/amd64), baut mit
+  heutigem Go und heutiger libc aber nicht mehr (crt.CString, crt.NewTLS) und
+  wäre ein unlesbarer, an ccgo-Versionen gekoppelter Blob. Bleibt eine Notiz,
+  kein Ticket (Entscheidung Martin, 06.12.2026).
+
+## Aufruf und Kompatibilität
+
+    sqlite3 [OPTIONS] FILENAME [SQL...]
+
+- Ohne FILENAME :memory:. Mehrere SQL-Argumente werden mit Leerzeichen
+  verbunden, wie beim Original.
+- Flags: -csv, -header, -noheader, -separator, -nullvalue, -cmd, -init, -bail,
+  -echo, -batch, -interactive, -readonly, -nofollow, -version, -help/--help.
+- Ausgabe byte-gleich zu sqlite3 3.50.2, soweit die Engine es zulässt.
+- Fehler nach stderr. Der Exitcode ist der SQLite-Ergebniscode der Shell
+  (gemessen: 8 readonly, 19 UNIQUE, 1 Öffnen/Parse/unbekannter Dot-Befehl);
+  Exit 2 nur bei falscher Benutzung der akmesh-Aufruflinie. Die Meldung nennt
+  die unterstützten Flags bzw. Dot-Befehle.
+- -help, --help und .help antworten mit Exit 0 (scripts/help-audit.sh).
+- Einheitlicher Fehlertext für abgelehnte Dot-Befehle:
+  ".xyz: not supported by akmesh sqlite3", dazu die Liste der unterstützten.
+
+## Stufe 1 (Epic-Ziel, acmesh-s1hn.3 bis .7)
+
+Ausgabemodi: list, csv, tabs, line, column (mit .width), table, box, markdown,
+insert, quote, html, ascii, json. Dazu .headers, .separator, .nullvalue,
+.output, .once, .print, .echo, .crlf.
+
+Dot-Befehle: .tables, .schema, .fullschema, .indexes, .databases, .dump,
+.read, .import, .backup, .restore, .save, .open, .changes, .timer, .bail,
+.exit/.quit, .show, .help, .mode, .prompt, .cd.
+
+SQL-Ausführung über die modernc-Grund-API (conn, prepare, step), nicht über
+database/sql: Spaltentypen, Blobs und Mehrfach-Statements werden gebraucht.
+Statement-Grenzen über sqlite3_complete, wie die C-Shell.
+
+Aus der Messung übernommene Details, die die Umsetzung treffen muss:
+
+- .import legt eine fehlende Tabelle aus der Kopfzeile an (alle Spalten TEXT)
+  und überspringt die Kopfzeile; .import mit bestehender Tabelle hängt an.
+- .mode csv schreibt CRLF am Zeilenende.
+- .dump schreibt Steuerzeichen als unistr('\u000a') und generierte Spalten mit
+  einem Wert. Ein Dump aus 3.50.2 läuft in der 3.54.1-Engine.
+- .databases und .show nennen den absoluten Pfad.
+- .timer schreibt die Laufzeit nur für Statements aus stdin.
+- .dbinfo fällt aus Stufe 1: der Referenz-Build (/usr/bin/sqlite3 3.50.2)
+  kennt den Befehl nicht, obwohl .help ihn listet.
+
+## Stufe 2 (acmesh-hggz, nicht Teil des Epic-Ziels)
+
+.limit, .dbconfig, .filectrl, .vfsinfo, .vfslist, .vfsname, .trace, .eqp,
+.explain, .stats, .auth, .progress, .timeout, .session, .intck, .dbtotxt,
+.clone, .connection, .lint. Vor dem Bauen je Befehl prüfen, was modernc an
+C-API offenlegt.
+
+.shell und .system laufen, wenn sie kommen, über die eigene Shell
+(internal/sh) und die Policy, nie über /bin/sh des Hosts.
+
+## Abgelehnt, mit gemessenem Grund
+
+- .load: modernc kann keine C-Extension (.so) laden.
+- .expert: sqlite3expert fehlt in der Engine (kein sqlite3expert_new in
+  modernc.org/sqlite@v1.64.0/lib).
+- .scanstats: kein Xsqlite3_stmt_scanstatus in der Engine.
+- .sha3sum, .archive: keine sha3- und zipfile-Erweiterung in der Engine.
+- .excel, .www: starten Host-Programme (xdg-open im Referenz-Build gemessen),
+  das ist gegen die Regel "keine Spuren im Host".
+- .recover, .dbdata, .archive: im Referenz-Build nicht vorhanden, gehören
+  damit nicht in eine Kompatibilitätsliste.
+
+Hinweis: der Debian-Build hat .expert, .sha3sum und .session, moderne
+Engine aber nicht; das ist eine Grenze der Engine, keine Auslassung der CLI.
+
+## Grenzen der Engine, die der Nutzer spürt
+
+- FTS3/FTS4 fehlen: CREATE VIRTUAL TABLE ... USING fts4 endet mit
+  "no such module: fts4". FTS5, rtree, geopoly, json, math laufen.
+- LIKE auf BLOB: x'41' LIKE 'A' gibt 0 (SQLITE_LIKE_DOESNT_MATCH_BLOBS),
+  die Referenz gibt 1.
+- MAX_VARIABLE_NUMBER 32766 statt 250000: mehr gebundene Parameter als das
+  scheitern.
+- SECURE_DELETE ist nicht voreingestellt, USE_URI nicht gesetzt (relevant für
+  file:-URIs im Aufruf).
+Diese Punkte stehen in der README des Kommandos und im usage-Text, nicht nur
+hier.
+
+## Policy und Windows
+
+- Jeder Dateizugriff geht durch den gemeinsamen Wrapper (AKMESH_POLICY,
+  Landlock); kein eigener Pfadcheck im Kommando, auch nicht für Attachment-
+  und .open-Dateien.
+- Windows: Pfade wie die übrigen Kommandos, CRLF nur über .crlf und im
+  csv-Modus, keine interaktive Zeilenbearbeitung.
+
+## Tests
+
+- Golden-Fälle in internal/sqlite3/testdata/cases (44, erzeugt von
+  /usr/bin/sqlite3 3.50.2 mit make-golden.sh). Normalisiert werden nur der
+  Arbeitspfad (<work>) und die Laufzeitzeile von .timer (<timer>).
+- Go-Tests für Dispatch, Modi und Fehlerform; die Batterie läuft über
+  scripts/test-akmesh.sh auf Linux und Windows.
+
+## Registrierung
+
+Gruppe "Files and text", Capability files (liest und schreibt Dateien, lädt
+keinen Fremdcode). Eintrag in scripts/cmds.txt, internal/cmdlist,
+internal/usage. In welchem Download das Kommando landet, entscheidet
+acmesh-s1hn.7 mit Martin: über die Capability files, die 5 MB sind der Preis.
+
+## Lizenz
+
+SQLite ist public domain, modernc.org/sqlite BSD-3-Clause. shell.c wird nur
+als Verhaltensreferenz gelesen, kein Code übernommen; das Kommando ist neu
+geschrieben. Die Lizenzhinweise gehören in docs/design/akmesh.md, sobald das
+Kommando ausgeliefert wird.
+
+## Offen
+
+- Download-Schnitt (acmesh-s1hn.7), Entscheidung mit Martin.
+- Ob .dbinfo später doch kommt, obwohl die Referenz es nicht hat.

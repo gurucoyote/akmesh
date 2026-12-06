@@ -393,6 +393,8 @@ TAGS=""
 PROFILE_EXCLUDE=""
 PROFILE_KEEP=""
 PROFILE_EXCLUDE_GROUPS=""
+PROFILE_KEEP_CAPS=""
+PROFILE_EXCLUDE_CAPS=""
 while read -r key value; do
 	case "$key" in
 	''|'#'*) continue ;;
@@ -400,6 +402,10 @@ while read -r key value; do
 	exclude) PROFILE_EXCLUDE="$PROFILE_EXCLUDE $value" ;;
 	keep) PROFILE_KEEP="$PROFILE_KEEP $value" ;;
 	exclude-group) PROFILE_EXCLUDE_GROUPS="$PROFILE_EXCLUDE_GROUPS $value" ;;
+	# Downloads are cut by capability, not by group: "keep-cap files shell
+	# inspect" is the allowlist that makes core (docs/design/download-tiers.md).
+	keep-cap) PROFILE_KEEP_CAPS="$PROFILE_KEEP_CAPS $value" ;;
+	exclude-cap) PROFILE_EXCLUDE_CAPS="$PROFILE_EXCLUDE_CAPS $value" ;;
 	*) echo "profile $PROFILE: unknown line '$key'" >&2; exit 2 ;;
 	esac
 done < "$PROFILE_FILE"
@@ -415,6 +421,39 @@ if [ -n "$PROFILE_EXCLUDE_GROUPS" ]; then
 		exit 2
 	}
 	echo "profile $PROFILE: excluding groups$PROFILE_EXCLUDE_GROUPS"
+fi
+
+# The same subtraction by capability ("exclude-cap privileged fetch"), for a
+# build that wants everything except one risk class.
+CAP_DROPS=""
+if [ -n "$PROFILE_EXCLUDE_CAPS" ]; then
+	CAP_ARGS=""
+	for c in $PROFILE_EXCLUDE_CAPS; do CAP_ARGS="$CAP_ARGS cap:$c"; done
+	CAP_DROPS=$(cd "$ROOT" && GOWORK=off GOOS=$HOST_OS GOARCH=$HOST_ARCH go run ./internal/cmdlist/cmdlisttool $CAP_ARGS) || {
+		echo "profile $PROFILE: unknown exclude-cap in '$PROFILE_EXCLUDE_CAPS'" >&2
+		exit 2
+	}
+	echo "profile $PROFILE: excluding capabilities$PROFILE_EXCLUDE_CAPS"
+fi
+EXCLUDE_NAMES=$(echo $PROFILE_EXCLUDE $GROUP_EXCLUDES $CAP_DROPS)
+
+# A capability allowlist is the mechanism the downloads use: "keep-cap files
+# shell inspect" means everything else is out, ours and u-root's alike. The names
+# come from the one table in internal/cmdlist, so a download cannot drift from it,
+# and it cannot be combined with a subtraction - one or the other, not both.
+if [ -n "$PROFILE_KEEP_CAPS" ]; then
+	if [ -n "$EXCLUDE_NAMES" ] || [ -n "$PROFILE_KEEP" ]; then
+		echo "profile $PROFILE: keep-cap is an allowlist; keep, exclude, exclude-group or exclude-cap beside it are ambiguous" >&2
+		exit 2
+	fi
+	CAP_ARGS=""
+	for c in $PROFILE_KEEP_CAPS; do CAP_ARGS="$CAP_ARGS cap:$c"; done
+	CAP_ALLOWS=$(cd "$ROOT" && GOWORK=off GOOS=$HOST_OS GOARCH=$HOST_ARCH go run ./internal/cmdlist/cmdlisttool $CAP_ARGS) || {
+		echo "profile $PROFILE: unknown keep-cap in '$PROFILE_KEEP_CAPS'" >&2
+		exit 2
+	}
+	PROFILE_KEEP=$(echo $CAP_ALLOWS)
+	echo "profile $PROFILE: keeping capabilities$PROFILE_KEEP_CAPS ($(echo $CAP_ALLOWS | wc -w) names)"
 fi
 
 # "keep" is the short way to a small binary: everything that is not named is
@@ -442,10 +481,7 @@ NAMES=$(awk -v goos="$GOOS" '
 		n = split(line, a, /[[:space:]]+/)
 		for (i = 1; i <= n; i++) if (a[i] != "") print a[i]
 	}' "$ROOT/scripts/cmds.txt")
-for c in $PROFILE_EXCLUDE; do
-	NAMES=$(echo "$NAMES" | grep -v "^$c$" || true)
-done
-for c in $GROUP_EXCLUDES; do
+for c in $EXCLUDE_NAMES; do
 	NAMES=$(echo "$NAMES" | grep -v "^$c$" || true)
 	OURS_ALL=$(echo $OURS_ALL | tr ' ' '\n' | grep -v "^$c$" | tr '\n' ' ' || true)
 done
@@ -481,7 +517,7 @@ NAMES_SPACED=$(echo $NAMES)
 UROOT_NAMES=" $NAMES_SPACED $UROOT_EXTRA "
 OURS=""
 for c in $OURS_ALL; do
-	for x in $PROFILE_EXCLUDE; do
+	for x in $EXCLUDE_NAMES; do
 		[ "$c" = "$x" ] && continue 2
 	done
 	if [ -n "$PROFILE_KEEP" ]; then

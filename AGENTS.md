@@ -37,6 +37,16 @@ are English; documents meant for Martin are German.
   standard library and modules are what carry the findings.
 - `scripts/test-akmesh.sh`: the live battery, run against the built binary for
   either target (`./scripts/test-akmesh.sh ./akmesh.exe`).
+- `scripts/test-tiers.sh`: the download cut, checked on the built binaries
+  (`./scripts/test-tiers.sh .`): core must not answer apk, ssh, mount, passwd,
+  curl or a converter, net must answer curl but not ssh, docs only the
+  converters, full carries apk and the daemons. It runs in the release workflow
+  before anything is published.
+- `scripts/package-release.sh VERSION PROFILE TARGET [OUTDIR]`: builds one
+  download, names it `akmesh-<version>-<os>-<arch>[-profile]`, puts LICENSE,
+  README and (on Linux) the Dockerfile beside the binary, wraps it as tar.gz or
+  zip and writes the checksum. The release workflow calls it, so the workflow
+  does not own a second copy of the packaging.
 - `scripts/build-bb.sh` writes `.build/go.work` (both modules) and passes the
   u-root packages plus our `cmd/<name>` packages to `makebb`.
 - `docs/design/akmesh.md`: architecture, decisions, licence notes.
@@ -61,6 +71,13 @@ are English; documents meant for Martin are German.
 - Run the two targets one after the other, never in parallel: both builds touch
   the pinned u-root checkout (the dispatcher rename) and use git there, so a
   parallel run fails with "Another git process seems to be running".
+- Downloads are cut by capability, not by group: `keep-cap files shell inspect`
+  is an allowlist, everything not named is out. The capabilities live next to the
+  groups in `internal/cmdlist/caps.go`; `TestEveryCommandHasCapability` fails
+  when a command has none, so a new command cannot enter a download by accident.
+  `exclude-cap` subtracts a class instead, and neither may be combined with the
+  other kind of list. The cut itself is checked on the built binaries by
+  `scripts/test-tiers.sh`; the reasoning is in `docs/design/download-tiers.md`.
 - A profile can drop a whole block of the command list by its id instead of
   naming every command: `exclude-group services` in `scripts/profiles/<name>.txt`.
   The names come from the one table in `internal/cmdlist`

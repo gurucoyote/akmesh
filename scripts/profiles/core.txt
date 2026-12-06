@@ -1,0 +1,8 @@
+# The core download: read and write files, work on text, run a shell, look at
+# processes and disks. Nothing else.
+#
+# No package manager, no accounts, no mounts, no host commands, no network, no
+# foreign formats, no daemons. Cut by capability, not by group: a command only
+# enters here when its capability is named, so a new command cannot slip in
+# (docs/design/download-tiers.md, acmesh-nx7j).
+keep-cap files shell inspect

@@ -1,0 +1,5 @@
+# net plus the commands that log in somewhere, listen, send mail, or change the
+# machine: ssh, scp, httpd, netcat, sendmail, and mount, umount, mknod, losetup,
+# blkid, setsid, ip, dhclient. This is the deliberate second step, not a default
+# (docs/design/download-tiers.md).
+keep-cap files shell inspect fetch remote privileged

@@ -1,10 +1,17 @@
-# A tag becomes a release with three binaries and one checksum file, so that a
-# download is verifiable and nobody has to build to try akmesh.
+# A tag becomes a release: the four download cuts plus the full package, for
+# three platforms, with one checksum file - so a download is verifiable and
+# nobody has to build to try akmesh.
 #
-# The binaries are stripped and static (the build prints the size and the
-# linking itself: "report: ..."), the artefacts carry the licence and the
-# README beside them. A failed test does not become a release: the same checks
-# run here before anything is packaged.
+# The cuts are capabilities, not sizes (docs/design/download-tiers.md):
+#   core    files, shell, inspect          no network, no installer, no formats
+#   net     core + curl, wget, ping        fetch, no login, no listening
+#   remote  net + ssh, httpd, mount ...    the deliberate second step
+#   docs    the document converters alone
+#   full    everything, incl. apk and the daemons - the bootstrap package
+#
+# The binaries are stripped and static (the build prints size and linking
+# itself: "report: ..."); a failed test does not become a release, because the
+# same checks run before anything is packaged.
 name: release
 
 on:
@@ -27,8 +34,8 @@ env:
   CGO_ENABLED: "0"
 
 jobs:
-  release:
-    name: build, package, publish
+  check:
+    name: gofmt, vet, tests
     runs-on: ubuntu-latest
     steps:
       - name: akmesh
@@ -69,50 +76,144 @@ jobs:
           go vet ./...
           sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./...
 
-      - name: build and package the three binaries
+  build:
+    name: ${{ matrix.profile }} on ${{ matrix.target }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [core, net, remote, docs, full]
+        # Hyphenated on purpose: an artifact name cannot carry a slash.
+        target: [linux-amd64, linux-arm64, windows-amd64]
+    runs-on: ubuntu-latest
+    steps:
+      - name: akmesh
+        uses: actions/checkout@v4
+        with:
+          path: akmesh
+
+      - name: kuhl, the script runtime module
+        uses: actions/checkout@v4
+        with:
+          repository: gurucoyote/kuhl
+          path: kuhl
+
+      - name: narwal, the container module
+        uses: actions/checkout@v4
+        with:
+          repository: gurucoyote/narwal
+          path: narwal
+
+      - name: Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: akmesh/go.mod
+          cache-dependency-path: |
+            akmesh/go.sum
+            kuhl/go.sum
+            narwal/go.sum
+
+      - name: build, package, checksum
         working-directory: akmesh
         env:
           VERSION: ${{ github.ref_name }}
+          PROFILE: ${{ matrix.profile }}
+          TARGET_RAW: ${{ matrix.target }}
         run: |
-          set -euo pipefail
-          mkdir -p dist
-          for target in linux/amd64 linux/arm64 windows/amd64; do
-            goos=${target%/*}
-            goarch=${target#*/}
-            name="akmesh-${VERSION}-${goos}-${goarch}"
-            echo "::group::${name}"
-            AKMESH_ARCH="$goarch" ./scripts/build-bb.sh "$goos"
-            mkdir -p "dist/${name}"
-            if [ "$goos" = windows ]; then
-              cp akmesh.exe "dist/${name}/akmesh.exe"
-            else
-              cp akmesh "dist/${name}/akmesh"
-              chmod +x "dist/${name}/akmesh"
-            fi
-            cp LICENSE README.md "dist/${name}/"
-            if [ "$goos" = linux ]; then
-              # The package carries the Dockerfile, so an image can be built from
-              # the download alone: podman build -t akmesh:X .
-              cp Dockerfile "dist/${name}/"
-            fi
-            if [ "$goos" = windows ]; then
-              (cd dist && zip -q -r "${name}.zip" "${name}")
-            else
-              tar -czf "dist/${name}.tar.gz" -C dist "${name}"
-            fi
-            echo "::endgroup::"
-          done
-          cd dist
-          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
-          cat SHA256SUMS
-          ls -l ./*.tar.gz ./*.zip
+          set -eu
+          TARGET=$(echo "$TARGET_RAW" | sed 's/^linux-/linux\//; s/^windows-/windows\//')
+          ./scripts/package-release.sh "$VERSION" "$PROFILE" "$TARGET" dist
 
-      - name: publish
+      - name: the cut holds on the package
         working-directory: akmesh
         env:
-          GH_TOKEN: ${{ github.token }}
+          PROFILE: ${{ matrix.profile }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "${GITHUB_REF_NAME}" \
+          set -eu
+          bin=$(ls dist/*/akmesh dist/*/akmesh.exe 2>/dev/null | head -1)
+          file "$bin"
+          ./scripts/test-tiers.sh --profile "$PROFILE" "$bin"
+
+      - name: upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.profile }}-${{ matrix.target }}
+          path: |
+            akmesh/dist/*.tar.gz
+            akmesh/dist/*.zip
+          if-no-files-found: error
+
+  tiers:
+    name: the cuts hold, checked on the binaries
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: akmesh
+        uses: actions/checkout@v4
+        with:
+          path: akmesh
+
+      - name: kuhl, the script runtime module
+        uses: actions/checkout@v4
+        with:
+          repository: gurucoyote/kuhl
+          path: kuhl
+
+      - name: narwal, the container module
+        uses: actions/checkout@v4
+        with:
+          repository: gurucoyote/narwal
+          path: narwal
+
+      - name: Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: akmesh/go.mod
+          cache-dependency-path: |
+            akmesh/go.sum
+            kuhl/go.sum
+            narwal/go.sum
+
+      - name: build the four cuts and the full binary
+        working-directory: akmesh
+        run: |
+          set -eu
+          for profile in core net remote docs full; do
+            AKMESH_ARCH=amd64 ./scripts/build-bb.sh linux "$profile"
+          done
+
+      - name: the boundaries
+        working-directory: akmesh
+        run: ./scripts/test-tiers.sh .
+
+  publish:
+    name: publish the release
+    needs: [build, tiers]
+    runs-on: ubuntu-latest
+    steps:
+      - name: collect the packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: checksums
+        run: |
+          set -eu
+          cd dist
+          ls -l
+          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -eu
+          gh release create "$VERSION" \
+            --repo "$REPO" \
+            --title "$VERSION" \
             --generate-notes \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS

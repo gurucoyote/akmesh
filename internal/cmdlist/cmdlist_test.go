@@ -137,3 +137,85 @@ func TestGroupIDsAndNamesIn(t *testing.T) {
 		t.Fatal("an unknown group must be refused")
 	}
 }
+
+// TestEveryCommandHasCapability is the gate for the download cut: every command
+// this build can carry says what it lets a process do, and the capability table
+// does not name commands that no longer exist.
+func TestEveryCommandHasCapability(t *testing.T) {
+	names := append(readCmdsTxt(t), readOursAll(t)...)
+	if len(names) < 50 {
+		t.Fatalf("read only %d names, the lists were not found", len(names))
+	}
+	if missing := Uncapability(names); len(missing) > 0 {
+		t.Fatalf("no capability decided for %s: add them to caps in caps.go",
+			strings.Join(missing, ", "))
+	}
+	for name := range caps {
+		if _, ok := groups[name]; !ok {
+			t.Errorf("capability for %q, which no group lists", name)
+		}
+	}
+	for _, id := range CapIDs() {
+		if !KnownCapID(id) {
+			t.Errorf("capOrder names %q, KnownCapID does not know it", id)
+		}
+		names, ok := NamesWithCaps([]string{id})
+		if !ok || len(names) == 0 {
+			t.Errorf("capability %q carries no command", id)
+		}
+	}
+	if _, ok := NamesWithCaps([]string{"files", "no-such-cap"}); ok {
+		t.Fatal("an unknown capability must be refused")
+	}
+}
+
+// TestTheDownloadCutHolds pins the promise of docs/design/download-tiers.md: a
+// core build carries the file, shell and inspect commands and nothing that
+// installs, logs in, mounts, touches the host or reads foreign formats.
+func TestTheDownloadCutHolds(t *testing.T) {
+	core, ok := NamesWithCaps([]string{CapFiles, CapShell, CapInspect})
+	if !ok {
+		t.Fatal("files, shell and inspect are not known capabilities")
+	}
+	if len(core) < 80 || len(core) > 120 {
+		t.Fatalf("core has %d names, that is not the cut we measured", len(core))
+	}
+	incore := map[string]bool{}
+	for _, n := range core {
+		incore[n] = true
+	}
+	for _, denied := range []string{
+		"apk", "apkbuild", "apkguard", "apkreport", // install
+		"passwd", "su", "adduser", "deluser", "mkpasswd", // accounts
+		"mount", "umount", "mknod", "losetup", "blkid", "ip", "dhclient", // privileged
+		"wsl-init", "wsl-list", "wsl-default", "wsl-delete", "wslconf", // host
+		"curl", "wget", "ping", "netstat", // fetch
+		"ssh", "scp", "httpd", "netcat", "sendmail", // remote
+		"any2md", "pdf2md", "md2pdf", "docx2md", "epub2md", // docs
+		"narwal", "kuhl", "kpm", // containers, scripts
+		"init", "login", "crond", "syslogd", // daemons
+	} {
+		if incore[denied] {
+			t.Errorf("core carries %q, and the plan says it must not", denied)
+		}
+	}
+	for _, allowed := range []string{"ls", "cat", "grep", "sed", "sh", "ps", "find", "tar"} {
+		if !incore[allowed] {
+			t.Errorf("core does not carry %q", allowed)
+		}
+	}
+
+	net, _ := NamesWithCaps([]string{CapFiles, CapShell, CapInspect, CapFetch})
+	innet := map[string]bool{}
+	for _, n := range net {
+		innet[n] = true
+	}
+	for _, want := range []string{"curl", "wget", "ping", "netstat"} {
+		if !innet[want] {
+			t.Errorf("the net cut does not carry %q", want)
+		}
+	}
+	if innet["ssh"] || innet["apk"] {
+		t.Error("the net cut carries ssh or apk, and it must not")
+	}
+}

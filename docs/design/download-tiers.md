@@ -46,11 +46,16 @@ Drei Regeln dazu:
 
 ## Die Downloads
 
-    akmesh-core      files, shell, inspect                     94 Namen
-    akmesh-net       core + fetch                              ~98 Namen
-    akmesh-remote    net + remote + privileged                ~111 Namen
+    akmesh-core      files, shell, inspect                      92 Namen
+    akmesh-net       core + fetch                               96 Namen
+    akmesh-remote    net + remote + privileged                 109 Namen
     akmesh-docs      docs (nur die Konverter)                   14 Namen
-    akmesh-full      alles, inklusive apk und Daemons          152 Namen
+    akmesh-full      alles, inklusive apk und Daemons;
+                     ohne kuhl und kpm (eigene Projekte)       150 Namen
+
+Die Zahlen sind aus der Tabelle gezaehlt, nicht geschaetzt:
+`cap:files` 64, `cap:inspect` 26, `cap:shell` 2, `cap:fetch` 4, `cap:remote` 5,
+`cap:privileged` 8, `cap:docs` 14.
 
 core enthält bewusst kein install, kein accounts, kein privileged, kein host,
 kein fetch, kein remote, kein docs. Damit kann ein Agent Dateien und Text
@@ -127,17 +132,27 @@ nichts nachladen, und das ist ihr Punkt.
 Dasselbe gilt fuer das Image: es behaelt alles inklusive apk und services, weil
 dort die Auswahl eine Frage des Abbilds ist und nicht des Downloads.
 
-## Umsetzung in Schritten
+## Umsetzung (Stand 06.12.2026, gebaut)
 
-1. Fähigkeitsklasse je Befehl in internal/cmdlist, plus Test, der Vollständigkeit
-   verlangt (RED: Test schlägt fehl, GREEN: Tabelle ergänzt).
-2. `--exclude-cap`/`keep-cap` im Profil-Lesen von scripts/build-bb.sh, über
-   cmdlisttool (das Werkzeug bekommt die Klassen, nicht das Skript).
-3. Profile scripts/profiles/core.txt, net.txt, remote.txt, docs.txt als
-   Allowlists; build-bb.sh prüft, dass ein Download ohne allowlist nicht baut.
-4. Release-Matrix in .github/workflows/release.yaml: die vier Downloads mal drei
-   Plattformen, jedes Paket mit SHA256SUMS.
-5. Messung je Download (report-Zeile) in docs/measurements.md, dazu die
-   Befehlszahl aus dem Binary selbst (`./akmesh-<profil> gibtsnicht`).
-6. Ein Test, der die Grenze festhält: core darf apk, ssh, mount, passwd und die
-   Konverter nicht kennen - geprüft am gebauten Binary, nicht am Profil.
+1. Fähigkeitsklasse je Befehl: internal/cmdlist/caps.go, 152 Einträge.
+   TestEveryCommandHasCapability prüft beide Richtungen (jeder Befehl hat eine
+   Klasse, und keine Klasse nennt einen Befehl, den die Gruppentabelle nicht
+   kennt). TestTheDownloadCutHolds hält die Grenze von core und net fest.
+2. Profile lesen `keep-cap` und `exclude-cap`; cmdlisttool nimmt `cap:<id>` und
+   vereinigt Gruppen und Klassen. Ein Schreibfehler bricht den Bau (Exit 2),
+   keep-cap zusammen mit exclude oder keep auch - eine Allowlist und eine
+   Verbotsliste nebeneinander wären zweideutig.
+3. Profile: scripts/profiles/core.txt, net.txt, remote.txt, docs.txt. Jedes ist
+   eine Allowlist, ein neuer Befehl kommt also nur mit ausdrücklicher Klasse
+   hinein.
+4. Release: .github/workflows/release.yaml baut fünf Profile mal drei
+   Plattformen (core, net, remote, docs, full auf linux/amd64, linux/arm64,
+   windows/amd64), dazu einen Lauf, der die vier Schnitte baut und die Grenzen
+   am Binary prüft. Gepackt wird von scripts/package-release.sh, damit Workflow
+   und lokaler Lauf dieselben Schritte gehen; die Pakete heißen
+   akmesh-<version>-<os>-<arch>[-profil], das Binary darin immer akmesh.
+5. Messung: siehe docs/measurements.md, Abschnitt "Download-Profile".
+6. Grenztest am gebauten Binary: scripts/test-tiers.sh - core darf apk, ssh,
+   mount, passwd, curl und die Konverter nicht kennen, net darf curl aber nicht
+   ssh oder apk, remote darf ssh und mount aber nicht apk, docs nur die
+   Konverter, und full trägt apk und die Daemons.

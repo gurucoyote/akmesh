@@ -8774,3 +8774,17 @@ Deltas: Dateien liegen bei 14,0 MB, Shell und System kosten 2,5 MB, das Netz
 - `podman run --rm akmesh:dockerfile-test sh -c 'ls /bin | wc -l; echo hallo'`: 152 und hallo
 - `podman run --rm akmesh:dockerfile-test curl -s -o /dev/null -w %{http_code} https://example.com`: 200
 
+## Download-Schnitte nach Faehigkeit (06.12.2026)
+
+Gebaut mit CGO_ENABLED=0, linux/amd64, gestrippt; Groesse aus der report-Zeile,
+Namen gezaehlt aus der Liste, die das Binary selbst druckt:
+
+    akmesh-core    files shell inspect             92   15884412 Bytes  15,9 MB
+    akmesh-net     core + fetch                    96   18735228 Bytes  18,7 MB
+    akmesh-remote  net + remote privileged        109   21012604 Bytes  21,0 MB
+    akmesh-docs    docs                            14   10420348 Bytes  10,4 MB
+    akmesh         alles ohne kuhl und kpm        150   23969916 Bytes  24,0 MB
+
+Befehl: `./scripts/build-bb.sh linux core` (usw.), Grenztest: `./scripts/test-tiers.sh .`
+ergab 124 Checks, 0 Fehler.
+

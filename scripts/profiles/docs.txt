@@ -1,0 +1,5 @@
+# The document converters as their own download: any2md and the names that pin a
+# format, the Markdown writers and the HTML readers. A harness that only reads
+# text does not need them, and they are the part that parses foreign bytes
+# (docs/design/download-tiers.md, Martin 06.12.2026).
+keep-cap docs

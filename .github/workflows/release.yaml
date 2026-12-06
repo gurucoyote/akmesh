@@ -21,6 +21,10 @@ concurrency:
 
 env:
   GOTOOLCHAIN: auto
+  # Static, because a download has to run on a foreign system and because the
+  # Dockerfile in the package starts FROM scratch. A dynamically linked binary
+  # would drag a libc into the image.
+  CGO_ENABLED: "0"
 
 jobs:
   release:
@@ -86,6 +90,11 @@ jobs:
               chmod +x "dist/${name}/akmesh"
             fi
             cp LICENSE README.md "dist/${name}/"
+            if [ "$goos" = linux ]; then
+              # The package carries the Dockerfile, so an image can be built from
+              # the download alone: podman build -t akmesh:X .
+              cp Dockerfile "dist/${name}/"
+            fi
             if [ "$goos" = windows ]; then
               (cd dist && zip -q -r "${name}.zip" "${name}")
             else

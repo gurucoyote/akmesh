@@ -66,6 +66,25 @@ braucht.
 akmesh-full bleibt als vollständiges Binary für die Batterie und für Leute, die
 alles wollen; es ist die Referenz, gegen die die kleineren geprüft werden.
 
+## Das Dockerfile im vollen Paket
+
+Das volle Paket bringt ein Dockerfile mit, das aus dem Binary ein Abbild macht -
+ohne Klon, ohne Netz zur Bauzeit ausser dem Abholen der Basis:
+
+    tar xzf akmesh-<version>-linux-amd64.tar.gz
+    cd akmesh-<version>-linux-amd64
+    podman build -t akmesh:<version> .
+    podman run --rm akmesh:<version> ps
+
+Gebaut wird zweistufig: eine alpine-Basis erzeugt den Baum (Symlinks aus den
+Namen, die das Binary selbst nennt, die paar Dateien unter /etc, den CA-Bund),
+das Ergebnis ist FROM scratch. Das geht nur, weil die Downloads statisch linken;
+deshalb baut das Release mit CGO_ENABLED=0.
+
+Gemessen (06.12.2026, podman, linux/amd64): voll statisch gestrippt 22,9 MB
+(23969916 Bytes), das Abbild daraus 24,2 MB, 152 Namen in /bin, curl gegen
+https liefert 200 - der CA-Bund ist also im Abbild.
+
 ## Die Daemons, und wie man sie bekommt
 
 Die Gruppe services sind sieben Namen, die akmesh zu einem kleinen System machen:

@@ -23,6 +23,9 @@ concurrency:
 
 env:
   GOTOOLCHAIN: auto
+  # The same link mode as the release: static, so an artefact from a CI run and
+  # a download behave the same on a foreign system.
+  CGO_ENABLED: "0"
 
 jobs:
   source:

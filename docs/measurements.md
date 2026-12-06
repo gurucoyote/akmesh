@@ -8765,3 +8765,12 @@ Deltas: Dateien liegen bei 14,0 MB, Shell und System kosten 2,5 MB, das Netz
 4,5 MB (TLS-Stapel), Dokumente und Container zusammen 2,5 MB.
 
 
+## Dockerfile aus dem Download (06.12.2026)
+
+- voll, statisch (CGO_ENABLED=0): 23969916 Bytes, 22,9 MB, gestrippt
+- voll, dynamisch (Vorgabe ohne CGO_ENABLED=0): 24031459 Bytes, 24,0 MB
+- `podman build -f Dockerfile -t akmesh:dockerfile-test .`: Erfolg, Abbild 24,2 MB
+- `podman run --rm akmesh:dockerfile-test ps`: Kopfzeile PID TTY TIME CMD, ps ist PID 1
+- `podman run --rm akmesh:dockerfile-test sh -c 'ls /bin | wc -l; echo hallo'`: 152 und hallo
+- `podman run --rm akmesh:dockerfile-test curl -s -o /dev/null -w %{http_code} https://example.com`: 200
+

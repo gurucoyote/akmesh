@@ -9250,3 +9250,33 @@ Dauer mit `time narwal compose ps --format=json`:
 
     gesund (drei Dienste, alle healthy)      0m0.031s
     ein kranker Dienst (vier Proben)         0m0.658s
+
+## narwal exec ohne nsenter (06.12.2026, acmesh-yiqv)
+
+Frage: welche Sichten kann ein Go-Prozess ohne nsenter betreten? Probe unter
+/root/.hermes/cache/scratch/nwalprobe (eigener Prozess je Pruefung), Kernel
+6.18, Box `alpine`, als root:
+
+    uts          verbunden, nodename=narwal
+    ipc          verbunden
+    pid          setns ok, wirkt nur auf Kinder; Kind im Box-pid-Namespace
+                 (pid 14/23/26 dort), Box-/proc lesbar
+    mnt          setns(mnt): invalid argument
+    mnt-unshare  verbunden, Dateibaum=box-root        (nach unshare(CLONE_FS))
+
+Zwei Fallen, gemessen und behoben:
+- Die Namespaces gehoeren dem THREAD, der setns ruft. Ohne
+  runtime.LockOSThread forkt os/exec von einem anderen Thread, das Kind erbt
+  den alten nsproxy und laeuft im Host (hostname BSNB63, Host-/tmp).
+- Die Namenssuche muss ueber den PATH der BOX gehen; exec.LookPath scheiterte
+  in diesem Prozess auch fuer /bin/true, obwohl es im verbundenen Baum liegt.
+  lookInBox stattet den PATH der Box selbst ab.
+
+Ergebnis in narwal (exec.go, Fallback ohne nsenter):
+- exec in der Box ohne nsenter im PATH: pid=26 (Box), hostname=api,
+  Exit 3 wird durchgereicht; /proc/self funktioniert.
+- compose mit PATH nur aus akmesh-Symlinks (kein nsenter):
+  `narwal compose up -d --force-recreate` -> db healthy, cache healthy,
+  api healthy, jq-Gate Exit 0.
+Vorher scheiterte derselbe Lauf an jedem Healthcheck mit
+"narwal exec: no such file or directory".

@@ -1,16 +1,37 @@
-# Replace gobusybox's flat command list with a call to our own printer.
+# Replace gobusybox's flat command list with a call to our own printer, and let
+# a bare "akmesh" answer with the list instead of a failed dispatch.
 #
 # This patch does NOT touch a foreign project's source. makebb generates the
-# multicall main.go into .build/gen on every build; this hunk changes that
-# generated file, so the text an agent reads is ours (internal/cmdlist) and the
-# generator stays as it is. It is applied by scripts/build-bb.sh, which fails the
-# build when the hunk no longer applies: a reworded dispatcher upstream must stop
-# the build instead of silently shipping the flat list again.
+# multicall main.go into .build/gen; these hunks change that generated file, so
+# the text an agent reads is ours (internal/cmdlist) and the generator stays as
+# it is. It is applied by scripts/build-bb.sh with -N (forward only): a second
+# build skips the hunks it already has, and a reworded upstream dispatcher
+# leaves both markers missing, which stops the build instead of shipping the
+# flat list again.
 #
-# The context is the failure branch of gobusybox v0.6.0 (pkg/bb/bbmain/cmd/main.go).
+# The context is gobusybox v0.6.0 (pkg/bb/bbmain/cmd/main.go).
 --- main.go
 +++ main.go
-@@ -223,10 +223,9 @@
+@@ -252,6 +252,9 @@
+ 	}
+ 
+ 	name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(os.Args[0]), "-"), ".exe")
++	// A bare invocation (no subcommand at all) is the list, not a failure.
++	// The shift below rewrites os.Args, so remember it before that.
++	bare := len(os.Args) == 1
+ 	err := bbmain.Run(name)
+ 
+ 	// This test should not run on Plan 9.
+@@ -262,13 +265,18 @@
+ 		}
+ 	}
+ 	if errors.Is(err, bbmain.ErrNotRegistered) {
++		if bare {
++			// Called with no command at all: answer with the list, rc 0, on
++			// stdout (busybox answers the same way).
++			printSupportedTo(os.Stdout)
++			os.Exit(0)
++		}
  		log.SetFlags(0)
  		log.Printf("Failed to run command: %v", err)
  

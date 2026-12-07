@@ -209,14 +209,16 @@ prepare_gen() {
 		exit 1
 	fi
 	cp "$ROOT/scripts/gen/print.go.txt" "$gen/print.go" || exit 1
-	if ! patch -p0 -d "$gen" -i "$LISTPATCH" >/dev/null; then
+	# -N applies a hunk only where it is not already there, so a rebuild in the
+	# same tree (the generator leaves main.go alone) is not an error. The two
+	# markers below are what the build actually needs; a reworded dispatcher
+	# loses them and stops here.
+	patch -N -p0 -d "$gen" -i "$LISTPATCH" >/dev/null 2>&1 || true
+	if ! grep -q 'printSupported()' "$gen/main.go" || ! grep -q 'printSupportedTo(os.Stdout)' "$gen/main.go"; then
 		echo "the generated dispatcher does not match $LISTPATCH: the command list cannot be grouped" >&2
 		exit 1
 	fi
-	if ! grep -q 'printSupported()' "$gen/main.go"; then
-		echo "the list patch left no call in $gen/main.go" >&2
-		exit 1
-	fi
+	rm -f "$gen/main.go.orig"
 }
 
 # u-root's dispatcher calls itself "busybox" in the two messages a mistyped

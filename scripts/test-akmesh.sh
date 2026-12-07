@@ -1773,6 +1773,32 @@ if [ -z "$WINDOWS" ]; then
   rm -rf "$SVD"
 fi
 
+# --- the dispatcher's own answers -------------------------------------------
+# A bare call is the list, not a failure: rc 0, list on stdout, nothing on
+# stderr. A mistyped name still fails with the message and the list, on stderr.
+BARE_OUT=$("$BIN" 2>/tmp/akmesh-bare-err.$$); BARE_RC=$?
+checkcode bare-call-status "0" "$BARE_RC"
+check bare-call-quiet "0" "$(wc -l </tmp/akmesh-bare-err.$$ | tr -d ' ')"
+check bare-call-lists "1" "$(printf '%s\n' "$BARE_OUT" | grep -c 'Supported commands are:')"
+check bare-call-many "1" "$([ "$(printf '%s\n' "$BARE_OUT" | wc -l)" -gt 100 ] && echo 1 || echo 0)"
+rm -f /tmp/akmesh-bare-err.$$
+
+"$BIN" no-such-command >/dev/null 2>/tmp/akmesh-bad-err.$$; BAD_RC=$?
+checkcode unknown-call-status "1" "$BAD_RC"
+check unknown-call-names-it "1" "$(grep -c 'command is not present in' /tmp/akmesh-bad-err.$$ || true)"
+check unknown-call-lists "1" "$(grep -c 'Supported commands are:' /tmp/akmesh-bad-err.$$ || true)"
+rm -f /tmp/akmesh-bad-err.$$
+
+case "$BIN" in
+*.exe) ;;
+*)
+	# The symlink form is Linux-only; the plain name must reach the command.
+	ln -sf "$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")" /tmp/akmesh-ln-$$
+	check symlink-form "README.md" "$(/tmp/akmesh-ln-$$ ls /root/akmesh/README.md 2>&1)"
+	rm -f /tmp/akmesh-ln-$$
+	;;
+esac
+
 printf '%d checks, %d failures\n' "$checks" "$fails"
 [ -z "$GROUP" ] || printf '%d skipped (group %s)\n' "$skipped" "$GROUP"
 [ "$fails" -eq 0 ]

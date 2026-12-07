@@ -9669,3 +9669,32 @@ aus; Zaehlung je Gruppe per Skript): Documents 14, Files and text 66,
 System 47, Services 7, Network 11, Shell 2, Other 1, Containers 1 - zusammen
 149 im Linux-Vollbau. Die Tabelle nennt jetzt diese Zahlen, mountwin und sshd
 stehen bei System (Linux-only, wie mount).
+
+### README-Groessen und Images neu gemessen (07.12.2026)
+
+Nach dem Binary-Aufruf ohne Argumente und den neuen Befehlen wurde die README
+gegen den frischen Build gestellt. Alle Zahlen mit `stat -c %s`, die Images mit
+`podman images` nach `./scripts/make-image.sh` (bzw. `--split`):
+
+    akmesh           28.029.052 Bytes  26,7 MiB (Linux, statisch, gestrippt)
+    akmesh.exe       24.930.816 Bytes  23,8 MiB
+    akmesh-docs       6.078.588 Bytes   5,8 MiB / 5,9 MiB (.exe)
+    akmesh-write      9.584.764 Bytes   9,1 MiB / 9,4 MiB
+    akmesh-net       10.510.460 Bytes  10,0 MiB / 10,3 MiB
+    akmesh-shell      9.351.292 Bytes   8,9 MiB / 9,2 MiB
+    akmesh:latest                      28,4 MB
+    akmesh-split:latest                63,9 MB
+
+Der Bau warnt selbst: "size: akmesh is 28029052 bytes, over the warning line of
+25000000". Das steht jetzt in der README beim Aufruf ohne Argument, damit die
+Zahl nicht als Nebensache gelesen wird.
+
+Der leere Aufruf wurde dafuer geaendert: `akmesh` ohne Angabe listet die Tabelle
+auf stdout und endet mit 0; ein falscher Name nennt den Fehler und die Liste auf
+stderr und endet mit 1. Vorher endete beides mit 1 und der Fehler stand auch beim
+leeren Aufruf da. Der Patch dazu ist
+docs/design/patches/gobusybox-grouped-list.patch (zwei Hunks, mit `patch -N`
+angewandt, damit ein zweiter Bau in derselben Baumstruktur nicht scheitert).
+Neue Batterie-Pruefungen: bare-call-status, bare-call-quiet, bare-call-lists,
+bare-call-many, unknown-call-status, unknown-call-names-it, unknown-call-lists,
+symlink-form.

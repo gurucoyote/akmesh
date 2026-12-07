@@ -10,16 +10,21 @@
 package main
 
 import (
+	"io"
 	"os"
 
 	"bb.u-root.com/bb/pkg/bbmain"
 )
 
-// printSupported writes the command list on standard error, grouped.
+// printSupportedTo writes the command list on w, grouped.
+func printSupportedTo(w io.Writer) {
+	// A list that cannot be written leaves the exit code to say what happened;
+	// there is nowhere else to report it.
+	_ = Print(w, bbmain.ListCmds())
+}
+
+// printSupported writes the command list on standard error, after a failed
+// dispatch.
 func printSupported() {
-	if err := Print(os.Stderr, bbmain.ListCmds()); err != nil {
-		// The list is a courtesy after a failed dispatch; if even that cannot be
-		// written, the exit code still says the call failed.
-		return
-	}
+	printSupportedTo(os.Stderr)
 }

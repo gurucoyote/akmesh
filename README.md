@@ -17,18 +17,24 @@ Everything it does is meant to be measured, and every number in
 
 ## What is in it
 
-One binary carries 149 commands (Linux full build; counted from the binary's own command list):
+One binary carries 149 commands in the Linux full build - count them with `akmesh`
+itself, which lists its own table when called without a command:
 
 | Group | Count | What |
 | --- | --- | --- |
 | Documents | 14 | any2md, pdf2md, docx2md, epub2md, rtf2md, html2md, pdf2html, epub2html, md2txt-l, and the writers md2pdf, md2docx, md2epub, html2docx, html2epub |
-| Files and text | 66 | awk, sed, grep, sqlite3 (real PCRE2 for `grep -P`), diff, patch, tar, cpio, gzip, unzip, find, jq, iconv, rg, split, sort, tr, xargs and the rest of a small userland, including sqlite3 (SQLite 3.54.1, CGO-free via modernc.org/sqlite) |
-| System | 47 | ps, kill, pgrep, pkill, df, du, free, mount, mountwin, mknod, losetup, blkid, passwd, id, apk, apkbuild, mkcert, verify, certinfo, policy and friends, and the foreground sshd (Linux only, docs/ssh.md) |
+| Files and text | 66 | awk, sed, grep (real PCRE2 for `grep -P`), sqlite3 (SQLite 3.54.1, CGO-free via modernc.org/sqlite), diff, patch, tar, cpio, gzip, unzip, find, jq, iconv, rg, split, sort, tr, xargs and the rest of a small userland |
+| System | 47 | ps, kill, pgrep, pkill, df, du, free, mount, mountwin, sshd, mknod, losetup, blkid, passwd, useradd, id, apk, apkbuild, mkcert, verify, certinfo, policy and the rest |
 | Services | 7 | init, getty, login, crond, syslogd, logger, logread |
 | Network | 11 | curl, wget, ssh, scp, httpd, ping, ip, netcat, netstat, dhclient, sendmail |
 | Shell | 2 | sh and gosh - mvdan/sh as a library, so the shell the agent gets is the shell the policy covers |
 | Other | 1 | strace (Linux only) |
 | Containers | 1 | narwal - pull an OCI image and run it as a short-lived box, no daemon (Linux only) |
+
+Five commands are Linux-only, because they need a kernel interface Windows does
+not hand out the same way: `mount` and `mountwin` (drvfs), `sshd` (a foreground
+server, `docs/ssh.md`), `strace` and `narwal`. Everything else builds for both
+targets from the same source.
 
 Two things are worth naming, because agents rely on them and busybox does not
 have them:
@@ -58,15 +64,23 @@ have them:
     akmesh narwal net-init --egress                     (Linux, once, as root)
     akmesh narwal run -d --net boxnet -p 8080:80 --name web nginx:alpine
     akmesh sh -c 'apk add --root ./rootfs busybox'      (Linux, needs root)
+    akmesh mountwin D:                                  (Linux, mounts /mnt/d)
+    akmesh sshd -p 2222 -d                              (Linux, foreground server)
     akmesh strace -o trace.txt cat /etc/hostname        (Linux only)
 
-Without arguments the binary lists the commands it carries, grouped. The symlink
-form (`ln -s akmesh ls`) works on Linux; on Windows use the subcommand form.
+Without arguments the binary lists the commands it carries, grouped, and exits 0.
+A name it does not have fails with that message and the same list on stderr, exit
+1 - a typo does not look like success. The symlink form (`ln -s akmesh ls`) works
+on Linux; on Windows use the subcommand form.
+
+The 25 MB warning line the build prints is real: the full binary is 26.7 MiB
+(28,029,052 bytes, statically linked, stripped), which is what the split below is
+for.
 
 Container images:
 
-    ./scripts/make-image.sh          # akmesh:latest,       22.8 MB, one /bin
-    ./scripts/make-image.sh --split  # akmesh-split:latest, 57.8 MB, five binaries
+    ./scripts/make-image.sh          # akmesh:latest,       28.4 MB, one /bin
+    ./scripts/make-image.sh --split  # akmesh-split:latest, 63.9 MB, five binaries
 
 ## The split: five binaries instead of one
 
@@ -76,14 +90,19 @@ binaries beside the socket, all behind one shared dispatcher:
 
 | Binary | Linux | Windows | Carries |
 | --- | --- | --- | --- |
-| akmesh | 21.5 MiB | 19.7 MiB | everything |
+| akmesh | 26.7 MiB | 23.8 MiB | everything |
 | akmesh-docs | 5.8 MiB | 5.9 MiB | the readers, md2txt-l, rg |
-| akmesh-write | 9.2 MiB | 9.3 MiB | md2pdf, md2docx, md2epub, html2docx, html2epub |
+| akmesh-write | 9.1 MiB | 9.4 MiB | md2pdf, md2docx, md2epub, html2docx, html2epub |
 | akmesh-net | 10.0 MiB | 10.3 MiB | curl, wget, ssh, scp, httpd, mkcert, verify, certinfo |
-| akmesh-shell | 8.6 MiB | 8.9 MiB | sh, gosh, apk, apkbuild, apkreport, apkguard |
+| akmesh-shell | 8.9 MiB | 9.2 MiB | sh, gosh, apk, apkbuild, apkreport, apkguard |
 
 All five are stripped Go binaries. The reasoning and the measurements behind the
 split are in `docs/design/split.md` and `docs/measurements.md`.
+
+Downloads are cut by capability, not by group: `scripts/profiles/<name>.txt` says
+what a profile keeps (core, docs, net, full) and a check runs on the built binary
+for each cut, so a download cannot quietly grow a command it does not name. The
+reasoning is in `docs/design/download-tiers.md`.
 
 ## Where it lives
 
@@ -107,9 +126,12 @@ time.
 
 Checks run against the built binary, not against the source only:
 
-    ./scripts/test-akmesh.sh ./akmesh                           # full battery
+    ./scripts/test-akmesh.sh ./akmesh                            # live battery
     ./scripts/test-akmesh.sh ./akmesh.exe
     ./scripts/test-akmesh.sh ./akmesh-net -c "curl wget httpd"   # one group
+    ./scripts/test-sqlite3-golden.sh ./akmesh                    # golden cases
+    ./scripts/test-ssh.sh ./akmesh                               # client and server
+    ./scripts/test-tiers.sh .                                    # what each download answers
     ./scripts/help-audit.sh --check                              # --help answers
 
 Build artifacts are not committed.
@@ -117,11 +139,15 @@ Build artifacts are not committed.
 ## Repository layout
 
     internal/tools/      our own commands, in one table that dispatch and tests share
+    internal/cmdlist/    the command groups and capabilities a download is cut from
     internal/<name>/     one package per command or family
+    internal/usage/      the shared --help text, one entry per command
     internal/multicall/  the shared dispatcher for the split binaries
     cmd/<name>/          one tiny main per own command
-    scripts/             build, image, security scan, battery
+    scripts/             build, image, security scan, battery, golden cases, tiers
+    scripts/profiles/    what a download keeps (core, docs, net, full)
     docs/design/         architecture and decisions
+    docs/                the rest: ssh, policy, profiles, measurements, comparisons
     docs/measurements.md every number, with the command that produced it
 
 ## Licence

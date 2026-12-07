@@ -18,6 +18,14 @@ on:
   push:
     tags:
       - 'v*'
+  # A tag can be created, but its push event can be missed (a moved tag, a
+  # re-run after a failed job). This lets the same workflow publish a tag that
+  # already exists, without inventing a number to get a new event.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Tag to publish (must exist, e.g. v0.2.0)'
+        required: true
 
 permissions:
   contents: write
@@ -41,6 +49,7 @@ jobs:
       - name: akmesh
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.version || github.ref }}
           path: akmesh
 
       - name: kuhl, the script runtime module
@@ -97,6 +106,7 @@ jobs:
       - name: akmesh
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.version || github.ref }}
           path: akmesh
 
       - name: kuhl, the script runtime module
@@ -135,7 +145,7 @@ jobs:
       - name: build, package, checksum
         working-directory: akmesh
         env:
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ inputs.version || github.ref_name }}
           PROFILE: ${{ matrix.profile }}
           TARGET_RAW: ${{ matrix.target }}
         run: |
@@ -170,6 +180,7 @@ jobs:
       - name: akmesh
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.version || github.ref }}
           path: akmesh
 
       - name: kuhl, the script runtime module
@@ -228,7 +239,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ inputs.version || github.ref_name }}
         run: |
           set -eu
           gh release create "$VERSION" \

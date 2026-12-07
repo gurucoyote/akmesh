@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gurucoyote/akmesh/internal/cmdrun"
+	"github.com/gurucoyote/akmesh/internal/version"
 )
 
 func streams(t *testing.T) (in, out, errOut *os.File, read func() (string, string)) {
@@ -125,5 +126,24 @@ func TestEmptyArgumentVectorUsesTheName(t *testing.T) {
 	_, stderr := read()
 	if !strings.Contains(stderr, "usage: akmesh-probe COMMAND") {
 		t.Fatalf("der Programmname fehlt: %q", stderr)
+	}
+}
+
+// TestVersionFlagAnswersInACut pins the release number in the split binaries:
+// --version and -V are the same answer, the program names itself, and the exit
+// code says success (docs/design/release.md).
+func TestVersionFlagAnswersInACut(t *testing.T) {
+	for _, flag := range []string{"--version", "-V"} {
+		in, out, errOut, read := streams(t)
+		if code := prog().Run([]string{"/bin/akmesh-probe", flag}, in, out, errOut); code != 0 {
+			t.Fatalf("%s endet mit %d, erwartet 0", flag, code)
+		}
+		stdout, stderr := read()
+		if want := "akmesh-probe " + version.Version + "\n"; stdout != want {
+			t.Fatalf("%s: stdout ist %q, erwartet %q", flag, stdout, want)
+		}
+		if stderr != "" {
+			t.Fatalf("%s schreibt auf stderr: %q", flag, stderr)
+		}
 	}
 }

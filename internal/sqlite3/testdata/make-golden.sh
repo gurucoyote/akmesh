@@ -166,6 +166,22 @@ run 087-dbconfig-number 'printf ".dbconfig enable_fkey 2\\n.dbconfig enable_fkey
 run 088-lint-usage 'printf ".lint\n" | $SQLITE "$DB"'
 run 089-lint-fkey-indexes 'printf ".lint fkey-indexes\n" | $SQLITE "$DB"'
 
+# .explain: the reference's columnar display with fixed widths (4, 13, 4, 4, 4,
+# 13, 2, 13), its state line in .show, and the default "auto" that draws a
+# statement starting with EXPLAIN in explain form. There is no usage case:
+# ".explain" without an argument means "on".
+# Not recorded: ".explain on" followed by ".mode column", where the reference's
+# .show lists "mode: column --wrap 60 --wordwrap off --noquote" and "width: 0 "
+# while akmesh prints the bare mode name (a deviation of .show, older than this
+# command; docs/measurements.md).
+run 090-explain-on-select 'printf ".explain on\nSELECT id, name FROM users WHERE id = 1;\n" | $SQLITE "$DB"'
+run 091-explain-show 'printf ".explain on\n.show\n" | $SQLITE "$DB"'
+run 092-explain-auto-bytecode 'printf "EXPLAIN SELECT 1;\n" | $SQLITE "$DB"'
+run 093-explain-auto-tree 'printf "EXPLAIN QUERY PLAN SELECT 1;\n" | $SQLITE "$DB"'
+run 094-explain-bad 'printf ".explain banana\nSELECT 5;\n" | $SQLITE "$DB"'
+run 095-explain-nine-columns 'printf ".explain on\nSELECT 1 AS c1,2 AS c2,3 AS c3,4 AS c4,5 AS c5,6 AS c6,7 AS c7,8 AS c8,9 AS c9;\n" | $SQLITE "$DB"'
+run 096-explain-overflow 'printf ".explain on\nSELECT 1234567 AS a, 2 AS b;\nSELECT 1 AS a, 123456789012345678 AS b, 3 AS c;\n" | $SQLITE "$DB"'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages

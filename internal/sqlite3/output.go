@@ -29,6 +29,9 @@ func headerCells(names []string) []cell {
 // header prints the column names when the mode and the headers setting want
 // them. Columnar modes always print them as part of flush.
 func (p *printer) header() {
+	if p.explainMode() {
+		return
+	}
 	switch p.o.mode {
 	case "list", "csv", "tabs", "line", "insert", "quote", "json", "html", "ascii":
 		if !p.o.headers {
@@ -44,6 +47,10 @@ func (p *printer) header() {
 
 // row either streams one row or keeps it for a columnar mode.
 func (p *printer) row(cells []cell) {
+	if p.explainMode() {
+		p.buf = append(p.buf, cells)
+		return
+	}
 	switch p.o.mode {
 	case "column", "table", "box", "markdown":
 		p.buf = append(p.buf, cells)
@@ -55,11 +62,14 @@ func (p *printer) row(cells []cell) {
 // endStatement closes the result set: it flushes buffered rows, ends a JSON
 // array and returns a .once redirection to stdout.
 func (p *printer) endStatement() {
-	switch p.o.mode {
-	case "column", "table", "box", "markdown":
-		p.flushTable()
-	case "json":
+	switch {
+	case p.explainMode():
+		p.flushExplain()
+		p.explainRender = false
+	case p.o.mode == "json":
 		p.endJSON()
+	case p.o.mode == "column", p.o.mode == "table", p.o.mode == "box", p.o.mode == "markdown":
+		p.flushTable()
 	}
 	p.buf = nil
 	if p.oneShot {

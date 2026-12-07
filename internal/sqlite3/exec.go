@@ -13,7 +13,7 @@ import (
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".parameter, .backup, .bail, .changes, .clone, .crlf, .databases, .dbconfig, .dump, .echo, .eqp, .exit, .filectrl, .fullschema, .headers, .help, .import, .indexes, .intck, .limit, .lint, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
+const supportedDots = ".parameter, .backup, .bail, .changes, .clone, .crlf, .databases, .dbconfig, .dump, .echo, .eqp, .exit, .explain, .filectrl, .fullschema, .headers, .help, .import, .indexes, .intck, .limit, .lint, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -64,6 +64,9 @@ type printer struct {
 	oneShot     bool
 	pendingOnce *os.File
 	rowsDone    int
+	// explainRender marks one statement that is drawn in explain form while
+	// the mode stays what it was ("explain: auto").
+	explainRender bool
 	stmtStart   time.Time
 }
 
@@ -214,20 +217,38 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		}
 
 		n := p.e.columnCount(stmt)
+		stmtSQL := sql
+		if tail != "" {
+			stmtSQL = sql[:len(sql)-len(tail)]
+		}
 		// .eqp draws the plan of statements that return columns, like the
 		// reference (INSERT and DDL get none).
 		if p.o.eqp && n > 0 {
-			stmtSQL := sql
-			if tail != "" {
-				stmtSQL = sql[:len(sql)-len(tail)]
-			}
 			p.explainQueryPlan(stmtSQL, stderr)
+		}
+		// Explain form applies to the whole mode, or in auto only to a
+		// statement that starts with EXPLAIN; an EXPLAIN QUERY PLAN there is
+		// drawn as the tree, not as its four columns (measured).
+		p.explainRender = false
+		planOnly := false
+		switch {
+		case p.o.mode == "explain":
+			p.explainRender = true
+		case p.o.explain == "auto" && startsWithExplain(stmtSQL):
+			if startsWithExplainQueryPlan(stmtSQL) {
+				planOnly = true
+			} else {
+				p.explainRender = true
+			}
 		}
 		names := make([]string, n)
 		for i := range names {
 			names[i] = p.e.columnName(stmt, i)
 		}
 		held := p.e.bindNamed(stmt, p.o.params)
+		if planOnly {
+			p.planTree(stmt)
+		}
 		p.cols = names
 		p.lineFirst = true
 		headerDone := false
@@ -235,6 +256,9 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		for {
 			rc = p.e.step(stmt)
 			if rc == resRow {
+				if planOnly {
+					continue
+				}
 				if !headerDone {
 					p.header()
 					headerDone = true
@@ -454,6 +478,8 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		return p.dotLimit(args, stderr), false
 	case "eqp":
 		return p.dotEqp(args, stderr), false
+	case "explain":
+		return p.dotExplain(args, stderr), false
 	case "timeout":
 		return p.dotTimeout(args, stderr), false
 	case "once":

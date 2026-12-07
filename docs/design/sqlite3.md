@@ -101,10 +101,14 @@ Bewusst anders als die Referenz, eine Grenze der Engine:
 Offen, als Ticket geschnitten (API ist vorhanden, der Aufwand ist der Grund für
 den Schnitt):
 
-- .explain (acmesh-ke6e): reine Shell-Logik über EXPLAIN, kein neuer C-Aufruf.
-  .eqp ist gebaut, aber nur on/off; "full" (Bytecode-Tabelle hinter dem Plan),
-  "trace" und "trigger" lehnt akmesh mit einer Zeile ab, die die unterstützten
-  Werte nennt - der Bytecode-Druck ist nicht implementiert.
+- .explain ?on|off|auto? und .eqp (acmesh-ke6e): gebaut, reine Shell-Logik über
+  EXPLAIN, kein neuer C-Aufruf. explain ist ein eigener Ausgabemodus mit festen
+  Breiten (4, 13, 4, 4, 4, 13, 2, 13), höchstens acht Spalten, gekürztem Kopf
+  und ungekürzten Werten; "auto" ist die Vorgabe der Referenz und zeichnet
+  EXPLAIN als Tabelle und EXPLAIN QUERY PLAN als Baum. .eqp kennt wie bisher
+  nur on/off; "full" (Bytecode-Tabelle hinter dem Plan), "trace" und "trigger"
+  lehnt akmesh mit einer Zeile ab, die die unterstützten Werte nennt - der
+  Bytecode-Druck ist nicht implementiert.
 - .trace mit --stmt/--profile/--row/--close (acmesh-gef2): Xsqlite3_trace_v2.
 - .dbconfig und .filectrl (acmesh-bvvf): gebaut. .dbconfig listet 21 Schalter
   alphabetisch, liest, setzt und meldet den Stand danach; die Shell setzt beim

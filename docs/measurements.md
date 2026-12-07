@@ -9341,3 +9341,51 @@ Referenz /usr/bin/sqlite3 3.50.2, Engine 3.54.1.
   Golden-Fall für .intck, dafür TestIntckReportsZeroErrors und TestIntckUsage.
 
 Golden-Batterie mit diesem Stand: 68 Fälle, 0 Fehler auf Linux und Windows.
+
+### sqlite3: .explain gegen die Referenz (acmesh-ke6e, 07.12.2026)
+
+Referenz /usr/bin/sqlite3 3.50.2, Engine 3.54.1. Messbefehl jeweils
+`printf ".explain ...\n" | sqlite3 :memory:` und dasselbe gegen den akmesh-Bau.
+
+Form der Ausgabe:
+- Feste Spaltenbreiten 4, 13, 4, 4, 4, 13, 2, 13, nachgemessen an der
+  Trennlinie `----  -------------  ----  ----  ----  -------------  --  -------------`
+  und an `EXPLAIN SELECT 1;` (addr, opcode, p1, p2, p3, p4, p5, comment).
+- Spaltennamen im Kopf werden auf ihre Breite gekuerzt (`longcolumnname` ->
+  `long`), Werte nie; ein laengerer Wert behaelt mindestens ein Leerzeichen vor
+  der naechsten Spalte (`1234567 2`). Die Kopfzeile fuellt alle Spalten auf,
+  Datenzeilen lassen die letzte Spalte ohne Fuellzeichen.
+- Mehr als acht Spalten: die neunte und jede weitere fehlt in Kopf und Zeilen
+  (`SELECT 1 AS c1, ..., 9 AS c9` zeigt c1 bis c8, dann nichts).
+- `.width` wird im Explain-Modus ignoriert (`.width 10 20` aendert nichts).
+
+Zustand:
+- Die Shell startet mit `explain: auto` (nacktes `.show`). Deshalb druckt ein
+  blosses `EXPLAIN SELECT 1;` schon die Bytecode-Tabelle, und
+  `EXPLAIN QUERY PLAN SELECT 1;` den Baum `QUERY PLAN` / `` `--SCAN CONSTANT ROW``.
+- `.explain` ohne Argument heisst `on`; `on`, `yes`, `1` schalten den Modus auf
+  explain, `off`, `no`, `0` gehen nur dann auf list zurueck, wenn der Modus
+  explain war (ein csv-Modus bleibt csv).
+- `auto` gilt nur klein geschrieben; ein anderes Wort erzeugt
+  `ERROR: Not a boolean value: "X". Assuming "no".`, schaltet explain ab, laesst
+  den Modus stehen, rc 0.
+- Im Modus explain wird auch `EXPLAIN QUERY PLAN` als Vier-Spalten-Tabelle
+  gedruckt; nur in auto erscheint dort der Baum.
+- `.show` meldet `explain: on` nur, solange der Modus explain ist, sonst `auto`
+  oder `off`. Die eqp-Zeile meldet jetzt den echten Zustand (vorher fest "off").
+
+Belege: Golden-Faelle 090 bis 096 (feste Breiten auf der Fixture, .show-Zeile,
+Bytecode von `EXPLAIN SELECT 1`, Baum von `EXPLAIN QUERY PLAN SELECT 1`, der
+Fehlertext, neun Spalten, ueberlange Werte); Go-Tests TestExplainOnDrawsFixed-
+Widths, TestExplainAutoIsTheDefault, TestExplainAutoDrawsQueryPlanAsTree,
+TestExplainOffReturnsToList, TestExplainBadValueSwitchesOff,
+TestExplainCutsEveryColumnAfterTheEighth, TestExplainShowLine,
+TestExplainShowIsOffAfterAnotherMode, TestShowReportsEqp, TestSqlKeywords.
+
+Nicht verglichen, sondern als eigene Abweichung notiert: nach `.explain on` und
+`.mode column` listet die Referenz in `.show` `headers: on`, den Modus als
+`column --wrap 60 --wordwrap off --noquote` und `width: 0 `; akmesh meldet
+`headers: off`, `column` und eine leere width-Zeile. Das betrifft `.show` und
+`.mode`, nicht `.explain`, und ist aelter als dieser Befehl (eigenes Ticket).
+Der Bytecode von `EXPLAIN SELECT 1` ist zwischen 3.54.1 und 3.50.2 gleich; bei
+zusammengesetzten Plaenen (UNION) weichen die Engine-Texte ab, wie bei .eqp.

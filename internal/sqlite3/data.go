@@ -239,8 +239,16 @@ func (p *printer) dotShow() int {
 		output = p.file.Name()
 	}
 	fmt.Fprintf(p.w, "%12s: %s\n", "echo", onoff(p.o.echo))
-	fmt.Fprintf(p.w, "%12s: %s\n", "eqp", "off")
-	fmt.Fprintf(p.w, "%12s: %s\n", "explain", "auto")
+	fmt.Fprintf(p.w, "%12s: %s\n", "eqp", onoff(p.o.eqp))
+	// The reference answers "on" while explain mode is active and otherwise
+	// repeats its own setting (docs/measurements.md).
+	explain := p.o.explain
+	if p.o.mode == "explain" {
+		explain = "on"
+	} else if explain != "auto" {
+		explain = "off"
+	}
+	fmt.Fprintf(p.w, "%12s: %s\n", "explain", explain)
 	fmt.Fprintf(p.w, "%12s: %s\n", "headers", onoff(p.o.headers))
 	fmt.Fprintf(p.w, "%12s: %s\n", "mode", p.o.mode)
 	fmt.Fprintf(p.w, "%12s: %s\n", "nullvalue", quoteCString(p.o.nullValue))

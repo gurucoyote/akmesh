@@ -31,13 +31,20 @@ type options struct {
 	timer       bool
 	eqp         bool
 	changes     bool
-	params      map[string]string
+	// explain is the reference's "explain" setting: "" (off), "on" (the mode
+	// is explain) or "auto" (statements that start with EXPLAIN are shown in
+	// explain form). "on" is carried by mode alone.
+	explain string
+	params  map[string]string
 }
 
 func defaultOptions() *options {
 	return &options{
 		dbName:      ":memory:",
 		mode:        "list",
+		// The C shell starts in auto (measured: a bare ".show" prints
+		// "explain: auto"), so a plain "EXPLAIN ..." is drawn in explain form.
+		explain:     "auto",
 		colSep:      "|",
 		rowSep:      "\n",
 		nullValue:   "",

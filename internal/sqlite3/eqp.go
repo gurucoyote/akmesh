@@ -52,7 +52,12 @@ func (p *printer) explainQueryPlan(stmtSQL string, stderr io.Writer) {
 		return
 	}
 	defer p.e.finalize(stmt)
+	p.planTree(stmt)
+}
 
+// planTree draws the rows of a prepared EXPLAIN QUERY PLAN statement as the
+// reference's tree. The statement is stepped to its end here.
+func (p *printer) planTree(stmt uintptr) {
 	type planRow struct {
 		id, parent int
 		detail     string

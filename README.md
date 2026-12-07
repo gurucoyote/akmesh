@@ -17,15 +17,15 @@ Everything it does is meant to be measured, and every number in
 
 ## What is in it
 
-One binary carries 152 commands:
+One binary carries 149 commands (Linux full build; counted from the binary's own command list):
 
 | Group | Count | What |
 | --- | --- | --- |
 | Documents | 14 | any2md, pdf2md, docx2md, epub2md, rtf2md, html2md, pdf2html, epub2html, md2txt-l, and the writers md2pdf, md2docx, md2epub, html2docx, html2epub |
 | Files and text | 66 | awk, sed, grep, sqlite3 (real PCRE2 for `grep -P`), diff, patch, tar, cpio, gzip, unzip, find, jq, iconv, rg, split, sort, tr, xargs and the rest of a small userland, including sqlite3 (SQLite 3.54.1, CGO-free via modernc.org/sqlite) |
-| System | 45 | ps, kill, pgrep, pkill, df, du, free, mount, mknod, losetup, blkid, passwd, id, apk, apkbuild, mkcert, verify, certinfo, policy and friends |
+| System | 47 | ps, kill, pgrep, pkill, df, du, free, mount, mountwin, mknod, losetup, blkid, passwd, id, apk, apkbuild, mkcert, verify, certinfo, policy and friends, and the foreground sshd (Linux only, docs/ssh.md) |
 | Services | 7 | init, getty, login, crond, syslogd, logger, logread |
-| Network | 10 | curl, wget, ssh, scp, httpd, ping, ip, netcat, netstat, dhclient |
+| Network | 11 | curl, wget, ssh, scp, httpd, ping, ip, netcat, netstat, dhclient, sendmail |
 | Shell | 2 | sh and gosh - mvdan/sh as a library, so the shell the agent gets is the shell the policy covers |
 | Other | 1 | strace (Linux only) |
 | Containers | 1 | narwal - pull an OCI image and run it as a short-lived box, no daemon (Linux only) |

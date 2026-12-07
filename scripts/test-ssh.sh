@@ -205,5 +205,59 @@ check scp-preserve-download-year "2020" "$(date -d @"$(stat -c %Y "$WORK/keep-ba
 rscp -C stamp.txt "root@127.0.0.1:$WORK/x.txt" </dev/null >/dev/null 2>&1
 check scp-compression-refused "1" "$?"
 
+# --- our own sshd (acmesh-ws19) ---------------------------------------------
+# The server runs on its own port with a host key and an authorized_keys file
+# in WORK; both clients must reach it, and the exit status must survive.
+SPORT=$((PORT + 1))
+SPID=""
+start_our_sshd() {
+	"$BIN" sshd -p "$SPORT" -h "$WORK/hostkey" -o "AuthorizedKeysFile=$WORK/authkeys" \
+		>/dev/null 2>"$WORK/sshd.log" &
+	SPID=$!
+	sleep 1
+}
+if [ -f "$WORK/clientkey.pub" ]; then
+	cp "$WORK/clientkey.pub" "$WORK/authkeys"
+	chmod 600 "$WORK/authkeys"
+	start_our_sshd
+	O="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -i $WORK/clientkey"
+
+	"$BIN" ssh $O -p "$SPORT" root@127.0.0.1 'exit 7' </dev/null >/dev/null 2>&1
+	check sshd-own-exec-status "7" "$?"
+	check sshd-own-exec-output "hi" "$("$BIN" ssh $O -p "$SPORT" root@127.0.0.1 'printf hi' </dev/null 2>/dev/null | tr -d '\r')"
+	check sshd-own-stdin "durch" "$(echo durch | "$BIN" ssh $O -p "$SPORT" root@127.0.0.1 'cat' 2>/dev/null | tr -d '\r')"
+
+	if command -v ssh >/dev/null 2>&1; then
+		ssh $O -p "$SPORT" root@127.0.0.1 'printf os; exit 3' </dev/null >/dev/null 2>&1
+		check sshd-openssh-exec-status "3" "$?"
+		check sshd-openssh-pty "$(printf '/dev/pts')" "$(ssh $O -p "$SPORT" -tt root@127.0.0.1 'tty' </dev/null 2>/dev/null | tr -d '\r' | grep -o '^/dev/pts')"
+	fi
+
+	# Without a usable key the client must end with 255 and must not ask for a
+	# password (acceptance of acmesh-ws19).
+	NOSSH_ERR=$(HOME="$WORK/nohome" "$BIN" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+		-p "$SPORT" root@127.0.0.1 'true' </dev/null 2>&1 >/dev/null)
+	check sshd-no-key-status "255" "$?"
+	# No prompt: the client says that it cannot ask, and nothing waits for a
+	# terminal ("Password:" never appears).
+	check sshd-no-key-explained "1" "$(printf '%s' "$NOSSH_ERR" | grep -c 'no usable key' || true)"
+	check sshd-no-key-no-prompt "0" "$(printf '%s' "$NOSSH_ERR" | grep -c 'assword:' || true)"
+
+	# A foreign key is refused, and sftp is not there: scp needs -O.
+	ssh-keygen -q -t ed25519 -N '' -f "$WORK/otherkey" >/dev/null 2>&1
+	"$BIN" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes \
+		-i "$WORK/otherkey" -p "$SPORT" root@127.0.0.1 'true' </dev/null >/dev/null 2>&1
+	check sshd-refuses-foreign-key "255" "$?"
+	if command -v scp >/dev/null 2>&1; then
+		echo sftp > sftpfile.txt
+		scp $O -P "$SPORT" sftpfile.txt "root@127.0.0.1:$WORK/nope.txt" </dev/null >/dev/null 2>&1
+		check sshd-sftp-refused "255" "$?"
+		scp $O -O -P "$SPORT" sftpfile.txt "root@127.0.0.1:$WORK/legacy.txt" </dev/null >/dev/null 2>&1
+		check sshd-scp-legacy-status "0" "$?"
+		check sshd-scp-legacy-content "sftp" "$(cat "$WORK/legacy.txt" 2>/dev/null)"
+	fi
+	[ -n "$SPID" ] && kill "$SPID" 2>/dev/null
+fi
+
 printf '%d checks, %d failures\n' "$checks" "$fail"
 [ "$fail" -eq 0 ]

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gurucoyote/akmesh/internal/mount"
 	"github.com/gurucoyote/akmesh/internal/mountwin"
+	"github.com/gurucoyote/akmesh/internal/sshd"
 	"github.com/gurucoyote/narwal"
 )
 
@@ -22,6 +23,7 @@ import (
 func init() {
 	Commands["mount"] = mount.Run
 	Commands["mountwin"] = mountwin.Run
+	Commands["sshd"] = sshd.Run
 	Commands["narwal"] = runNarwal
 }
 

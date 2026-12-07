@@ -179,3 +179,36 @@ Damit entstehen keine Pflichten aus der Apache-2.0-Lizenz von understudy (kein
 Lizenztext, kein Copyright-Vermerk, kein docs/third-party), weil keine Zeile
 übernommen wird. Wer später doch Code übernimmt, muss das hier ändern: dann
 kommt der Apache-Text samt Copyright-Zeile und Änderungskennzeichnung dazu.
+
+## sshd (acmesh-ws19, 07.12.2026)
+
+Ein eigener Server in internal/sshd, gebaut auf golang.org/x/crypto/ssh, Linux-only
+wie mount: er startet Prozesse unter einem Benutzerkonto, und fuer Windows gaebe
+es kein PTY. Er laeuft im Vordergrund unter dem, was ihn startet; kein Daemon,
+keine Spuren auf dem Host (AGENTS.md).
+
+    akmesh sshd [-d] [-p PORT] [-h HOSTKEY] [-o OPTION]...
+
+- Anmeldung nur per Schluessel, aus ~/.ssh/authorized_keys des angemeldeten
+  Benutzers (Pfad ueber AuthorizedKeysFile=%h/.ssh/authorized_keys aenderbar,
+  %h und %u werden ersetzt). Passwort-Auth gibt es nur, wenn sie per
+  -o PasswordAuthentication=yes ausdruecklich eingeschaltet wird; auch dann
+  antwortet der Server mit einer Absage, weil er keine Passwoerter prueft.
+- Kein Sonderfall fuer root, kein SFTP-Subsystem (Entscheidung 07.12.2026):
+  eine subsystem-Anfrage wird abgelehnt und im -d-Protokoll mit Namen genannt.
+  scp von OpenSSH braucht deshalb -O (altes Protokoll); der Client von akmesh
+  spricht es ohnehin.
+- Hostkey: -h HOSTKEY, Vorgabe /etc/ssh/ssh_host_ed25519_key. Fehlt die Datei,
+  wird einmal ein ed25519-Schluessel erzeugt, mit 0600 geschrieben und mit
+  Fingerprint auf stderr gemeldet - ein neuer Fingerprint bricht known_hosts,
+  das muss man sehen.
+- Sitzungen: exec und shell laufen ueber die Login-Shell des Benutzers
+  (/etc/passwd, Rueckfall /bin/sh); ohne pty-req sind stdin/stdout/stderr der
+  Kanal (stderr getrennt), mit pty-req gibt es ein PTY samt window-change.
+  Der Exit-Status des Kommandos geht als exit-status zurueck.
+- Umgebung: env-Anfragen werden abgelehnt, wie OpenSSH mit leerem AcceptEnv.
+
+Belegt mit scripts/test-ssh.sh (46 Pruefungen, 0 Fehler): Exit-Status 7 ueber
+den eigenen Client und 3 ueber OpenSSH, stdin-Durchreichung, PTY (/dev/pts),
+fremder Schluessel wird mit 255 abgewiesen, scp ohne -O scheitert mit 255,
+mit -O kommt die Datei an.

@@ -187,7 +187,7 @@ func TestTheDownloadCutHolds(t *testing.T) {
 	for _, denied := range []string{
 		"apk", "apkbuild", "apkguard", "apkreport", // install
 		"passwd", "su", "adduser", "deluser", "mkpasswd", // accounts
-		"mount", "mountwin", "umount", "mknod", "losetup", "blkid", "ip", "dhclient", // privileged
+		"mount", "mountwin", "sshd", "umount", "mknod", "losetup", "blkid", "ip", "dhclient", // privileged
 		"curl", "wget", "ping", "netstat", // fetch
 		"ssh", "scp", "httpd", "netcat", "sendmail", // remote
 		"any2md", "pdf2md", "md2pdf", "docx2md", "epub2md", // docs

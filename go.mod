@@ -6,6 +6,7 @@ require (
 	git.site.quack-lab.dev/dave/gripgrep v0.17.3
 	github.com/benhoyt/goawk v1.31.0
 	github.com/bluekeyes/go-gitdiff v0.9.0
+	github.com/creack/pty v1.1.24
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-regexp/pcre2 v0.1.0
 	github.com/gurucoyote/kuhl v0.0.0

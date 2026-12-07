@@ -261,10 +261,12 @@ pruefen laesst. Ein abgesetzter Server muss beendbar bleiben, sonst haelt er
 seinen Port - die Batterie prueft das jetzt (httpd-detach-stopped,
 tls-httpd-stopped).
 
-sshd bauen wir bewusst nicht (Entscheidung 19.11.2026, acmesh-7qk): ein
-SSH-Server in einem Harness-Binary ist ein Fernzugang, den kein Agent braucht,
-und er braechte Authentifizierung, Schluesselverwaltung und eine eigene
-Absicherung mit. Wir liefern die Client-Seite (ssh, scp).
+sshd: bis 03.12.2026 bewusst nicht gebaut (Entscheidung 19.11.2026,
+acmesh-7qk - ein SSH-Server ist ein Fernzugang, den kein Agent braucht). Am
+06.12.2026 umgedreht, weil eine Shell im akmesh-Container ohne NetBird-SSH
+erreichbar sein soll, und am 07.12.2026 gebaut (acmesh-ws19): eigener Server
+auf x/crypto/ssh, Linux-only, nur Schluessel-Auth, ohne SFTP und ohne
+root-Sonderfall. Begruendung und Schalter in docs/ssh.md.
 
 ## Policy
 

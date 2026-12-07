@@ -184,6 +184,7 @@ var groups = map[string]string{
 	"mknod":     System,
 	"mount":     System,
 	"mountwin":  System,
+	"sshd":      System,
 	"narwal":    Containers,
 	"policy":    System,
 	"printenv":  System,

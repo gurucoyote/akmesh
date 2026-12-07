@@ -9632,3 +9632,40 @@ Gemessen auf diesem Rechner (WSL, akmesh als root):
 mountwin liest /proc/self/mounts und laesst bereits gemountete Punkte aus, statt
 ein EBUSY zu provozieren. Es ist Linux-only wie mount (OURS_ALL nur fuer
 GOOS=linux), Gruppe System, Faehigkeit privileged.
+
+### sshd gegen OpenSSH 10.0p2 (acmesh-ws19, 07.12.2026)
+
+Gemessen auf diesem Rechner mit /usr/bin/ssh (OpenSSH_10.0p2) und akmesh ssh
+gegen `akmesh sshd -p 2299 -h <tmp>/hostkey -d`:
+
+- `ssh ... 'printf hi; exit 7'` -> "hi", Status 7; `akmesh ssh ... 'printf ak;
+  exit 3'` -> "ak", Status 3. Ein Rohr `echo x | ssh ... 'cat'` kommt an.
+- `ssh -tt ... 'stty size; tty'` gibt /dev/pts/8; ein PTY mit ausdruecklicher
+  Groesse 24x80 liefert "24 80" (Go-Test TestPTYAndWindowSize).
+- Fremder Schluessel: "Permission denied (publickey)", Status 255; im -d-Log
+  steht "refused ssh-ed25519 key SHA256:... for root" mit Fingerprint.
+- sftp: "subsystem request failed on channel 0", scp ohne -O endet mit 255;
+  `scp -O` legt die Datei an (altes scp-Protokoll, der Server laeuft
+  "scp -t <ziel>").
+- -h ist die Hostkey-Datei wie bei OpenSSH, --help die Hilfe; das war zuerst
+  falsch herum und der Server startete nicht (der Fehler kam als usage-Zeile).
+- Ohne -d schweigt der Server; mit -d nennt er Adresse, Anmeldung, Kommando,
+  abgelehntes Subsystem.
+
+Bewusste Abweichungen: kein SFTP (Entscheidung Martin 07.12.2026), kein
+Sonderfall fuer root, Passwort-Auth standardmaessig aus, und der Windows-Build
+enthaelt sshd nicht (kein PTY ohne ConPTY).
+
+Beleg: scripts/test-ssh.sh um 12 Pruefungen erweitert (46 gesamt, 0 Fehler);
+Go-Tests TestExecKeepsExitStatus, TestStderrSeparate, TestUnknownKeyRefused,
+TestPTYAndWindowSize, TestSubsystemRefused, TestHostKeyGeneratedOnce,
+TestOptionErrors.
+
+### README-Befehlstabelle nachgezaehlt (07.12.2026)
+
+Anlass: mountwin und sshd kamen dazu, die Tabelle nannte 152 Befehle. Gezaehlt
+aus der Liste des Binaries selbst (`./akmesh --nonexistent` gibt die Gruppen
+aus; Zaehlung je Gruppe per Skript): Documents 14, Files and text 66,
+System 47, Services 7, Network 11, Shell 2, Other 1, Containers 1 - zusammen
+149 im Linux-Vollbau. Die Tabelle nennt jetzt diese Zahlen, mountwin und sshd
+stehen bei System (Linux-only, wie mount).

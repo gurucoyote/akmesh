@@ -127,10 +127,10 @@ den Schnitt):
   Ops der Referenzliste ab; psow ohne Argument, size_limit und lock_timeout
   weichen ab, weil die Go-Dateischicht sie nicht führt (docs/measurements.md).
 - .clone (acmesh-zsqq): gebaut, über ATTACH und Kopie je Tabelle; die
-  Bibliothek exportiert kein sqlite3_backup_init. .dbtotxt bleibt offen: die
-  Referenz 3.50.2 hat keine sqlite_dbpage und druckt nur Kopfzeile und Fehler,
-  unsere Engine hat sie - es gibt also keinen gemessenen Sollwert
-  (docs/measurements.md).
+  Bibliothek exportiert kein sqlite3_backup_init. .dbtotxt ebenfalls gebaut,
+  Format aus shell.c 3.50.2 und gemessen gegen eine eigens mit
+  -DSQLITE_ENABLE_DBPAGE_VTAB gebaute Referenz (docs/measurements.md). Eine
+  verbundene :memory:-Datenbank dumpt akmesh, die Referenz bricht dort ab.
 - .intck und .lint (acmesh-399f): gebaut, SQL-Diagnose ohne C-Aufruf. .lint
   kennt fkey-indexes und schlägt nur Indizes vor, die den Schlüssel wirklich
   decken; .intck zählt seine eigenen Zeilen, die Schrittzahl der Referenz ist

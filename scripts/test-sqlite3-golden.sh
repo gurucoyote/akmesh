@@ -86,10 +86,17 @@ run_case() {
 		"$work/.err" >"$work/.err.norm"
 
 	# The engine version differs by design (3.54.1 against 3.50.2); the
-	# version line is normalised on both sides, as documented.
+	# version line is normalised on both sides, as documented. The same goes
+	# for the SQLITE_VERSION_NUMBER that every write stamps into page 1 at
+	# offset 96: it is the engine's number, not data, and .dbtotxt prints it
+	# as hex.
 	vsed='s/^3\.[0-9][0-9.]* [0-9][0-9-]* [0-9:]* [0-9a-f]* \(64-bit\)$/<version>/'
-	sed -E "$vsed" "$dir/out" >"$work/.out.exp"
-	sed -E "$vsed" "$work/.out.norm" >"$work/.out.norm2"
+	# A write stamps the engine's SQLITE_VERSION_NUMBER into page 1 at
+	# offset 96; .dbtotxt prints it as hex. It is the engine, not data, so
+	# the first four byte pairs of that line are folded on both sides.
+	vnumbersed='s/^(\| +96:) .. .. .. ../\1 <engine-version>/'
+	sed -E -e "$vsed" -e "$vnumbersed" "$dir/out" >"$work/.out.exp"
+	sed -E -e "$vsed" -e "$vnumbersed" "$work/.out.norm" >"$work/.out.norm2"
 	sed -E "$vsed" "$dir/err" >"$work/.err.exp"
 	sed -E "$vsed" "$work/.err.norm" >"$work/.err.norm2"
 	mv "$work/.out.norm2" "$work/.out.norm"

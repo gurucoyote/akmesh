@@ -9300,15 +9300,15 @@ per diff gegen die Referenz Zeile für Zeile gleich.
   danach Index, View und Trigger - so feuert kein Trigger auf den kopierten
   Zeilen.
 
-.dbtotxt (nicht gebaut, nicht messbar):
+.dbtotxt (Stand 07.12.2026 gebaut, siehe eigenen Abschnitt weiter unten):
 - Die Referenz /usr/bin/sqlite3 3.50.2 hat die Tabellenwertfunktion
   sqlite_dbpage nicht und antwortet: `| size 16384 pagesize 4096 filename
   unk.db` und `ERROR: no such table: sqlite_dbpage`, rc 1.
 - Unsere Engine hat sqlite_dbpage (SELECT count(*) FROM sqlite_dbpage -> 4).
   Damit gäbe es keinen Vergleichswert: entweder wir drucken wie die kaputte
   Referenz (also nichts) oder wir erfinden ein Format, das niemand gemessen hat.
-  Deshalb bleibt .dbtotxt offen, bis eine Referenz mit DBPAGE_VTAB zur Verfügung
-  steht.
+  Inzwischen ist eine Referenz mit DBPAGE_VTAB gebaut; .dbtotxt ist gebaut und
+  byte-gleich belegt (eigener Abschnitt am Ende).
 
 Beleg: Go-Tests TestCloneCopiesSchemaAndRows und TestCloneUsage grün; Golden 66
 Fälle, 0 Fehler auf Linux und Windows.
@@ -9568,3 +9568,46 @@ Engine, nicht aus der Shell; akmesh zeigt ihn unveraendert (dieselbe Linie wie
 bei den .limit-Konstanten: Abweichung benennen statt Zahl oder Text erfinden).
 Golden-Fall 072 traegt deshalb den akmesh-Text und ist als Eigenbeleg
 kommentiert, nicht als Referenzbeleg.
+
+### sqlite3: .dbtotxt gegen eine Referenz mit DBPAGE_VTAB (acmesh-zsqq, 07.12.2026)
+
+Die Verteiler-Referenz 3.50.2 hat sqlite_dbpage nicht. Fuer die Messung wurde
+die Amalgamation 3.50.2 von sqlite.org gebaut (2025-06-28, dieselbe ID wie
+/usr/bin/sqlite3):
+
+    curl -sO https://sqlite.org/2025/sqlite-amalgamation-3500200.zip
+    unzip sqlite-amalgamation-3500200.zip
+    cd sqlite-amalgamation-3500200
+    gcc -O1 -DSQLITE_ENABLE_DBPAGE_VTAB -DSQLITE_ENABLE_DBSTAT_VTAB \
+        -DSQLITE_ENABLE_BYTECODE_VTAB -o sqlite3ref shell.c sqlite3.c \
+        -lm -lpthread -ldl
+
+Das Format steht in shell.c (shell_dbtotxt_command) und wurde nachgebaut:
+Kopfzeile "| size N pagesize P filename NAME"; je Seite "| page N offset O"
+erst vor der ersten nicht-leeren Zeile; je 16 Bytes "|  <offset>:" mit 16
+Hexpaaren, drei Leerzeichen und den 16 sichtbaren Zeichen (Space bis Tilde
+ausser { } " und \, sonst Punkt); am Ende "| end NAME". Leere 16-Byte-Zeilen
+entfallen. Der Name kommt aus PRAGMA databases (Spalte 3, Basename); diese
+Engine antwortet darauf ohne Zeilen, deshalb steht dort wie bei der Referenz
+"unk.db". page_size und page_count kommen aus den Pragmas; page_count unter 1
+endet still mit rc 1.
+
+Verglichen (byte-gleich in stdout, stderr und rc): einfache Tabelle, zwei
+Seiten, 500 Zeilen mit Blobs, page_size 1024, page_size 512 mit { } " \ ~ im
+Text, 9-KB-Blob, WAL-Datenbank, leere Datei (rc 1, keine Meldung).
+
+Gemessene Abweichung: eine verbundene :memory:-Datenbank dumpt akmesh
+vollstaendig, die Referenz bricht mit "ERROR: out of memory" ab, weil ihre
+sqlite_dbpage auf der Speicher-Datenbank nicht arbeitet. akmesh behaelt das
+nuetzlichere Verhalten; fuer eine leere :memory:-Datenbank gibt auch akmesh rc 1
+zurueck (ohne Meldung).
+
+Belege: Golden-Faelle 117 bis 120, aufgenommen mit SQLITE_DBPAGE=<Referenzbau>
+(SQLITE_DBPAGE ungesetzt laesst make-golden.sh sie unangetastet). Die Faelle
+legen ihre Datenbank selbst an (fresh.db, fresh2.db, fresh3.db, zero.db), damit
+der Dump nicht vom Golden-Fixture abhaengt; die SQLITE_VERSION_NUMBER, die jeder
+Schreibvorgang in Seite 1 bei Offset 96 stempelt, falten make-golden.sh und die
+Batterie auf beiden Seiten zu "<engine-version>", wie schon die Versionszeile.
+Go-Tests
+TestDbToTextBasicShape, TestDbToTextVisibleCharacters, TestDbToTextEmptyFile,
+TestDbToTextEmptyMemory, TestDbToTextMemoryWithTable.

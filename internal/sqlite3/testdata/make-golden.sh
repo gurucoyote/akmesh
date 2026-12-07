@@ -36,23 +36,42 @@ cp "$here/import.csv" "$work/import.csv"
 rm -rf "$out"
 mkdir -p "$out"
 
-# run NAME CMDLINE...
+# .dbtotxt needs a reference built with -DSQLITE_ENABLE_DBPAGE_VTAB, which the
+# distribution's sqlite3 lacks. Record those cases with SQLITE_DBPAGE pointing
+# at such a build (the gcc line is in docs/measurements.md); without it the
+# cases are left untouched instead of being recorded from a failing shell.
+run_dbpage() {
+  name=$1
+  shift
+  if [ -z "${SQLITE_DBPAGE:-}" ]; then
+    printf 'skipped %s: SQLITE_DBPAGE not set\n' "$name"
+    return 0
+  fi
+  run_with "$SQLITE_DBPAGE" "$name" "$*"
+}
+
 # CMDLINE is a shell snippet run inside the work directory with "$DB" pointing
 # at a fresh copy of the fixture. The snippet is written to cmd verbatim, so a
 # failure can be reproduced by hand.
-run() {
-  name=$1
-  shift
-  snippet=$*
+run_with() {
+  shell=$1
+  name=$2
+  snippet=$3
   dir=$out/$name
   mkdir -p "$dir"
   printf '%s\n' "$snippet" >"$dir/cmd"
   cp "$work/fixture.db" "$work/db.sqlite"
   set +e
-  ( cd "$work" && DB=$work/db.sqlite && eval "$snippet" ) >"$dir/out" 2>"$dir/err"
+  ( cd "$work" && SQLITE=$shell DB=$work/db.sqlite && eval "$snippet" ) >"$dir/out" 2>"$dir/err"
   code=$?
   set -e
   printf '%s\n' "$code" >"$dir/code"
+}
+
+run() {
+  name=$1
+  shift
+  run_with "$SQLITE" "$name" "$*"
 }
 
 # Output modes.
@@ -223,6 +242,14 @@ run 114-show-ascii 'printf ".mode ascii\n.show\n" | $SQLITE "$DB"'
 run 115-show-width 'printf ".width 5 7\n.show\n" | $SQLITE "$DB"'
 run 116-show-flag-column '$SQLITE -column "$DB" ".show"'
 
+
+# .dbtotxt: header, page labels before the first non-zero line, hex lines with
+# the visible characters, and "| end NAME" (shell.c, 3.50.2).
+run_dbpage 117-dbtotxt-basic '$SQLITE fresh.db "CREATE TABLE d(a); INSERT INTO d VALUES(1); VACUUM;"; printf ".dbtotxt\n" | $SQLITE fresh.db'
+run_dbpage 118-dbtotxt-twopages '$SQLITE fresh2.db "CREATE TABLE big(a); INSERT INTO big VALUES(hex(zeroblob(2100))); VACUUM;"; printf ".dbtotxt\n" | $SQLITE fresh2.db'
+run_dbpage 119-dbtotxt-page512 '$SQLITE fresh3.db "PRAGMA page_size=512; VACUUM; CREATE TABLE v(a); INSERT INTO v VALUES(char(123,125,34,92,126)); VACUUM;"; printf ".dbtotxt\n" | $SQLITE fresh3.db'
+run_dbpage 120-dbtotxt-empty ': >zero.db; printf ".dbtotxt\n" | $SQLITE zero.db'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages
@@ -232,4 +259,7 @@ for f in $(find "$out" -type f); do
   sed -i "s|$work|<work>|g" "$f"
   # .timer prints wall-clock numbers that differ on every run.
   sed -i -E 's/Run Time: real [0-9.]+ user [0-9.]+ sys [0-9.]+/Run Time: <timer>/' "$f"
+  # Page 1 carries the writer's SQLITE_VERSION_NUMBER at offset 96; fold it,
+  # as the harness does, so a dump does not depend on the engine version.
+  sed -i -E 's/^(\| +96:) .. .. .. ../\1 <engine-version>/' "$f"
 done

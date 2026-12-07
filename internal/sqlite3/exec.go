@@ -13,7 +13,7 @@ import (
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".parameter, .auth, .backup, .bail, .changes, .clone, .crlf, .databases, .dbconfig, .dump, .echo, .eqp, .exit, .explain, .filectrl, .fullschema, .headers, .help, .import, .indexes, .intck, .limit, .lint, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .trace, .version, .width"
+const supportedDots = ".parameter, .auth, .backup, .bail, .changes, .clone, .crlf, .databases, .dbconfig, .dbtotxt, .dump, .echo, .eqp, .exit, .explain, .filectrl, .fullschema, .headers, .help, .import, .indexes, .intck, .limit, .lint, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .trace, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -452,6 +452,8 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		return p.dotLint(args, stderr), false
 	case "clone":
 		return p.dotClone(args, stderr), false
+	case "dbtotxt":
+		return p.dotDbToText(stderr), false
 	case "databases":
 		return p.dotDatabases(stderr), false
 	case "dbconfig":

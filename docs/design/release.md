@@ -59,6 +59,19 @@ published from it. 0.2 is the first number a download is allowed to carry
 (decision Martin, 07.12.2026). Everything before it is history in
 `progress.txt` and `docs/measurements.md`.
 
+## Publishing when a tag push is missed
+
+A moved tag does not reliably start the workflow, and a failed run leaves a tag
+that never published. `release.yaml` therefore has a manual entry as well:
+`gh workflow run release -f version=v0.2.0` publishes the tag by name, with the
+same checks and the same artifacts. Use it instead of inventing a number to get
+a push event.
+
+The workflow runs every check on every cut, and it starts the binaries it
+packaged: linux directly, arm64 through qemu (`docker/setup-qemu-action`), and
+Windows through wine. A binary that cannot be started on the runner is a failed
+check, not a skip.
+
 ## When the number is not enough
 
 Two builds of the same tag must be identical in what they can do but need not be

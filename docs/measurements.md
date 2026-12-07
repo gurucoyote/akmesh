@@ -9761,3 +9761,31 @@ importieren); die Split-Binaries laufen ueber internal/multicall und bekommen
 build-bb.sh weiter. Neue Batterie-Pruefungen: version-flag-status,
 version-flag-shape, version-short-agrees, version-leaves-command-alone (599
 Pruefungen Linux, vorher 595).
+
+### Release-Workflow: fremde Binaries ausfuehren (acmesh-eqs0, 07.12.2026)
+
+Erster echter Lauf von release.yaml (Tag v0.2.0) zeigte zwei Fehler, die vorher
+nie auffielen, weil es noch kein Release gab:
+
+    net on linux-arm64: 18 checks, 17 failures  (18 von 18 Befehlen "fehlen")
+    core on windows-amd64: 61 checks, 60 failures
+
+Ursache: test-tiers.sh startete das zu pruefende Binary direkt; ein arm64-ELF und
+ein PE32+ laufen auf dem x86_64-Linux-Runner nicht, jede Probe war leer und wurde
+als "Befehl fehlt" gelesen.
+
+Behoben in scripts/test-tiers.sh: eine Probe (__tiers_probe__) entscheidet, ob
+das Binary hier startet; wenn nicht, laeuft ein .exe ueber wine (WINEDEBUG=-all,
+CR aus der Antwort geschnitten), ein fremdes ELF ueber qemu. Laesst sich beides
+nicht starten, bricht die Pruefung mit einer klaren Zeile ab statt 60 Fehlschläge
+zu melden. Im Workflow: docker/setup-qemu-action@v3 fuer linux-arm64,
+apt-get install wine fuer windows-amd64.
+
+Lokal nach dem Fix: ./scripts/test-tiers.sh --profile core ./akmesh-profile-core.exe
+-> 61/0; --profile full ./akmesh -> 12/0; --profile core ./akmesh-profile-core
+-> 61/0.
+
+Zweiter Befund: ein verschobener Tag startet den Workflow nicht erneut
+(force-push von v0.2.0 auf den neuen Commit 2c02a32 erzeugte keinen Lauf).
+Deshalb hat release.yaml jetzt workflow_dispatch mit Eingabe version; der Lauf
+um 20:23 wurde per gh workflow run release -f version=v0.2.0 gestartet.

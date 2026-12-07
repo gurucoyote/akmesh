@@ -1,7 +1,7 @@
 # Ein eigenes apk-Repository
 
 > **Stand 07.12.2026: entschieden, noch nicht gebaut.**
-> Ort: GitHub Pages in einem eigenen Repo `gurucoyote/apk`. Zuschnitt: Module,
+> Ort: GitHub Pages in einem eigenen Repo `gurucoyote/akmesh-apk`. Zuschnitt: Module,
 > nicht ein einziges Paket. Aufgenommen werden akmesh samt Schnitten und die
 > Schwesterprojekte kuhl, narwal, suntoad und remu.
 > Der Erzeuger ist fertig (apkbuild, in der Batterie geprüft); es fehlen
@@ -30,7 +30,7 @@ Geschwister.
 
 ## 2. Ablage und Adresse
 
-GitHub Pages aus dem Repo `gurucoyote/apk`, Branch `gh-pages`:
+GitHub Pages aus dem Repo `gurucoyote/akmesh-apk`, Branch `gh-pages`:
 
     <pages>/linux/x86_64/APKINDEX.tar.gz
     <pages>/linux/x86_64/akmesh-0.2.0-r0.apk
@@ -40,8 +40,8 @@ GitHub Pages aus dem Repo `gurucoyote/apk`, Branch `gh-pages`:
 Die Zeilen in `etc/apk/repositories` sind plattformweise und ohne Arch; der
 Client hängt die Arch an:
 
-    https://gurucoyote.github.io/apk/linux
-    https://gurucoyote.github.io/apk/windows
+    https://gurucoyote.github.io/akmesh-apk/linux
+    https://gurucoyote.github.io/akmesh-apk/windows
 
 Getrennt nach Betriebssystem statt über `arch = windows-amd64`, weil der
 Windows-Client `x86_64` meldet wie der Linux-Client. Zwei Ordner trennen sauber,
@@ -60,7 +60,7 @@ demselben Repo; `akmesh` hat keine.
 ## 4. Signaturen und Schlüssel
 
 Eine Ebene, nicht zwei: Paket und Index werden von demselben Schlüssel signiert.
-Der private Teil liegt ausschließlich als Repository-Secret in `gurucoyote/apk`;
+Der private Teil liegt ausschließlich als Repository-Secret in `gurucoyote/akmesh-apk`;
 der öffentliche Teil liegt im Repo (`keys/akmesh.rsa.pub`), im Bündel unter
 `etc/apk/keys/` und im Aggregator-Checkout. Ein 2048-Bit-RSA genügt
 (PKCS1v15, SHA-1 oder SHA-256).
@@ -75,7 +75,7 @@ Index veröffentlicht, auch nicht kurz.
 
 ## 5. Wie gebaut wird
 
-Ein Aggregator statt fünf Schreibrechten: `gurucoyote/apk` holt die
+Ein Aggregator statt fünf Schreibrechten: `gurucoyote/akmesh-apk` holt die
 veröffentlichten Release-Artefakte der Projekte und baut daraus Pakete. Die
 Quell-Repos brauchen dafür kein Secret und kein Push-Recht.
 

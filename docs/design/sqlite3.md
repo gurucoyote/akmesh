@@ -64,7 +64,11 @@ Aus der Messung übernommene Details, die die Umsetzung treffen muss:
 - .mode csv schreibt CRLF am Zeilenende.
 - .dump schreibt Steuerzeichen als unistr('\u000a') und generierte Spalten mit
   einem Wert. Ein Dump aus 3.50.2 läuft in der 3.54.1-Engine.
-- .databases und .show nennen den absoluten Pfad.
+- .databases nennt den absoluten Pfad; .show die filename-Zeile so, wie die
+  Datenbank uebergeben wurde (relativ bleibt relativ). Die Moduszeile dort
+  nennt bei column/table/box/markdown die Umbrucheinstellungen, tabs meldet
+  "list", ascii seine beiden Trenner; .mode column schaltet
+  headers ein, die Schalter -column und Co. nicht (acmesh-j9yz).
 - .timer schreibt die Laufzeit nur für Statements aus stdin.
 - .dbinfo fällt aus Stufe 1: der Referenz-Build (/usr/bin/sqlite3 3.50.2)
   kennt den Befehl nicht, obwohl .help ihn listet.

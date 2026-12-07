@@ -9,4 +9,4 @@ colseparator: "|"
 rowseparator: "\n"
        stats: off
        width: 
-    filename: db.sqlite
+    filename: <work>/db.sqlite

@@ -546,6 +546,17 @@ func (p *printer) dotMode(args []string, stderr io.Writer) int {
 	}
 	p.o.mode = mode
 	applyModeDefaults(p.o)
+	// Measured against 3.50.2: the .mode command switches headers on for
+	// column mode, and the table-like modes start at a wrap of 60. The
+	// command line flags -column and friends do neither (.show shows 0 and
+	// headers off there).
+	if mode == "column" {
+		p.o.headers = true
+	}
+	switch mode {
+	case "column", "table", "box", "markdown":
+		p.o.wrap = 60
+	}
 	if mode == "csv" && len(rest) == 1 {
 		// ignored, see above
 	}
@@ -555,18 +566,22 @@ func (p *printer) dotMode(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// applyModeDefaults resets the separators the way each mode expects them. The
-// C shell switches csv to CRLF; the -csv flag keeps LF (measured).
+// applyModeDefaults sets the separators a mode brings along, measured against
+// 3.50.2: list, csv, tabs, quote and ascii switch them; the other modes leave
+// whatever is set in place (a column mode after tabs keeps the tab). The -csv
+// flag keeps LF, the .mode command takes CRLF (see parseOptions).
 func applyModeDefaults(o *options) {
 	switch o.mode {
+	case "list":
+		o.colSep, o.rowSep = "|", "\n"
 	case "csv":
 		o.colSep, o.rowSep = ",", "\r\n"
 	case "tabs":
-		o.colSep, o.rowSep = "\t", "\n"
+		o.colSep, o.rowSep = "	", "\n"
 	case "quote":
 		o.colSep, o.rowSep = ",", "\n"
-	default:
-		o.colSep, o.rowSep = "|", "\n"
+	case "ascii":
+		o.colSep, o.rowSep = "\x1f", "\x1e"
 	}
 }
 

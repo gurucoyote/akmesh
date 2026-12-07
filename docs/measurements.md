@@ -9493,3 +9493,55 @@ TestTraceAddsMissingSemicolon, TestTraceExpandedReplacesNullParameters,
 TestTraceRowPerRow, TestTraceProfileFormat, TestTraceOff,
 TestTraceUnknownOption, TestTraceMissingFile, TestTraceNoArgumentResetsMask,
 TestTraceFileTarget, TestTraceStopsAfterOpen.
+
+### sqlite3: .show und die Moduszeile gegen die Referenz (acmesh-j9yz, 07.12.2026)
+
+Referenz /usr/bin/sqlite3 3.50.2. Verglichen wurde `.show` nach jedem der
+dreizehn Modi, nach jedem gleichnamigen Kommandozeilenschalter, nach .width
+(positiv, negativ, mehrere), nach .separator mit Steuerzeichen, und die
+Ausgabedaten nach Moduswechseln. Felder echo, eqp, explain, headers, mode,
+nullvalue, output, colseparator, rowseparator, stats, width, filename in
+dieser Reihenfolge, je Feld ein Leerzeichen nach dem Doppelpunkt.
+
+Gemessene Regeln:
+- Die Moduszeile nennt bei column, table, box und markdown die Umbruch-
+  einstellungen: `column --wrap 60 --wordwrap off --noquote`. Das Kommando
+  .mode setzt wrap 60; die Schalter -column, -table, -box, -markdown lassen
+  wrap 0 stehen (`.show` zeigt `--wrap 0`). Unser .mode nimmt --wrap und
+  --wordwrap nicht an; die Zeile zeigt deshalb immer die Vorgaben 60/off.
+- .mode column schaltet headers ein, und das bleibt ueber spaetere Modi
+  erhalten. Der Schalter -column tut das nicht (headers off).
+- tabs ist im C-Shell der Listenmodus mit Tabulator: `.show` meldet
+  `mode: list` und `colseparator: "\t"`. Der Schalter -tabs ebenso.
+- .mode ascii setzt colseparator "\037" und rowseparator "\036" (die
+  ASCII-Formatierung selbst haengt nicht daran).
+- Die Trenner folgen nur bei list, csv, tabs, quote und ascii dem Modus; die
+  uebrigen Modi lassen sie stehen (gemessen: .mode tabs, dann .mode column
+  behaelt den Tabulator; .mode csv, dann .mode insert behaelt "," und CRLF).
+  Die Datenausgabe folgt dem (geprueft mit .mode csv/.mode insert und
+  .mode tabs/.mode column).
+- Die width-Zeile schreibt nach jeder Breite ein Leerzeichen, auch nach der
+  letzten: `width: 5 7 `. Ohne Breiten bleibt es bei `width: `.
+- Werte in Anfuehrungszeichen werden wie in output_quoted_string geschrieben:
+  \t \n \r \f als Buchstabe, \\ und \" maskiert, alle anderen Steuerzeichen
+  dreistellig oktal ("\001", "\013", "\033", "\177").
+
+Belege: sechs neue Golden-Faelle 111 bis 116; Go-Tests
+TestShowModeLineForTableModes, TestShowModeLineTabs, TestShowColumnSetsHeaders,
+TestShowAsciiSeparators, TestShowWidthLineHasTrailingSpace,
+TestQuoteCStringControlCharacters. 28 Vergleichsfaelle (Modi, Schalter,
+Breiten, Trenner, Datenausgaben) byte-gleich.
+
+Offen bleibt, bewusst nicht in diesem Ticket: .mode column --wrap N und
+--wordwrap werden abgelehnt (die Zeile zeigt dann die Vorgaben), und der
+Fehlertext von .mode nennt die von akmesh unterstuetzten Modi statt der
+Referenzliste (qbox, tcl fehlen; gewollt, damit ein abgelehnter Aufruf die
+unterstuetzten Formen nennt).
+
+Nachtrag zur filename-Zeile: Sie gibt den Namen so wieder, wie er uebergeben
+wurde (relativ bleibt relativ, absolut bleibt absolut), nicht den Basenamen -
+gemessen mit `sqlite3 /tmp/j9/db.sqlite ".show"` gegen `sqlite3 db.sqlite
+".show"`. make-golden.sh uebergibt die Datenbank deshalb jetzt wie die
+Golden-Batterie als absoluten Pfad ($work/db.sqlite), damit beide Seiten
+denselben Namen sehen; die Faelle 025, 026, 091 und 111 bis 116 tragen
+<work>/db.sqlite.

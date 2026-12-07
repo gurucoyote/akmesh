@@ -338,7 +338,8 @@ func TestTablesSchemaShow(t *testing.T) {
 		t.Fatalf("databases=%q", out)
 	}
 	out, _, _ = run(t, []string{db, ".show"}, "")
-	if !strings.Contains(out, "filename: d.db") || !strings.Contains(out, "colseparator: \"|\"") {
+	// The reference prints the name as given, not its base (measured).
+	if !strings.Contains(out, "filename: "+db) || !strings.Contains(out, "colseparator: \"|\"") {
 		t.Fatalf("show=%q", out)
 	}
 }

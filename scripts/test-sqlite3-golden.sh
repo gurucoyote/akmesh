@@ -70,10 +70,19 @@ run_case() {
 	awk 'BEGIN { for (i = 1; i < 32; i++) if (i != 9 && i != 10 && i != 13) c[sprintf("%c", i)] = sprintf("^%c", i + 64); c[sprintf("%c", 127)] = "^?" }
 	     { out = ""; for (j = 1; j <= length($0); j++) { ch = substr($0, j, 1); out = out (ch in c ? c[ch] : ch) } print out }' \
 		"$work/.out" >"$work/.out.caret"
-	sed -e "s|$work|<work>|g" -e "s|$winbase|C:/Windows/Temp|g" \
+	# The database is passed by absolute path; the recorded cases hold
+	# <work> for it on both targets. On Windows the per-case directory is
+	# folded first, so "C:/Windows/Temp/<random>/<case>/db.sqlite" becomes
+	# <work>/db.sqlite as well.
+	if [ -n "$winbase" ]; then
+		NORM_FIRST="s|$winbase/$name|<work>|g"
+	else
+		NORM_FIRST="s|$work|<work>|g"
+	fi
+	sed -e "$NORM_FIRST" -e "s|$work|<work>|g" -e "s|$winbase|C:/Windows/Temp|g" \
 		-e 's|Run Time: real [0-9.]* user [0-9.]* sys [0-9.]*|Run Time: <timer>|' \
 		"$work/.out.caret" >"$work/.out.norm"
-	sed -e "s|$work|<work>|g" -e "s|$winbase|C:/Windows/Temp|g" \
+	sed -e "$NORM_FIRST" -e "s|$work|<work>|g" -e "s|$winbase|C:/Windows/Temp|g" \
 		"$work/.err" >"$work/.err.norm"
 
 	# The engine version differs by design (3.54.1 against 3.50.2); the

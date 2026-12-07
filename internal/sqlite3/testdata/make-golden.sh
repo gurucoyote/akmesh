@@ -49,7 +49,7 @@ run() {
   printf '%s\n' "$snippet" >"$dir/cmd"
   cp "$work/fixture.db" "$work/db.sqlite"
   set +e
-  ( cd "$work" && DB=db.sqlite && eval "$snippet" ) >"$dir/out" 2>"$dir/err"
+  ( cd "$work" && DB=$work/db.sqlite && eval "$snippet" ) >"$dir/out" 2>"$dir/err"
   code=$?
   set -e
   printf '%s\n' "$code" >"$dir/code"
@@ -206,6 +206,17 @@ run 107-trace-bad-option 'printf ".trace stdout --nope\n" | $SQLITE "$DB"'
 run 108-trace-trigger 'printf ".trace stdout\nCREATE TABLE tr_t(a);\nCREATE TABLE tr_log(x);\nCREATE TRIGGER tr_g AFTER INSERT ON tr_t BEGIN INSERT INTO tr_log VALUES(new.a); END;\nINSERT INTO tr_t VALUES(7);\n" | $SQLITE "$DB"'
 run 109-trace-close 'printf ".trace stdout --close\nSELECT 1;\n" | $SQLITE "$DB"'
 run 110-trace-file 'printf ".trace tr.log\nSELECT 5;\n" | $SQLITE "$DB"; cat tr.log'
+
+# .show: the mode line names the wrapping settings for the table-like modes,
+# the .mode command sets headers on for column and a wrap of 60, the flags do
+# neither, tabs reports as list, ascii brings its two separators and width
+# values carry a trailing space.
+run 111-show-column 'printf ".mode column\n.show\n" | $SQLITE "$DB"'
+run 112-show-table 'printf ".mode table\n.show\n" | $SQLITE "$DB"'
+run 113-show-tabs 'printf ".mode tabs\n.show\n" | $SQLITE "$DB"'
+run 114-show-ascii 'printf ".mode ascii\n.show\n" | $SQLITE "$DB"'
+run 115-show-width 'printf ".width 5 7\n.show\n" | $SQLITE "$DB"'
+run 116-show-flag-column '$SQLITE -column "$DB" ".show"'
 
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 

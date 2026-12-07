@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -250,7 +249,7 @@ func (p *printer) dotShow() int {
 	}
 	fmt.Fprintf(p.w, "%12s: %s\n", "explain", explain)
 	fmt.Fprintf(p.w, "%12s: %s\n", "headers", onoff(p.o.headers))
-	fmt.Fprintf(p.w, "%12s: %s\n", "mode", p.o.mode)
+	fmt.Fprintf(p.w, "%12s: %s\n", "mode", p.modeLine())
 	fmt.Fprintf(p.w, "%12s: %s\n", "nullvalue", quoteCString(p.o.nullValue))
 	fmt.Fprintf(p.w, "%12s: %s\n", "output", output)
 	fmt.Fprintf(p.w, "%12s: %s\n", "colseparator", quoteCString(p.o.colSep))
@@ -260,9 +259,32 @@ func (p *printer) dotShow() int {
 	for i, w := range p.o.widthSpec {
 		widths[i] = strconv.Itoa(w)
 	}
-	fmt.Fprintf(p.w, "%12s: %s\n", "width", strings.Join(widths, " "))
-	fmt.Fprintf(p.w, "%12s: %s\n", "filename", filepath.Base(p.o.dbName))
+	width := strings.Join(widths, " ")
+	if width != "" {
+		// The reference writes a space after every width, including the
+		// last one (measured).
+		width += " "
+	}
+	fmt.Fprintf(p.w, "%12s: %s\n", "width", width)
+	fmt.Fprintf(p.w, "%12s: %s\n", "filename", p.o.dbName)
 	return 0
+}
+
+// modeLine is the value .show prints for the mode. Measured against 3.50.2:
+// tabs is the list mode with a tab separator, and the four table-like modes
+// name their wrapping settings; the command line flags leave a wrap of 0.
+func (p *printer) modeLine() string {
+	switch p.o.mode {
+	case "tabs":
+		return "list"
+	case "column", "table", "box", "markdown":
+		wordwrap := "off"
+		if p.o.wordwrap {
+			wordwrap = "on"
+		}
+		return fmt.Sprintf("%s --wrap %d --wordwrap %s --noquote", p.o.mode, p.o.wrap, wordwrap)
+	}
+	return p.o.mode
 }
 
 // dotRead implements .read FILE.
@@ -289,8 +311,10 @@ func sqlQuoteIdent(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-// quoteCString prints a setting the way .show does: in double quotes with
-// control characters escaped.
+// quoteCString quotes a string the way the reference's output_quoted_string
+// does (measured against 3.50.2): backslash and quote are escaped, tab,
+// newline, carriage return and form feed get their letter, every other
+// control character becomes a three-digit octal escape ("\001", "\177").
 func quoteCString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -302,11 +326,17 @@ func quoteCString(s string) string {
 			b.WriteString(`\t`)
 		case '\r':
 			b.WriteString(`\r`)
+		case '\f':
+			b.WriteString(`\f`)
 		case '\\':
 			b.WriteString(`\\`)
 		case '"':
 			b.WriteString(`\"`)
 		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\%03o`, r)
+				continue
+			}
 			b.WriteRune(r)
 		}
 	}

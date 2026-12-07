@@ -37,8 +37,13 @@ type options struct {
 	explain string
 	// auth is ".auth ON": the authorizer callback is installed on this
 	// connection and prints one line per decision.
-	auth   bool
-	params map[string]string
+	auth bool
+	// wrap and wordwrap are the table-like modes' line-wrapping settings that
+	// .show reports. The .mode command sets a wrap of 60, the command line
+	// flags leave 0; the settings are not applied to the rendered widths.
+	wrap     int
+	wordwrap bool
+	params   map[string]string
 }
 
 func defaultOptions() *options {

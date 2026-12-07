@@ -187,6 +187,14 @@ wie mount: er startet Prozesse unter einem Benutzerkonto, und fuer Windows gaebe
 es kein PTY. Er laeuft im Vordergrund unter dem, was ihn startet; kein Daemon,
 keine Spuren auf dem Host (AGENTS.md).
 
+Kein Windows-sshd (Entscheidung Martin 07.12.2026): geprueft wurde, ob ein
+Projekt das schon loest (remu) - dort ist ConPTY nur geplant
+(planning/windows-port.md), nicht gebaut; gebraucht wuerde eine Bibliothek wie
+github.com/aymanbagabas/go-pty, weil Go selbst kein PseudoConsole-Attribut
+kennt. Das bleibt draussen: Windows bekommt weiterhin nur die Client-Seite
+(ssh, scp), und ein Windows-Server waere ohne Landlock ohnehin ein offenes
+Fenster.
+
     akmesh sshd [-d] [-p PORT] [-h HOSTKEY] [-o OPTION]...
 
 - Anmeldung nur per Schluessel, aus ~/.ssh/authorized_keys des angemeldeten

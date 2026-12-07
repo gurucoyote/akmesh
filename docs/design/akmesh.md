@@ -266,7 +266,9 @@ acmesh-7qk - ein SSH-Server ist ein Fernzugang, den kein Agent braucht). Am
 06.12.2026 umgedreht, weil eine Shell im akmesh-Container ohne NetBird-SSH
 erreichbar sein soll, und am 07.12.2026 gebaut (acmesh-ws19): eigener Server
 auf x/crypto/ssh, Linux-only, nur Schluessel-Auth, ohne SFTP und ohne
-root-Sonderfall. Begruendung und Schalter in docs/ssh.md.
+root-Sonderfall. Windows bleibt ohne Server (Entscheidung Martin 07.12.2026:
+ConPTY waere eigener Win32-Code, ohne Landlock bliebe der Agent dort ungezaehmt).
+Begruendung und Schalter in docs/ssh.md.
 
 ## Policy
 

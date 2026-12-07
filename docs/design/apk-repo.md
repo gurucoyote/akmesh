@@ -85,8 +85,15 @@ Quell-Repos brauchen dafür kein Secret und kein Push-Recht.
    die mitgelieferte SHA256SUMS prüfen.
 3. `apkbuild` aus einem gepinnten akmesh-Tag bauen und je Plattform `build` und
    `index --key` laufen lassen.
-4. Erst den ganzen neuen Baum bauen, dann in einem Commit nach `gh-pages`
-   tauschen; der alte Stand bleibt bis dahin stehen.
+4. Erst den ganzen neuen Baum bauen, dann nach `gh-pages` tauschen; der alte
+   Stand bleibt bis dahin stehen. Alte Fassungen bleiben im Repo, denn nur so
+   kann ein Client eine Nummer festnageln oder zurückgehen (`apk add name=ver`).
+   `scripts/merge-site.sh` im Repo akmesh-apk legt den neuen Baum über den
+   alten, lässt je Version genau einen `pkgrel` stehen (0.2.0-r1 ersetzt r0) und
+   baut den Index zuletzt, über alles, was übrig ist. Obergrenze sind 20
+   Fassungen je Paket und Plattform; ältere räumt der Lauf weg und sagt es.
+   Grund für die Grenze: Pages empfiehlt, unter 1 GB zu bleiben, und akmesh
+   belegt je Plattform rund 12 MB.
 
 Versionierung: `pkgver` ist der Tag ohne `v` (0.2.0), `pkgrel` ist 0 beim ersten
 Bau dieser Nummer und zählt Neubauten derselben Nummer.

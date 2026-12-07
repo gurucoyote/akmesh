@@ -9985,3 +9985,40 @@ control segment is Q1shr2EyMIX6KHCryIdVcvQ3ZEUTc=" - der Index war neu, das Pake
 kam noch aus dem Edge-Cache. Minuten spaeter ging derselbe Befehl in beiden
 Reihenfolgen durch. Als Ticket festgehalten, weil es Clients ohne Wiederholung
 trifft.
+
+### Alte Pakete bleiben, Index nach dem Zusammenlegen (07.12.2026)
+
+Der Publish-Schritt leerte die Seite und schrieb nur den frischen Baum; aeltere
+Fassungen waren damit nach jedem Lauf weg. Neu: scripts/merge-site.sh im
+akmesh-apk-Repo legt den neuen Baum ueber den alten, raeumt je Version einen
+pkgrel auf und baut den Index zuletzt. Probe mit nachgestelltem Altbestand:
+
+    site: akmesh-0.2.0-r0, narwal-0.1.0-r0     (der veroeffentlichte Stand)
+    tree: akmesh-0.3.0-r0, narwal-0.1.0-r1     (neu gebaut)
+    $ scripts/merge-site.sh site tree ./akmesh KEY
+    dropping site/linux/x86_64/narwal-0.1.0-r0.apk (same version as narwal-0.1.0-r1.apk)
+    APKINDEX.tar.gz (1065 bytes, 3 packages)
+    -> akmesh-0.2.0-r0, akmesh-0.3.0-r0, narwal-0.1.0-r1
+
+    danach akmesh-0.4.0-r0 dazu, Grenze 2:
+    pruning akmesh-0.2.0-r0.apk (kept the newest 2)
+    APKINDEX.tar.gz (1102 bytes, 4 packages)
+
+Workflow-Lauf 47936900832 danach: success, Baum unveraendert (gleiche Fassungen,
+kein Commit noetig).
+
+### Buendel: unsere apk-Zeile und der Schluessel (acmesh-l15o, 07.12.2026)
+
+scripts/make-windows-bundle.sh legt jetzt zwei Zeilen in
+root/etc/apk/repositories (winget, dann https://gurucoyote.github.io/akmesh-apk/windows)
+und kopiert packaging/keys/akmesh-apk.rsa.pub nach root/etc/apk/keys/.
+
+    $ ./akmesh-portable/bin/akmesh apk -p akmesh-portable/root add narwal
+    (1/1) Installing narwal (0.1.0-r0)
+    OK: 13.3 MiB in 1 package
+
+Befund: die aus Page bezogenen Dateien landen mit 0644, wenn die .exe unter
+WSL schreibt (Windows-Seite schreibt durch \\wsl$). Unter Windows zaehlt die
+Endung .exe, unter WSL scheitert der Start dann mit "Permission denied". Mit
+chmod +x nachgeprueft, dass Inhalt und Rechte im Paket 755 sind:
+akmesh.exe --version -> akmesh v0.2.0.

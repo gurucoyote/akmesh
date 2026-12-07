@@ -7,7 +7,9 @@
 #   akmesh-portable/bin/akmesh.exe        the one binary (about 20 MB)
 #   akmesh-portable/etc/profile.sh        PATH, prompt, cd to the home
 #   akmesh-portable/etc/names.txt         one command name per line, from the binary
-#   akmesh-portable/root/etc/apk/repositories   sources for apk: "winget" by default
+#   akmesh-portable/root/etc/apk/repositories   sources for apk: winget, then
+#                                               our own signed repository
+#   akmesh-portable/root/etc/apk/keys/          the public key for that repository
 #
 # The binary lives in bin\ and not in the root: up there it is the first thing a
 # person double clicks, and started under the name "akmesh" it cannot know which
@@ -30,7 +32,7 @@ if [ ! -f "$BIN" ]; then
 fi
 
 rm -rf "$OUT" "$ZIP"
-mkdir -p "$OUT/bin" "$OUT/etc" "$OUT/terminal" "$OUT/root/etc/apk"
+mkdir -p "$OUT/bin" "$OUT/etc" "$OUT/terminal" "$OUT/root/etc/apk/keys"
 
 cp "$BIN" "$OUT/bin/$BIN"
 
@@ -39,9 +41,17 @@ cp "$BIN" "$OUT/bin/$BIN"
 sed 's/$/\r/' scripts/portable/start.cmd > "$OUT/start.cmd"
 cp scripts/portable/profile.sh "$OUT/etc/profile.sh"
 
-# apk's root inside the bundle. One source is configured: winget. A real apk
-# repository is added as one more line, exactly as on Alpine.
-printf '# The Windows package manager as a source for apk.\nwinget\n' > "$OUT/root/etc/apk/repositories"
+# apk's root inside the bundle. winget is the local manager; the second line is
+# our own repository, so akmesh and its sisters can be updated without a new
+# bundle. The public key travels with it, which is why nothing here needs
+# --allow-untrusted.
+{
+	printf '# The Windows package manager as a source for apk.\n'
+	printf 'winget\n'
+	printf '# Our own signed repository (gurucoyote/akmesh-apk).\n'
+	printf 'https://gurucoyote.github.io/akmesh-apk/windows\n'
+} > "$OUT/root/etc/apk/repositories"
+cp packaging/keys/akmesh-apk.rsa.pub "$OUT/root/etc/apk/keys/"
 
 NAMES=$(set +e; "./$BIN" __akmesh_list_commands__ 2>&1 | sed -n 's/^ - //p')
 COUNT=$(printf '%s\n' "$NAMES" | grep -c . || true)

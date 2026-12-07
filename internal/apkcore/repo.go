@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -74,11 +75,28 @@ func (c *Client) Index(repo string) (*Index, error) {
 // PackageData fetches the .apk of one package and checks its Q1 hash.
 func (c *Client) PackageData(p *Package) ([]byte, error) {
 	url := p.RepoName + "/" + c.Arch + "/" + p.FullName() + ".apk"
+	return c.fetchVerified(url, func(data []byte) error {
+		return VerifyPackage(data, p, c.Keys...)
+	})
+}
+
+// fetchVerified reads a package and checks it. A repository that has just
+// published moves the index before the copies behind the CDN move, so a client
+// can read a new index with an old .apk for a few minutes. One more fetch with
+// a cache-busting query tells a stale edge copy from a real mismatch
+// (acmesh-ld2p); a local file gets no second chance, because there is no CDN.
+func (c *Client) fetchVerified(url string, verify func([]byte) error) ([]byte, error) {
 	data, err := c.get(url, "")
 	if err != nil {
 		return nil, err
 	}
-	if err := VerifyPackage(data, p, c.Keys...); err != nil {
+	if err := verify(data); err != nil {
+		if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
+			again, ferr := c.fetchHTTP(url + "?cachebust=" + strconv.FormatInt(time.Now().UnixNano(), 36))
+			if ferr == nil && verify(again) == nil {
+				return again, nil
+			}
+		}
 		return nil, err
 	}
 	return data, nil

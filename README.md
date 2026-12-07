@@ -8,28 +8,28 @@ on Linux and Windows from the same source.
 
 ## Who it is for
 
-Harnesses come first, because that is what akmesh was built for. But it is just
-as much a small system for a person who lives in a terminal: one static binary in
-`PATH`, no install, no shared libraries, the same commands on both platforms.
+akmesh is built for harnesses, and it works as a small system for anyone who
+lives in a terminal: one static binary in `PATH`, nothing to install, no shared
+libraries, the same commands on Linux and Windows.
 
 Under Windows that replaces the msys or git-bash layer many people keep around:
 `ls`, `grep`, `sed`, `awk`, `find`, `tar`, `unzip`, `curl`, `ssh`, `jq`,
-`diff`/`patch` and the rest, without a package manager and without a second
-directory tree next to the system. Paths are written the way Windows writes them
+`diff`/`patch` and the rest. You do not need a package manager or a second
+directory tree beside the system. Windows paths work as written
 (`akmesh ls C:/Windows`), and the policy still applies when a harness sets it.
 
-Two groups are worth calling out because they go beyond a usual userland:
+Two parts of the binary do more than a userland usually does:
 
-- **Documents.** `any2md` reads PDF, docx, EPUB, RTF and HTML and prints
-  Markdown; the format comes from the bytes, so a file without its suffix still
-  works, and the five `*2md` names are the same reader with the format pinned.
-  The writers go back the other way (`md2pdf`, `md2docx`, `md2epub`,
-  `html2docx`, `html2epub`), so a report can be read, changed and written
-  without another tool on the machine.
-- **Search, including inside archives and documents.** `rg` keeps ripgrep's
-  shape - gitignore-aware, no `-r` needed, `-P` for PCRE2 - and adds two things.
-  `-z` searches inside zip, jar, tar, tar.gz, tar.bz2, gz and bz2 and labels a
-  hit `archive.zip{member}`; `--pre any2md` searches inside documents. Measured:
+- Documents: `any2md` reads PDF, docx, EPUB, RTF and HTML and prints Markdown.
+  The format comes from the bytes, so a file without its suffix still works, and
+  the five `*2md` names are the same reader with the format pinned. The writers
+  go back the other way (`md2pdf`, `md2docx`, `md2epub`, `html2docx`,
+  `html2epub`), so a report can be read, changed and written without another
+  tool on the machine.
+- Search, including inside archives and documents: `rg` keeps ripgrep's shape
+  (gitignore-aware, no `-r` needed, `-P` for PCRE2) and adds two things. `-z`
+  searches inside zip, jar, tar, tar.gz, tar.bz2, gz and bz2 and labels a hit
+  `archive.zip{member}`; `--pre any2md` searches inside documents. Measured:
 
       rg -z --pre any2md 'endet am 31.12' akte.zip
       akte.zip{vertrag.docx}:Der Vertrag endet am 31.12.
@@ -38,16 +38,16 @@ Two groups are worth calling out because they go beyond a usual userland:
   docx, not in the bytes. Archives also come apart with `tar`, `cpio`, `gzip`
   and `unzip`, so searching and unpacking stay in one binary.
 
-Two sister projects extend this binary far beyond a userland:
+Two sister projects can be reached from the same binary:
 
-- **kuhl** - a `node` lookalike. JavaScript runs on goja, and the Node APIs an
-  agent expects on startup (argv, require, promises, exit codes, HTTP) are
-  supplied in Go. It is a prototype, and it says so: no ESM, no native addons,
-  and `kpm` takes the place of the npm CLI. In akmesh's command table it sits in
-  the Scripts group, which the full profile leaves out today.
-- **narwal** - OCI images as short-lived boxes: pull, run, exec, compose with
-  services and health checks, no daemon, no docker socket, no host install. It
-  is embedded here as `akmesh narwal`: on Linux it runs boxes directly, on
+- kuhl, a `node` lookalike: JavaScript runs on goja, and the Node APIs an agent
+  expects on startup (argv, require, promises, exit codes, HTTP) are supplied in
+  Go. It is a prototype, and a rough one in places: ESM and native addons are
+  missing, and `kpm` takes the place of the npm CLI. In akmesh's command table it
+  sits in the Scripts group, which the full profile leaves out today.
+- narwal, OCI images as short-lived boxes: pull, run, exec, compose with services
+  and health checks. There is no daemon, no docker socket and no host install.
+  It is embedded here as `akmesh narwal`: on Linux it runs boxes directly, on
   Windows the same command routes into an existing WSL distribution (`narwal
   wsl-init` sets one up). It also ships as its own binary.
 
@@ -60,14 +60,14 @@ libraries.
 A harness that gives an agent `bash` gives it everything: any path, any binary,
 any privilege the process has. akmesh exists so that a harness hands over one
 binary instead, whose command set is fixed and whose file access can be limited
-in one place - by the kernel, not by a check the agent could talk its way past.
-Everything it does is meant to be measured, and every number in
+in one place, by the kernel rather than by a check the agent could talk its way
+past. Everything it does is meant to be measured, and every number in
 `docs/measurements.md` names the command that produced it.
 
 ## What is in it
 
-One binary carries 149 commands in the Linux full build - count them with `akmesh`
-itself, which lists its own table when called without a command:
+The Linux full build has 149 commands. The binary lists its own table when called
+without a command, so the number can be checked:
 
 | Group | Count | What |
 | --- | --- | --- |
@@ -76,9 +76,9 @@ itself, which lists its own table when called without a command:
 | System | 47 | ps, kill, pgrep, pkill, df, du, free, mount, mountwin, sshd, mknod, losetup, blkid, passwd, useradd, id, apk, apkbuild, mkcert, verify, certinfo, policy and the rest |
 | Services | 7 | init, getty, login, crond, syslogd, logger, logread |
 | Network | 11 | curl, wget, ssh, scp, httpd, ping, ip, netcat, netstat, dhclient, sendmail |
-| Shell | 2 | sh and gosh - mvdan/sh as a library, so the shell the agent gets is the shell the policy covers |
+| Shell | 2 | sh and gosh: mvdan/sh as a library, so the shell the agent gets is the shell the policy covers |
 | Other | 1 | strace (Linux only) |
-| Containers | 1 | narwal - pull an OCI image and run it as a short-lived box, no daemon (on Windows through WSL) |
+| Containers | 1 | narwal: pull an OCI image and run it as a short-lived box, no daemon (on Windows through WSL) |
 
 Four commands are Linux-only, because they need a kernel interface Windows does
 not hand out the same way: `mount` and `mountwin` (drvfs), `sshd` (a foreground
@@ -86,17 +86,16 @@ server, `docs/ssh.md`) and `strace`. Everything else builds for both targets
 from the same source; `narwal` runs its boxes on Linux and routes to WSL on
 Windows.
 
-Two things are worth naming, because agents rely on them and busybox does not
-have them:
+Agents rely on these, and busybox does not have them:
 
-- **Familiar spellings.** `ps -ef`, `ps aux`, `find -maxdepth 1`, `head -5`,
-  `grep -rn`, combined short flags like `curl -fsSL`, and `sed -i`. The rule is
-  to behave the way the agent already expects, not the way we would prefer it.
-  Where a command is a forked copy of u-root for exactly that reason, the copy
+- Familiar spellings: `ps -ef`, `ps aux`, `find -maxdepth 1`, `head -5`,
+  `grep -rn`, combined short flags like `curl -fsSL`, and `sed -i`. A command
+  behaves the way the agent already expects, even where we would have chosen
+  otherwise. Where a command is a forked copy of u-root for that reason, the copy
   keeps the u-root copyright header and names its upstream commit.
-- **One place for the policy.** With `AKMESH_POLICY` set to a JSON file, the
-  rule is applied to the process before any command runs, and the kernel -
-  Landlock on Linux - enforces it for every child. Without the variable the
+- One place for the policy: with `AKMESH_POLICY` set to a JSON file, the
+  rule is applied to the process before any command runs, and the kernel
+  (Landlock on Linux) enforces it for every child. Without the variable the
   binary is an ordinary akmesh and restricts nothing. A broken policy exits
   nonzero; it never falls back to running unconfined. See `docs/policy.md`.
 
@@ -119,24 +118,24 @@ have them:
     akmesh strace -o trace.txt cat /etc/hostname        (Linux only)
 
 Without arguments the binary lists the commands it carries, grouped, and exits 0.
-A name it does not have fails with that message and the same list on stderr, exit
-1 - a typo does not look like success. The symlink form (`ln -s akmesh ls`) works
-on Linux; on Windows use the subcommand form.
+A name it does not have fails with that message and the same list on stderr, with
+exit 1, so a typo does not look like success. The symlink form (`ln -s akmesh
+ls`) works on Linux; on Windows use the subcommand form.
 
-The 25 MB warning line the build prints is real: the full binary is 26.7 MiB
-(28,029,052 bytes, statically linked, stripped), which is what the split below is
-for.
+The build warns above 25 MB, and the full binary is past that line: 26.7 MiB
+(28,029,052 bytes, statically linked, stripped). That is why the split below
+exists.
 
 Container images:
 
     ./scripts/make-image.sh          # akmesh:latest,       28.4 MB, one /bin
     ./scripts/make-image.sh --split  # akmesh-split:latest, 63.9 MB, five binaries
 
-## The split: five binaries instead of one
+## The split
 
 A harness that only reads documents does not need a TLS stack, and one that only
 runs scripts does not need the PDF writers. The same source builds four smaller
-binaries beside the socket, all behind one shared dispatcher:
+binaries beside the full one, all behind one shared dispatcher:
 
 | Binary | Linux | Windows | Carries |
 | --- | --- | --- | --- |

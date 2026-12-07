@@ -9079,3 +9079,39 @@ Prüfungen, 0 Fehler; ./akmesh.exe 413 Prüfungen, 0 Fehler; go vet ./... 0,
 go test ./... 0 Fehler. Der neue Test internal/policy/landlock_enforcement_test.go
 fährt 20 Pipelines am Kind (0,52 s) und ist ohne den Fix rot.
 
+### date: Wochentagsformen gegen GNU (acmesh-c8vp, 07.12.2026)
+
+Verglichen mit GNU coreutils 9.7 aus dem Referenz-Image
+(docs/reference-image.txt), das Datum dort per faketime auf einen festen
+Bezugstag gestellt:
+
+    podman run --rm IMAGE sh -c 'faketime "2026-12-05 12:00:00" date -d "next monday" +%F'
+
+Gemessen an drei Bezugstagen (Sa 05.12., So 06.12., Mo 07.12.2026), je sieben
+Wochentage mit und ohne "next"/"last". GNU-Regel, aus den Messwerten:
+
+- "monday" = der erste Montag an oder nach heute, heute zählt als heute.
+- "next monday" = eine Woche später nur dann, wenn heute Montag ist; sonst
+  derselbe Tag wie "monday". Am Samstag ist "next monday" also der 07.12.
+- "last monday" = immer eine Woche vor "monday".
+- Ein Wochentag ergibt Mitternacht. "today", "yesterday", "tomorrow" und
+  "2 days ago" behalten die Uhrzeit.
+
+Das Handbuch (29.6) liest sich anders; das Binary verhält sich so, und das
+Binary war der Massstab. Die Abnahme im Ticket (am Samstag "next monday" =
+14.12.) stammte aus der Handbuch-Lesart und ist damit widerlegt.
+
+Am gebauten Binary gegen GNU, heute Montag, 12 Formen (monday, next monday,
+last monday, sunday, next sunday, last sunday, tuesday, next tuesday, last
+tuesday, saturday, last saturday, next saturday): 12 gleich, 0 Abweichungen.
+Befehl je Form:
+
+    ./akmesh date -d "<form>" "+%F %a"   gegen
+    podman run --rm IMAGE date -d "<form>" "+%F %a"
+
+Test: cmds/core/date/date_parse_test.go im Patch uroot-date-gnu.patch, 23
+Wochentagsfälle plus drei Uhrzeitfälle mit festem Bezugstag; mit der alten
+Rechnung rot ("last monday" from 2026-12-07: got 2026-12-07, GNU says
+2026-11-30; time of day is 12:30:00, GNU returns midnight), mit dem Fix grün.
+Batterie mit diesem Stand: Linux 587 Prüfungen, 0 Fehler.
+

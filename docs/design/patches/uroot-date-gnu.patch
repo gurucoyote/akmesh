@@ -1,5 +1,5 @@
 diff --git a/cmds/core/date/date.go b/cmds/core/date/date.go
-index 5d94ce9..74c7455 100644
+index 5d94ce955..74c7455f2 100644
 --- a/cmds/core/date/date.go
 +++ b/cmds/core/date/date.go
 @@ -45,7 +45,7 @@ var (
@@ -105,10 +105,10 @@ index 5d94ce9..74c7455 100644
  	if err := run(flag.Args(), flags.universal, flags.reference, rc, os.Stdout); err != nil {
 diff --git a/cmds/core/date/date_parse.go b/cmds/core/date/date_parse.go
 new file mode 100644
-index 0000000..2591fd2
+index 000000000..d100c579a
 --- /dev/null
 +++ b/cmds/core/date/date_parse.go
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,229 @@
 +package main
 +
 +// This file is akmesh's addition to u-root's date: "-d DATE" and "-I", the two
@@ -158,14 +158,12 @@ index 0000000..2591fd2
 +	case "now":
 +		return now.In(loc), nil
 +	case "today":
-+		y, m, d := now.In(loc).Date()
-+		return time.Date(y, m, d, 0, 0, 0, 0, loc), nil
++		// GNU keeps the time of day here: "today" is now, not midnight.
++		return now.In(loc), nil
 +	case "yesterday":
-+		y, m, d := now.In(loc).Date()
-+		return time.Date(y, m, d, 0, 0, 0, 0, loc).AddDate(0, 0, -1), nil
++		return now.In(loc).AddDate(0, 0, -1), nil
 +	case "tomorrow":
-+		y, m, d := now.In(loc).Date()
-+		return time.Date(y, m, d, 0, 0, 0, 0, loc).AddDate(0, 0, 1), nil
++		return now.In(loc).AddDate(0, 0, 1), nil
 +	}
 +	// absolute forms
 +	if t, ok := parseAbsolute(s, loc); ok {
@@ -293,9 +291,12 @@ index 0000000..2591fd2
 +}
 +
 +// parseWeekday reads "monday", "next monday" and "last friday", the shapes an
-+// agent writes when it wants a report window. GNU means: "monday" is the coming
-+// Monday (today, if it is Monday), "next monday" is the one after today, and
-+// "last monday" is the one before.
++// agent writes when it wants a report window. Measured against GNU coreutils
++// 9.7 (docs/measurements.md, acmesh-c8vp): "monday" is the first Monday on or
++// after today, today if it is Monday; "next monday" adds a week only when
++// today is Monday and otherwise names the same day as "monday"; "last monday"
++// is always one week before "monday". The result is midnight, because a
++// day-of-week item names a day and not a time.
 +func parseWeekday(s string, now time.Time) (time.Time, bool) {
 +	names := map[string]time.Weekday{
 +		"sunday": time.Sunday, "monday": time.Monday, "tuesday": time.Tuesday,
@@ -323,16 +324,108 @@ index 0000000..2591fd2
 +		return time.Time{}, false
 +	}
 +	cur := now.Weekday()
-+	diff := (int(want) - int(cur) + 7) % 7
++	// base is "the next day with that name", today counting as today.
++	base := (int(want) - int(cur) + 7) % 7
 +	if dir < 0 {
-+		if diff == 0 {
-+			diff = 7
++		// "last monday" is one week before "monday", even on a Monday.
++		base -= 7
++	} else if len(fields) == 2 && base == 0 {
++		// "next monday" on a Monday is the Monday after; on any other day
++		// GNU's "next monday" is the same Monday that "monday" names.
++		base += 7
++	}
++	d := now.AddDate(0, 0, base)
++	// A day-of-week item names a day, not a time: GNU returns midnight.
++	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, d.Location()), true
++}
+diff --git a/cmds/core/date/date_parse_test.go b/cmds/core/date/date_parse_test.go
+new file mode 100644
+index 000000000..3ffb97b60
+--- /dev/null
++++ b/cmds/core/date/date_parse_test.go
+@@ -0,0 +1,85 @@
++package main
++
++import (
++	"testing"
++	"time"
++)
++
++// TestParseDateStringKeepsClockTime pins the word forms that name a day
++// relative to now: GNU keeps the current time of day there ("date -d yesterday"
++// at 12:30 prints 12:30, not midnight), unlike a day-of-week item.
++func TestParseDateStringKeepsClockTime(t *testing.T) {
++	ref := time.Date(2026, 12, 5, 12, 30, 45, 0, time.UTC)
++	cases := map[string]string{
++		"today":     "2026-12-05 12:30:45",
++		"yesterday": "2026-12-04 12:30:45",
++		"tomorrow":  "2026-12-06 12:30:45",
++	}
++	for in, want := range cases {
++		got, err := parseDateString(in, ref, time.UTC)
++		if err != nil {
++			t.Fatalf("%q: %v", in, err)
 +		}
-+		return now.AddDate(0, 0, -(7 - diff)), true
++		if s := got.Format("2006-01-02 15:04:05"); s != want {
++			t.Errorf("%q: got %s, GNU says %s", in, s, want)
++		}
 +	}
-+	if len(fields) == 2 && diff == 0 {
-+		// "next monday" on a Monday is a week later
-+		diff = 7
++}
++
++// TestParseWeekdayMatchesGNU pins the day-of-week forms against GNU coreutils
++// 9.7, measured with faketime on three reference days (docs/measurements.md,
++// acmesh-c8vp). The expected dates are what GNU printed, not what the manual
++// says in prose: "next monday" adds a week only when today is Monday, and
++// "last monday" is always a week before "monday".
++func TestParseWeekdayMatchesGNU(t *testing.T) {
++	sat := time.Date(2026, 12, 5, 12, 30, 0, 0, time.UTC) // Saturday
++	sun := time.Date(2026, 12, 6, 12, 30, 0, 0, time.UTC) // Sunday
++	mon := time.Date(2026, 12, 7, 12, 30, 0, 0, time.UTC) // Monday
++	cases := []struct {
++		ref  time.Time
++		in   string
++		want string
++	}{
++		// Saturday as the reference day
++		{sat, "saturday", "2026-12-05"},
++		{sat, "next saturday", "2026-12-12"},
++		{sat, "last saturday", "2026-11-28"},
++		{sat, "sunday", "2026-12-06"},
++		{sat, "next sunday", "2026-12-06"},
++		{sat, "last sunday", "2026-11-29"},
++		{sat, "monday", "2026-12-07"},
++		{sat, "next monday", "2026-12-07"},
++		{sat, "last monday", "2026-11-30"},
++		{sat, "friday", "2026-12-11"},
++		{sat, "next friday", "2026-12-11"},
++		{sat, "last friday", "2026-12-04"},
++		// Sunday as the reference day
++		{sun, "sunday", "2026-12-06"},
++		{sun, "next sunday", "2026-12-13"},
++		{sun, "last sunday", "2026-11-29"},
++		{sun, "saturday", "2026-12-12"},
++		{sun, "next saturday", "2026-12-12"},
++		// Monday as the reference day
++		{mon, "monday", "2026-12-07"},
++		{mon, "next monday", "2026-12-14"},
++		{mon, "last monday", "2026-11-30"},
++		{mon, "sunday", "2026-12-13"},
++		{mon, "next sunday", "2026-12-13"},
++		{mon, "last sunday", "2026-12-06"},
 +	}
-+	return now.AddDate(0, 0, diff), true
++	for _, c := range cases {
++		got, ok := parseWeekday(c.in, c.ref)
++		if !ok {
++			t.Fatalf("%q from %s: not parsed", c.in, c.ref.Format("2006-01-02"))
++		}
++		if d := got.Format("2006-01-02"); d != c.want {
++			t.Errorf("%q from %s: got %s, GNU says %s",
++				c.in, c.ref.Format("2006-01-02"), d, c.want)
++		}
++		// A day-of-week item names a day, not a time: GNU returns midnight.
++		if h, m, s := got.Clock(); h != 0 || m != 0 || s != 0 {
++			t.Errorf("%q: time of day is %02d:%02d:%02d, GNU returns midnight",
++				c.in, h, m, s)
++		}
++	}
 +}

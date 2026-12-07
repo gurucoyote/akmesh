@@ -86,6 +86,12 @@ war ERE, GNU liest BRE. Jetzt umgeschrieben in internal/forked/grep/bre.go,
 -d, -I, --iso-8601, -R und %s/%N/%m gehen jetzt; Patch
 docs/design/patches/uroot-date-gnu.patch, 22 Faelle gegen GNU geprueft.
 
+Am 07.12.2026 nachgezogen (acmesh-c8vp): "next <Wochentag>" und
+"last <Wochentag>" folgen dem gemessenen GNU-Verhalten, ein Wochentag ergibt
+Mitternacht, und "today"/"yesterday"/"tomorrow" behalten die Uhrzeit. Der Test
+cmds/core/date/date_parse_test.go liegt im selben Patch: 23 Wochentagsfaelle
+und drei Uhrzeitfaelle, Zahlen aus coreutils 9.7.
+
     date -d 2020-01-02 +%s        flag provided but not defined: -d
     date -u -d @0 +%F             flag provided but not defined: -d
     date -I                      flag provided but not defined: -I

@@ -29,8 +29,8 @@ Drei Routen je Luecke:
     gzip -d -c, base64 -d, shasum -a 256
     date -u -r, id -u/-g/-G/-n, which -a, sleep 0.2 / 1m
     date -d (today, yesterday, tomorrow, Wochentage, +3 days, 2 days ago),
-    date -I -R --iso-8601, date +%s +%N   (Semantik wie GNU; "next" noch nicht,
-                                           siehe D und acmesh-c8vp)
+    date -I -R --iso-8601, date +%s +%N   (Semantik wie GNU, auch "next" und
+                                           "last" vor einem Wochentag)
     ps -ef / ps aux / ps -eo / ps -p   (Spalten wie procps: UID PID PPID C
                                        STIME TTY TIME CMD bzw. USER PID %CPU
                                        %MEM VSZ RSS TTY STAT START TIME COMMAND)
@@ -154,8 +154,15 @@ auch Befehle ab, die wir nicht neu schreiben wollen.
   gemessenen Formen zusagen.
 - date: die ganze GNU-Sprache ("third friday", "2 fortnights") - bewusst nicht.
   Verstanden wird die gemessene Teilmenge (siehe A). Fuer "next <Wochentag>"
-  gilt GNU (Coreutils-Handbuch 29.6: eine Woche nach dem, was der Tag allein
-  ergibt). Entschieden am 05.12.2026, der Parser setzt es noch nicht so um
+  und "last <Wochentag>" gilt das gemessene GNU-Verhalten (coreutils 9.7, mit
+  faketime an drei Bezugstagen geprueft, siehe docs/measurements.md):
+  "monday" ist der naechste Montag, heute zaehlt als heute; "next monday"
+  rueckt nur dann eine Woche weiter, wenn heute Montag ist, sonst ist es
+  derselbe Tag wie "monday"; "last monday" liegt immer eine Woche davor. Ein
+  Wochentag ergibt Mitternacht, "today", "yesterday", "tomorrow" behalten die
+  Uhrzeit. Das Handbuch (29.6) liest sich anders ("next day" eine Woche nach
+  dem, was der Tag allein ergibt); das Binary verhaelt sich nicht so, und das
+  Binary ist der Massstab. Entschieden am 05.12.2026, umgesetzt am 07.12.2026
   (acmesh-c8vp).
 
 ## E. Reihenfolge nach Nutzen je Byte

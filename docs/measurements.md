@@ -9890,3 +9890,31 @@ wird abgelehnt (Batterie, apkbuild-tamper-exit).
 Befund dabei: mit .nojekyll rendert Pages kein README.md als Startseite; die Wurzel
 antwortete 404, bis ein index.html im gh-pages-Branch lag. Der Schluessel selbst
 fehlt noch (acmesh-5cad), keys/ enthaelt nur die Erklaerung.
+
+### apk-Schluessel und erster echter Bezug ueber Pages (acmesh-5cad, 07.12.2026)
+
+    $ ./akmesh apkbuild keygen -o /root/keys/akmesh-apk.rsa     -> 2048 Bit, .pub daneben
+    $ gh secret set AKMESH_APK_KEY -R gurucoyote/akmesh-apk < /root/keys/akmesh-apk.rsa
+    $ gh secret list -R gurucoyote/akmesh-apk
+    AKMESH_APK_KEY  2026-12-07T21:40:48Z
+
+Oeffentlicher Teil liegt in drei Stellen: akmesh-apk/keys (main und gh-pages),
+akmesh/packaging/keys und spaeter im Buendel. Geprueft, dass oeffentlich und
+privat zusammenpassen, nicht nur dass die Dateien da sind:
+
+    $ ./akmesh apkbuild build  --manifest ... --key /root/keys/akmesh-apk.rsa
+    linux/x86_64/akmesh-0.2.0-r0.apk (11985170 bytes, 28045436 installed)
+    $ ./akmesh apkbuild index  -o .../APKINDEX.tar.gz ... --key /root/keys/akmesh-apk.rsa
+    (944 bytes, 1 packages)
+    $ curl -o /dev/null -w '%{http_code}' .../linux/x86_64/APKINDEX.tar.gz   -> 200
+    $ curl -o /dev/null -w '%{http_code}' .../linux/x86_64/akmesh-0.2.0-r0.apk -> 200
+    $ apk -p root -X https://gurucoyote.github.io/akmesh-apk/linux add akmesh
+    (1/1) Installing akmesh (0.2.0-r0)
+    OK: 53.5 MiB in 1 package
+    $ root/usr/bin/akmesh --version
+    akmesh v0.2.0
+
+Damit ist der ganze Weg belegt: Pages, https, Signaturpruefung gegen den
+mitgelieferten oeffentlichen Schluessel, Installation, lauffaehiges Binary. Der
+Index ist signiert (sonst haette der Client UNTRUSTED gemeldet), es kam kein
+--allow-untrusted zum Einsatz.

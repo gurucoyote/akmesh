@@ -50,7 +50,9 @@ run() {
 				echo "FAIL $(basename "$bin"): a Windows binary that does not run here and no wine" >&2
 				exit 1
 			}
-			wine "$bin" "$@"
+			# wine's own chatter would look like output; the binary's answer is
+			# what this check reads. Windows line ends are cut by the callers.
+			WINEDEBUG=-all wine "$bin" "$@"
 			;;
 		*)
 			echo "FAIL $(basename "$bin"): cannot be started on this host (needs qemu for its architecture)" >&2
@@ -66,12 +68,12 @@ run() {
 # oracle: u-root's rm, mv, mkdir and gzip print a usage line but exit 1, so a
 # check on the exit code calls them missing while they answer.
 present() {
-	run "$1" __akmesh_no_such_name__ 2>&1 | grep -qx " - $2"
+	run "$1" __akmesh_no_such_name__ 2>&1 | tr -d '\r' | grep -qx " - $2"
 }
 
 # absent BIN NAME: calling the name says it is not carried.
 absent() {
-	out=$(run "$1" "$2" --help 2>&1)
+	out=$(run "$1" "$2" --help 2>&1 | tr -d '\r')
 	case "$out" in
 	*"not present in akmesh"*) return 0 ;;
 	esac

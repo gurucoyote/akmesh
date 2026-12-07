@@ -9918,3 +9918,38 @@ Damit ist der ganze Weg belegt: Pages, https, Signaturpruefung gegen den
 mitgelieferten oeffentlichen Schluessel, Installation, lauffaehiges Binary. Der
 Index ist signiert (sonst haette der Client UNTRUSTED gemeldet), es kam kein
 --allow-untrusted zum Einsatz.
+
+### akmesh und narwal im Index, beide Plattformen (07.12.2026)
+
+Quelle sind die veroeffentlichten Releases (akmesh v0.2.0, narwal v0.1.0), nicht
+der Arbeitsbaum. Gebaut mit dem neuen scripts/make-apk.sh, das aus einem Binary
+ein Manifest und ein Paket macht.
+
+    akmesh 0.2.0 x86_64   linux/x86_64  11985147 bytes (28045436 installiert)
+    akmesh 0.2.0 aarch64  linux/arm64   10834968 bytes (25821308)
+    akmesh 0.2.0 x86_64   windows/x86_64 10745649 bytes (24932352)
+    narwal 0.1.0 x86_64   linux/x86_64    3680038 bytes (8519842)
+    narwal 0.1.0 aarch64  linux/arm64     3305534 bytes (7864482)
+    narwal 0.1.0 x86_64   windows/x86_64  5648075 bytes (6998528)
+
+Index je Ordner signiert, 2 Pakete: linux/x86_64 1015 Bytes, linux/arm64 1014,
+windows/x86_64 1011. Alle drei ueber Pages 200.
+
+Bezug und Lauf, ohne --allow-untrusted:
+
+    $ apk -p root -X https://gurucoyote.github.io/akmesh-apk/linux add akmesh narwal
+    (1/2) Installing akmesh (0.2.0-r0)
+    (2/2) Installing narwal (0.1.0-r0)
+    OK: 69.7 MiB in 2 packages
+    $ root/usr/bin/akmesh --version   -> akmesh v0.2.0
+    $ root/usr/bin/narwal             -> Usage: narwal COMMAND
+
+Windows-Ordner aus Linux bezogen (der Client meldet dort x86_64, deshalb greift
+er), die .exe laeuft ueber WSL-Interop:
+
+    $ apk -p win -X https://gurucoyote.github.io/akmesh-apk/windows add akmesh narwal
+    (1/2) Installing akmesh (0.2.0-r0) ... OK: 60.9 MiB in 2 packages
+    $ win/usr/bin/narwal.exe          -> Usage: narwal COMMAND (Hinweis auf WSL)
+
+narwal kennt kein --version (Ticket acmesh-fcx7); die Paketversion kommt aus dem
+Tag, nicht aus dem Binary.

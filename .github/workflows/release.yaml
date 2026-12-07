@@ -111,6 +111,18 @@ jobs:
           repository: gurucoyote/narwal
           path: narwal
 
+      - name: qemu, to run an arm64 cut on this runner
+        if: matrix.target == 'linux-arm64'
+        uses: docker/setup-qemu-action@v3
+
+      - name: wine, to run the Windows cut on this runner
+        if: matrix.target == 'windows-amd64'
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wine 2>/dev/null ||
+            sudo apt-get install -y -qq --no-install-recommends wine64
+
       - name: Go
         uses: actions/setup-go@v5
         with:

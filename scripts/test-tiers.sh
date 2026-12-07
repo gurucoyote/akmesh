@@ -21,17 +21,57 @@ set -u
 fail=0
 checked=0
 
+# run BIN [ARG...]: start the binary the way this host can. A Windows .exe may
+# run directly (WSL interop, Windows itself) or through wine, and a foreign
+# architecture needs qemu, which the release workflow registers with
+# setup-qemu-action. When none of that is there the check fails loudly instead of
+# reporting every command as missing.
+exec_mode=""
+run() {
+	bin=$1; shift
+	if [ -z "$exec_mode" ]; then
+		# The probe answers both questions at once: whether this host can start
+		# the file at all, and whether it answers.
+		# Any answer means it ran: a name it does not carry prints the list and
+		# exits nonzero, which is exactly what a foreign binary cannot do.
+		out=$("$bin" __tiers_probe__ 2>&1)
+		if [ -n "$out" ]; then
+			exec_mode=direct
+		else
+			exec_mode=foreign
+		fi
+	fi
+	case "$exec_mode" in
+	direct) "$bin" "$@" ;;
+	foreign)
+		case "$bin" in
+		*.exe)
+			command -v wine >/dev/null 2>&1 || {
+				echo "FAIL $(basename "$bin"): a Windows binary that does not run here and no wine" >&2
+				exit 1
+			}
+			wine "$bin" "$@"
+			;;
+		*)
+			echo "FAIL $(basename "$bin"): cannot be started on this host (needs qemu for its architecture)" >&2
+			exit 1
+			;;
+		esac
+		;;
+	esac
+}
+
 # present BIN NAME: the name stands in the list the binary prints when it is
 # called with something it does not carry. The exit code of "<name> --help" is no
 # oracle: u-root's rm, mv, mkdir and gzip print a usage line but exit 1, so a
 # check on the exit code calls them missing while they answer.
 present() {
-	"$1" __akmesh_no_such_name__ 2>&1 | grep -qx " - $2"
+	run "$1" __akmesh_no_such_name__ 2>&1 | grep -qx " - $2"
 }
 
 # absent BIN NAME: calling the name says it is not carried.
 absent() {
-	out=$("$1" "$2" --help 2>&1)
+	out=$(run "$1" "$2" --help 2>&1)
 	case "$out" in
 	*"not present in akmesh"*) return 0 ;;
 	esac

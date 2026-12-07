@@ -139,7 +139,13 @@ net_checks() {
 
 # remote: the deliberate second step.
 remote_checks() {
-	expect_present "$1" ssh scp httpd netcat sendmail mount umount ip curl ls
+	expect_present "$1" ssh scp httpd netcat sendmail curl ls
+	# mount, umount and ip are Linux commands; the Windows build has no drvfs
+	# and no netlink, so the remote cut cannot carry them there.
+	case "$1" in
+	*.exe) expect_absent "$1" mount umount ip ;;
+	*) expect_present "$1" mount umount ip ;;
+	esac
 	expect_absent "$1" apk apkbuild passwd su any2md pdf2md narwal sqlite3 init kuhl
 }
 

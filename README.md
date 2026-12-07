@@ -81,10 +81,15 @@ without a command, so the number can be checked:
 | Other | 1 | strace (Linux only) |
 | Containers | 1 | narwal: pull an OCI image and run it as a short-lived box, no daemon (on Windows through WSL) |
 
-Five commands are Linux-only: `mount` and `mountwin` (drvfs), `sshd` (a
-foreground server, `docs/ssh.md`), `strace`, and `netstat`, which reads the
-kernel tables in `/proc`. Everything else builds for both targets from the same
-source; `narwal` runs its boxes on Linux and routes to WSL on Windows.
+Ten commands are Linux-only, because they read a kernel interface Windows does
+not offer: `mount`, `umount` and `mountwin` (drvfs), `losetup` and `mknod`
+(block devices), `blkid`'s siblings aside, `ip` and `dhclient` (netlink),
+`netstat` and `ss` (`/proc`), `sshd` (a foreground server, `docs/ssh.md`) and
+`strace`. The list is measured, not guessed: `comm -23` over the two command
+lists of the built binaries gives exactly `dhclient ip losetup mknod mount
+mountwin netstat sshd strace umount`. Everything else builds for both targets
+from the same source; `narwal` runs its boxes on Linux and routes to WSL on
+Windows.
 
 Agents rely on these, and busybox does not have them:
 

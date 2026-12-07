@@ -9804,3 +9804,21 @@ Grund steht in scripts/cmds.txt: "netstat reads the kernel tables in /proc,
 which Windows does not have" (linux: netstat). test-tiers.sh erwartet netstat
 deshalb nur bei einem ELF und verlangt bei einem .exe das Gegenteil; README nennt
 jetzt fuenf Linux-only-Befehle statt vier.
+
+### Zehn Linux-only-Befehle, gemessen (acmesh-eqs0, 07.12.2026)
+
+    $ ./akmesh    > /tmp/lin.txt      # Linux-Vollbau, Liste der Befehle
+    $ ./akmesh.exe > /tmp/win.txt     # Windows-Vollbau, Liste der Befehle
+    $ comm -23 <(grep "^ - " /tmp/lin.txt | sed 's/ - //' | sort) \
+               <(grep "^ - " /tmp/win.txt | sed 's/ - //' | sort)
+    dhclient ip losetup mknod mount mountwin netstat sshd strace umount
+
+Kein Befehl, den Windows zusaetzlich haette (die Gegenrichtung von comm ist
+leer). Die README nannte vorher vier, dann fuenf Linux-only-Befehle; richtig sind
+zehn. Grund je Gruppe: drvfs (mount/umount/mountwin), Blockgeraete (losetup/
+mknod), netlink (ip/dhclient), /proc (netstat), ptys und /etc/passwd (sshd),
+ptrace (strace).
+
+test-tiers.sh prueft das jetzt plattformgerecht: netstat, mount, umount und ip
+sind im .exe als abwesend erwartet, im ELF als vorhanden. Lokal: net 18/0 und
+remote 21/0 auf beiden Zielen.

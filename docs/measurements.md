@@ -9850,3 +9850,28 @@ Am heruntergeladenen Paket geprueft, nicht am Arbeitsbaum:
 Im Workflow geprueft: gofmt/vet/tests; Tier-Check je Paket (linux nativ, arm64
 ueber qemu, Windows auf windows-latest). Ein Job, der nicht starten kann, ist ein
 Fehlschlag, kein Skip.
+
+### akmesh als .apk, von Hand gebaut (07.12.2026)
+
+Erster vollstaendiger Durchlauf mit dem veroeffentlichten v0.2.0-Binary, Werkzeug
+ist unser eigenes apkbuild:
+
+    $ ./akmesh apkbuild keygen -o akmesh.rsa            -> akmesh.rsa und .pub (2048)
+    $ ./akmesh apkbuild build --manifest m --source src -o repo/x86_64
+      repo/x86_64/akmesh-0.2.0-r0.apk (11984739 bytes, 28045436 installed)
+    $ ./akmesh apkbuild index -o repo/x86_64/APKINDEX.tar.gz repo/x86_64/*.apk --key akmesh.rsa
+      repo/x86_64/APKINDEX.tar.gz (941 bytes, 1 packages)
+    $ tar tzf APKINDEX.tar.gz   -> .SIGN.RSA.akmesh.rsa.pub, APKINDEX, DESCRIPTION
+    $ apk -p root3 -X repo add akmesh   (root3 enthaelt nur etc/apk/keys/akmesh.rsa.pub)
+      (1/1) Installing akmesh (0.2.0-r0)
+    $ root3/usr/bin/akmesh --version    -> akmesh v0.2.0
+
+Falle, die der Lauf gezeigt hat: der erste Index war ohne --key gebaut, also
+unsigniert. `apk update` hat den als UNTRUSTED in den Cache gelegt, und danach
+scheiterte auch `add` mit "UNTRUSTED signature", obwohl der Index inzwischen
+signiert war. In einer frischen Wurzel (root3) installierte derselbe Repoordner
+sofort. Beim ersten Veroeffentlichen muss der Index also signiert sein, sonst
+haengen Clients an ihrem Cache.
+
+Der Client prueft den datahash des Pakets: eine .apk mit einem geaenderten Byte
+wird abgelehnt (Batterie, apkbuild-tamper-exit).

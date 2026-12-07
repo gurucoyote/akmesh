@@ -9042,3 +9042,40 @@ Kommandozeile, und .once, das auf die nächste Anweisung aus Skript oder stdin
 wartet (nicht auf -cmd). Die Spaltenmodi brechen bei .width um, Tabulatoren
 werden dabei auf das Achtspaltenraster expandiert.
 
+### Policy-Durchsetzung: Thread-Falle und Starter (acmesh-ztjc, 07.12.2026)
+
+Gebaut mit ./scripts/build-bb.sh linux bzw. windows; Größen aus der
+`report:`-Zeile des Baus:
+
+- akmesh 26,6 MiB (27852924 Bytes), statisch gelinkt, gestrippt
+- akmesh.exe 23,7 MiB (24852480 Bytes), Windows PE, gestrippt
+
+Vorzustand (aus der vorigen Sitzung, Sitzung 00:00-00:27, am akmesh-shell):
+`cat <verboten> | head -1` 50 von 50 Malen erlaubt, ohne Pipe 30 von 30 Malen
+abgewiesen; `runtime.LockOSThread()` allein ließ 20 von 20 Pipelines weiterlesen.
+
+Nach dem Starter, Policy-Datei `pol.json` mit read/write nur auf ein
+temporäres Verzeichnis:
+
+    for i in $(seq 1 50); do AKMESH_POLICY=$P ./akmesh sh -c 'cat $F/secret.txt | head -1'; done
+    -> 50 verweigert, 0 gelesen
+    for i in $(seq 1 30); do AKMESH_POLICY=$P ./akmesh cat $F/secret.txt; done
+    -> 30 verweigert, 0 gelesen
+    AKMESH_POLICY=$P ./akmesh ls /root                    -> permission denied, rc=2
+    AKMESH_POLICY=$P ./akmesh policy --check $E/ok.txt    -> rc=0
+    AKMESH_POLICY=$P ./akmesh policy --check $F/secret.txt-> rc=1
+    AKMESH_POLICY=/tmp/badpol.json ./akmesh echo hallo    -> Exit 1, "unexpected EOF"
+    AKMESH_POLICY=/tmp/gibtsnicht.json ./akmesh echo hallo-> Exit 1
+
+Kosten des Starters, 100 Aufrufe `./akmesh echo x`:
+
+    ohne Policy: 0,84 s
+    mit Policy:  1,96 s
+
+Das sind rund 11 ms mehr pro Befehl (zwei zusätzliche exec).
+
+Batterie und Tests mit diesem Stand: ./scripts/test-akmesh.sh ./akmesh 587
+Prüfungen, 0 Fehler; ./akmesh.exe 413 Prüfungen, 0 Fehler; go vet ./... 0,
+go test ./... 0 Fehler. Der neue Test internal/policy/landlock_enforcement_test.go
+fährt 20 Pipelines am Kind (0,52 s) und ist ohne den Fix rot.
+

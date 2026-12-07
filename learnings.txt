@@ -61,3 +61,4 @@
             aus dem aufgeloesten Verzeichnis lasen und die ID aus ref+Digest
             bildeten. ID nur aus dem Inhalt, Name aus dem eigenen Verzeichnis.
 help-audit.sh las nur die erste OURS_ALL-Zeile: ein Befehl, der in build-bb.sh per Bedingungszeile angehaengt wird (mount narwal), fiel still aus dem Hilfe-Gate. Beim Aendern solcher Skripte pruefen, welche Zeilen die Liste wirklich erzeugt - ein gruener Audit mit fehlendem Befehl sieht wie Erfolg aus.
+Landlock hängt am aufrufenden Thread, nicht am Prozess: Regeln in main lassen die schon vorhandenen Go-Threads frei, und eine Pipeline-Stufe landet genau dort. LockOSThread allein hilft nicht; erst ein Starter, der die Regeln anwendet und sich dann per exec ersetzt, macht den Prozess einthreadig und eingesperrt. Der Start gehört in ein init() des Pakets, weil der u-root-Verteiler einen argv-Marker wie __confine vor jedem main als unbekannten Befehl beantwortet.

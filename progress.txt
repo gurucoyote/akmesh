@@ -402,3 +402,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 06.12.2026 acmesh-s1hn.7 (Teil): README, Lizenzabsatz, Design-Doku und Download-Doku um sqlite3 ergaenzt; Download-Schnitt wartet auf Martins Entscheidung
 06.12.2026 acmesh-s1hn.7: sqlite3 nur im vollen Download (Capability db), Grenzpruefungen fuer core/docs/full am Binary belegt, Groessen und Doku nachgezogen
 07.12.2026 acmesh-x1zx: CGO_ENABLED=0 im Bau (statisch), Profilnamen akmesh-profile-* gegen Kollision mit Split-Binaries, test-tiers 129/0 gruen
+07.12.2026 acmesh-ztjc: Landlock gilt jetzt unabhängig vom Thread - Starter mit zwei exec im init des Policy-Pakets, Pipeline 50/50 und Aufruf ohne Pipe 30/30 verweigert, Test am Kind, Linux 587/0 und Windows 413/0 Prüfungen, rund 11 ms Aufschlag je Befehl

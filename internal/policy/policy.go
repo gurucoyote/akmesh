@@ -78,10 +78,28 @@ func InitFromEnv() error {
 		active = nil
 		return nil
 	}
+	confined := os.Getenv("AKMESH_CONFINED") != ""
+	if confined && os.Getenv("AKMESH_POLICY_JSON") != "" {
+		p, err := Parse([]byte(os.Getenv("AKMESH_POLICY_JSON")), path)
+		if err != nil {
+			activeErr = err
+			return err
+		}
+		p.source = path
+		active = p
+		return nil
+	}
 	p, err := LoadFile(path)
 	if err != nil {
 		activeErr = err
 		return err
+	}
+	if confined {
+		// The launcher already applied this ruleset and exec'd us; the domain
+		// came with the exec. Enforcing again would only stack a second one.
+		p.source = path
+		active = p
+		return nil
 	}
 	if err := p.Enforce(); err != nil {
 		activeErr = fmt.Errorf("policy %s: %w", path, err)

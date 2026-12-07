@@ -1,3 +1,5 @@
+//go:build !linux
+
 package policy
 
 import (
@@ -12,8 +14,8 @@ var enterOnce sync.Once
 // process. A broken policy ends the process instead of letting it run
 // unconfined: a typo in the policy file must never silently mean "no policy".
 //
-// Every per-command main calls this first, so that a command reached through its
-// own package obeys the same rule as one reached through the table (acmesh-mq1).
+// On Linux the policy is applied by the launcher stage in confine_linux.go,
+// which replaces Enter; there it is a no-op because init already acted.
 func Enter() {
 	enterOnce.Do(func() {
 		if err := InitFromEnv(); err != nil {

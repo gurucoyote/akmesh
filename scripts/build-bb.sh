@@ -61,6 +61,27 @@ linux)
 esac
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# One build at a time. Two runs share .build/gen and the pinned u-root checkout:
+# the second run deletes the tree the first is still writing into, and makebb
+# then fails on a random package with ENOENT in vendor/ (reproduced 07.12.2026,
+# acmesh-pc7v). The lock turns that into one clear refusal.
+LOCK_DIR="$ROOT/.build/build.lock"
+mkdir -p "$ROOT/.build"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+	owner=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+	if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+		# A killed run leaves its lock behind; take it over.
+		rm -rf "$LOCK_DIR"
+		mkdir "$LOCK_DIR" || { echo "build-bb: cannot take the build lock" >&2; exit 1; }
+	else
+		echo "build-bb: another build is running${owner:+ (pid $owner)}; one build at a time" >&2
+		exit 1
+	fi
+fi
+echo $$ > "$LOCK_DIR/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT
+
 # A profile other than full gets its own file name, so both builds can sit next
 # to each other without one overwriting the other - and without colliding with
 # the split binaries akmesh-docs, akmesh-net, akmesh-shell and akmesh-write,

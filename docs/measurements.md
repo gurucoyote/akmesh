@@ -9115,3 +9115,36 @@ Rechnung rot ("last monday" from 2026-12-07: got 2026-12-07, GNU says
 2026-11-30; time of day is 12:30:00, GNU returns midnight), mit dem Fix grün.
 Batterie mit diesem Stand: Linux 587 Prüfungen, 0 Fehler.
 
+### makebb: ENOENT beim Kopieren nach .build/gen/vendor (acmesh-pc7v, 07.12.2026)
+
+Reproduziert, nicht geraten. Ein laufender Bau wurde gestört, indem der
+Generierungsordner genau während der Generierung gelöscht wurde:
+
+    ./scripts/build-bb.sh linux &            # bis "Build environment" im Log steht
+    sleep 8 && rm -rf .build/gen
+
+Ergebnis, wörtlich:
+
+    Preserving bb generated source directory at /root/akmesh/.build/gen due to
+    error: collecting and putting dependencies in place failed: writing package
+    github.com/gurucoyote/akmesh/internal/anymd failed: error writing Go file to
+    ".../vendor/github.com/gurucoyote/akmesh/internal/anymd/run.go": open
+    .../run.go: no such file or directory
+
+Damit ist das scheinbar zufällige Paket erklärt: es ist das Paket, dessen Datei
+gerade geschrieben wurde, als der Baum verschwand. Den Baum entfernt der nächste
+Bau selbst - `scripts/build-bb.sh` ruft vor makebb `rm -rf .build/gen`. Zwei
+Bauten gleichzeitig (oder ein Wiederholungsversuch, während der erste noch
+läuft) löschen einander also den Boden weg; makebb selbst ist nicht schuld.
+
+Fix: eine Sperre über `.build/build.lock` (mkdir, PID darin). Ein zweiter Bau
+endet mit
+
+    build-bb: another build is running (pid 3288473); one build at a time
+
+und Rückgabewert 1, der laufende Bau bleibt ungestört. Eine Sperre von einem
+abgebrochenen Lauf (PID lebt nicht) wird übernommen; geprüft mit einer Sperre auf
+PID 999999, der folgende Windows-Bau lief durch. Am sauberen Lauf geprüft: der
+Linux-Bau mit gesetzter Sperre daneben endete mit rc=0, die Sperre war danach
+weg.
+

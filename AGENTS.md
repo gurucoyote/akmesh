@@ -69,8 +69,10 @@ are English; documents meant for Martin are German.
   old text (go:embed). It fails instead of shipping the old wording.
 - Build artifacts (`akmesh`, `akmesh.exe`, `.cache/`, `.gopath/`) stay untracked.
 - Run the two targets one after the other, never in parallel: both builds touch
-  the pinned u-root checkout (the dispatcher rename) and use git there, so a
-  parallel run fails with "Another git process seems to be running".
+  the pinned u-root checkout (the dispatcher rename) and use git there. A lock in
+  `.build/build.lock` refuses the second run with one clear line; before it
+  existed, the second run deleted the tree the first was writing into and makebb
+  failed on a random package with ENOENT (acmesh-pc7v).
 - Downloads are cut by capability, not by group: `keep-cap files shell inspect`
   is an allowlist, everything not named is out. The capabilities live next to the
   groups in `internal/cmdlist/caps.go`; `TestEveryCommandHasCapability` fails

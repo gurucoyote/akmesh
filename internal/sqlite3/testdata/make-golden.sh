@@ -122,6 +122,15 @@ run 066-limit-unknown '$SQLITE "$DB" ".limit bogus"'
 run 067-limit-usage '$SQLITE "$DB" ".limit length 5 6"'
 run 070-timeout-silent 'printf ".timeout 5000\n.timeout abc\n.timeout\nSELECT 1;\n" | $SQLITE "$DB"'
 
+# .eqp: the plan tree of statements that return columns.
+# ".eqp full" is not recorded: the bytecode dump after the plan is not
+# implemented in akmesh and is refused with a line naming on/off
+# (docs/design/sqlite3.md).
+run 071-eqp-on '$SQLITE -cmd ".eqp on" "$DB" "SELECT id, name FROM users WHERE id = 1"'
+run 072-eqp-compound 'printf ".eqp on\nSELECT name FROM users UNION SELECT name FROM users;\n" | $SQLITE "$DB"'
+run 073-eqp-bad '$SQLITE "$DB" ".eqp maybe"'
+run 074-eqp-usage '$SQLITE "$DB" ".eqp"'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages

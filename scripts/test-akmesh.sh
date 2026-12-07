@@ -224,7 +224,7 @@ check nl-numbered "     1	a" "$(printf 'a\n' | run nl | tr -d '\r')"
 # shell in internal/sqlite3/testdata/cases: stdout, stderr and exit code of all
 # 49 cases, compared byte for byte after the documented normalisation.
 golden=$("$REPO_DIR/scripts/test-sqlite3-golden.sh" "$BIN" 2>&1 | tail -1)
-check sqlite3-golden "cases: 49, failures: 0" "$golden"
+check sqlite3-golden "cases: 53, failures: 0" "$golden"
 
 # hashing against the system tool when there is one
 printf 'hallo\n' > h.txt

@@ -84,6 +84,10 @@ Umgesetzt und mit Golden-Fällen belegt:
   gestellt, in jedem Modus.
 - .timeout MS: still, ohne Argument wirkungslos, unlesbarer Wert zählt als 0 -
   das ist das atoi der Referenz.
+- .eqp on|off: zeichnet vor jedem Ergebnis-statement den Plan als Baum
+  ("QUERY PLAN", "|--"/"`--", Einrückung um drei Spalten je Ebene), wie die
+  Referenz; Statements ohne Spalten (INSERT, DDL) bekommen keinen Plan. Ein Wert,
+  der kein Boolean ist, wird mit der Referenzzeile quittiert und schaltet ab.
 
 Bewusst anders als die Referenz, eine Grenze der Engine:
 
@@ -97,8 +101,10 @@ Bewusst anders als die Referenz, eine Grenze der Engine:
 Offen, als Ticket geschnitten (API ist vorhanden, der Aufwand ist der Grund für
 den Schnitt):
 
-- .eqp und .explain (acmesh-ke6e): reine Shell-Logik über EXPLAIN QUERY PLAN
-  bzw. EXPLAIN, kein neuer C-Aufruf.
+- .explain (acmesh-ke6e): reine Shell-Logik über EXPLAIN, kein neuer C-Aufruf.
+  .eqp ist gebaut, aber nur on/off; "full" (Bytecode-Tabelle hinter dem Plan),
+  "trace" und "trigger" lehnt akmesh mit einer Zeile ab, die die unterstützten
+  Werte nennt - der Bytecode-Druck ist nicht implementiert.
 - .trace mit --stmt/--profile/--row/--close (acmesh-gef2): Xsqlite3_trace_v2.
 - .dbconfig und .filectrl (acmesh-bvvf): Xsqlite3_db_config und
   Xsqlite3_file_control.

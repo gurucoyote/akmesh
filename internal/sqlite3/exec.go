@@ -13,7 +13,7 @@ import (
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".parameter, .backup, .bail, .changes, .crlf, .databases, .dump, .echo, .exit, .fullschema, .headers, .help, .import, .indexes, .limit, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
+const supportedDots = ".parameter, .backup, .bail, .changes, .crlf, .databases, .dump, .echo, .eqp, .exit, .fullschema, .headers, .help, .import, .indexes, .limit, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -214,6 +214,15 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 		}
 
 		n := p.e.columnCount(stmt)
+		// .eqp draws the plan of statements that return columns, like the
+		// reference (INSERT and DDL get none).
+		if p.o.eqp && n > 0 {
+			stmtSQL := sql
+			if tail != "" {
+				stmtSQL = sql[:len(sql)-len(tail)]
+			}
+			p.explainQueryPlan(stmtSQL, stderr)
+		}
 		names := make([]string, n)
 		for i := range names {
 			names[i] = p.e.columnName(stmt, i)
@@ -433,6 +442,8 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		return p.dotOnOff(args, "stats", stderr, func(on bool) { p.o.stats = on }), false
 	case "limit":
 		return p.dotLimit(args, stderr), false
+	case "eqp":
+		return p.dotEqp(args, stderr), false
 	case "timeout":
 		return p.dotTimeout(args, stderr), false
 	case "once":

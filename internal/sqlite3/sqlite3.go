@@ -29,6 +29,7 @@ type options struct {
 	onceFile    string
 	stats       bool
 	timer       bool
+	eqp         bool
 	changes     bool
 	params      map[string]string
 }

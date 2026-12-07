@@ -9218,3 +9218,30 @@ Falle des Erzeugers: make-golden.sh schreibt ALLE Fälle neu und überschreibt
 dabei die handgepflegte Erwartung von 052-error-dot (akmesh-Text statt
 Referenztext). Nach jedem Lauf `git diff` auf testdata/cases prüfen und 052 aus
 dem Repo zurückholen, dann nur den Befehlslisten-Text fortschreiben.
+
+### sqlite3: .eqp gegen die Referenz (acmesh-ke6e, 07.12.2026)
+
+Referenz /usr/bin/sqlite3 3.50.2, Engine 3.54.1. Fixture: users mit Index
+users_name (internal/sqlite3/testdata/fixture.sql).
+
+Form, gemessen:
+
+    .eqp on    -> "QUERY PLAN" und darunter der Baum, vor den Zeilen des
+                  Statements; Statements ohne Spalten (INSERT, DDL) bekommen
+                  keinen Plan
+    Baum       -> "|--" für eine Zeile mit Geschwistern darunter, "`--" für die
+                  letzte, Einrückung drei Spalten je Ebene, Fortsetzungsbalken
+                  "|  " für Vorfahren, die nicht die letzte sind
+    .eqp full  -> nach dem Plan die VDBE-Tabelle (addr, opcode, p1..p5, comment);
+                  in akmesh nicht implementiert und abgelehnt
+    .eqp maybe -> stderr: ERROR: Not a boolean value: "maybe". Assuming "no".  rc=0
+    .eqp       -> stderr: Usage: .eqp off|on|trace|trigger|full                rc=1
+
+Darstellung gleich, Text der Engine nicht: für eine UNION-Abfrage sagt 3.50.2
+"COMPOUND QUERY / LEFT-MOST SUBQUERY / UNION USING TEMP B-TREE", die Engine
+3.54.1 sagt "MERGE (UNION) / LEFT / RIGHT". Der Baum ist derselbe, nur die
+Zeilen heißen anders. Deshalb trägt Fall 072 die Engine-Texte als Erwartung (so
+wie 052 den akmesh-Text trägt); make-golden.sh überschreibt beide, nach jedem
+Lauf also 052 und 072 aus dem Repo zurückholen.
+
+Golden-Batterie mit diesem Stand: 53 Fälle, 0 Fehler, Linux.

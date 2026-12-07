@@ -109,7 +109,13 @@ den Schnitt):
   nur on/off; "full" (Bytecode-Tabelle hinter dem Plan), "trace" und "trigger"
   lehnt akmesh mit einer Zeile ab, die die unterstützten Werte nennt - der
   Bytecode-Druck ist nicht implementiert.
-- .trace mit --stmt/--profile/--row/--close (acmesh-gef2): Xsqlite3_trace_v2.
+- .trace mit --stmt/--expanded/--profile/--row/--close (acmesh-gef2): gebaut.
+  Ziel ist stdout, stderr oder eine Datei; je Ereignis eine Zeile mit dem
+  Statement-Text (Semikolon ergaenzt, wenn es fehlt), --profile haengt
+  " -- N ns" an, --row druckt je Ergebniszeile, --close die Schliesszeile.
+  Die Schalter werden je Aufruf neu gelesen, das Ziel bleibt. Callback ueber
+  das Muster aus hooks.go. .parameter arbeitet ohne SQL, deshalb fehlen dessen
+  temp-Tabellen-Zeilen gegenueber der Referenz (docs/measurements.md).
 - .dbconfig und .filectrl (acmesh-bvvf): gebaut. .dbconfig listet 21 Schalter
   alphabetisch, liest, setzt und meldet den Stand danach; die Shell setzt beim
   Öffnen defensive an, load_extension an und trusted_schema aus, weil das die

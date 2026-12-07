@@ -13,7 +13,7 @@ import (
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".parameter, .auth, .backup, .bail, .changes, .clone, .crlf, .databases, .dbconfig, .dump, .echo, .eqp, .exit, .explain, .filectrl, .fullschema, .headers, .help, .import, .indexes, .intck, .limit, .lint, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
+const supportedDots = ".parameter, .auth, .backup, .bail, .changes, .clone, .crlf, .databases, .dbconfig, .dump, .echo, .eqp, .exit, .explain, .filectrl, .fullschema, .headers, .help, .import, .indexes, .intck, .limit, .lint, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .trace, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -67,7 +67,13 @@ type printer struct {
 	// explainRender marks one statement that is drawn in explain form while
 	// the mode stays what it was ("explain: auto").
 	explainRender bool
-	stmtStart   time.Time
+	// The .trace state: out is nil while the trace is off, file is the one an
+	// ".trace FILE" call opened, mask is the set of events asked for.
+	traceOut      io.Writer
+	traceFile     *os.File
+	traceMask     uint32
+	traceExpanded bool
+	stmtStart     time.Time
 }
 
 // switchOutput points the printer at f, or back at stdout when f is nil.
@@ -484,6 +490,8 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		return p.dotAuth(args, stderr), false
 	case "timeout":
 		return p.dotTimeout(args, stderr), false
+	case "trace":
+		return p.dotTrace(args, stderr), false
 	case "once":
 		if len(args) == 0 {
 			fmt.Fprintln(stderr, "Usage: .once FILE")

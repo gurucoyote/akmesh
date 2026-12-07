@@ -636,6 +636,7 @@ func (p *printer) dotOpen(args []string, stderr io.Writer) int {
 		file = ":memory:"
 	}
 	p.e.close()
+	p.traceReset()
 	p.e = ne
 	// The reference's new connection has no authorizer either (measured): the
 	// lines stop after .open until .auth is given again.

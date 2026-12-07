@@ -43,8 +43,8 @@ type options struct {
 
 func defaultOptions() *options {
 	return &options{
-		dbName:      ":memory:",
-		mode:        "list",
+		dbName: ":memory:",
+		mode:   "list",
 		// The C shell starts in auto (measured: a bare ".show" prints
 		// "explain: auto"), so a plain "EXPLAIN ..." is drawn in explain form.
 		explain:     "auto",

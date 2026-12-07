@@ -9435,3 +9435,61 @@ Belege: Golden-Faelle 097 bis 102 (SELECT, DDL mit Index und View, off, Usage,
 Fehlerwert, Quoting im Namen); Go-Tests TestAuthPrintsDecisionsOnStdout,
 TestAuthUsage, TestAuthBadValue, TestAuthStopsAfterOpen, TestAuthLineFormat,
 TestAuthTrampolineFailsClosed, TestAuthActionNames.
+
+### sqlite3: .trace gegen die Referenz (acmesh-gef2, 07.12.2026)
+
+Referenz /usr/bin/sqlite3 3.50.2, Engine 3.54.1. Verglichen mit
+`printf ".trace ...\n..." | sqlite3 :memory:` gegen denselben Lauf mit akmesh;
+17 Faelle (Ziele stdout/stderr/Datei, alle Schalter einzeln und kombiniert,
+.trace ohne Argument, off, unbekannte Option, unerreichbare Datei, Trigger,
+mehrzeiliges SQL, .output, .open, -cmd, zwei Ziele nacheinander) waren
+byte-gleich in stdout, stderr, rc und Dateiinhalt. Nur die Nanosekundenzahl
+von --profile schwankt (Beispiel: 0 ns gegen 1000000 ns), deshalb kein
+Golden-Fall dafuer, sondern TestTraceProfileFormat auf die Form.
+
+Ziele und Zustand:
+- `.trace stdout|stderr|DATEI`; eine Datei wird bei jedem Aufruf neu angelegt
+  (os.Create, kein Anhaengen). Das Ziel bleibt bis zum naechsten Ziel.
+- Die Schalter werden bei jedem Aufruf neu gelesen: --stmt (Vorgabe), --profile,
+  --row, --close; --expanded setzt Parameterwerte ein, --plain nimmt das
+  zurueck. Ohne Maskenschalter gilt nach jedem Aufruf wieder --stmt, ein
+  frueheres --profile ist dann weg; `.trace` ohne Argument macht dasselbe.
+- `off` schaltet ab und schliesst die Datei. Eine unerreichbare Datei meldet
+  `Error: cannot open "x"` auf stderr, laesst den Trace wie er war, rc 0.
+- Eine unbekannte Option meldet `Unknown option "--x" on ".trace"`, rc 1.
+
+Form:
+- Je Ereignis eine Zeile mit dem Statement-Text; ein fehlendes Semikolon wird
+  ergaenzt (gemessen mit SQL auf der Kommandozeile ohne Semikolon). Text mit
+  Semikolon bleibt einmalig; Triggerkoerper erscheinen als `-- TRIGGER tr;` und
+  `-- INSERT INTO log VALUES(new.a);`.
+- --profile haengt ` -- N ns` an dieselbe Zeile und kommt nach der Ausfuehrung
+  (also nach den Zeilen der Abfrage).
+- --row druckt den Text je Ergebniszeile, vor der Zeile selbst; Statements
+  ohne Zeilen erzeugen nichts.
+- Statement-Ereignisse ohne Text werden uebersprungen: SQLite fuehrt beim
+  Ausfuehren eines DDL interne Statements ohne SQL-Text aus, und die Referenz
+  druckt dafuer nichts. akmesh filtert dieselben Ereignisse (leerer Text).
+- --close druckt `-- closing database connection`; das passiert auch beim
+  Wechsel per .open und am Prozessende nach den Ergebniszeilen (gemessen).
+- Die Trace-Zeilen gehen an das gewaehlte Ziel, nicht an das .output-Ziel:
+  `.output f` lenkt nur die Ergebnisse um.
+
+Bewusste Abweichung: `.parameter` haelt die Werte in einer Go-Map, die
+Referenz in einer Tabelle temp.sqlite_parameters. Mit Trace sieht man bei der
+Referenz deren CREATE/REPLACE/SELECT, bei akmesh nicht; die eingesetzten Werte
+bei --expanded sind dieselben. Deshalb traegt der Golden-Fall 104 keine
+.parameter-Zeilen.
+
+Callback-Weg: derselbe wie bei .auth (hooks.go): Trampolin als
+Paketfunktion, funcPointer, DB-Handle als pArg, Zuordnung im gemeinsamen
+Register. Die Nanosekunden von --profile werden mit libc.Xmemcpy in ein int64
+kopiert, weil go vet den direkten Deref eines uintptr ablehnt (CI ruft
+`go vet ./...`). Das --close-Ereignis kommt waehrend sqlite3_close_v2, deshalb
+loescht engine.close die Registrierung erst danach.
+
+Belege: Golden-Faelle 103 bis 110; Go-Tests TestTraceDefaultPrintsStatements,
+TestTraceAddsMissingSemicolon, TestTraceExpandedReplacesNullParameters,
+TestTraceRowPerRow, TestTraceProfileFormat, TestTraceOff,
+TestTraceUnknownOption, TestTraceMissingFile, TestTraceNoArgumentResetsMask,
+TestTraceFileTarget, TestTraceStopsAfterOpen.

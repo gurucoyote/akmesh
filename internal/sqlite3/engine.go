@@ -94,8 +94,10 @@ func (e *engine) close() {
 		return
 	}
 	if e.db != 0 {
-		authForget(e.db)
+		// The hook registration goes after the close: a --close trace line is
+		// reported during it and still needs its printer.
 		sqlite.Xsqlite3_close_v2(e.tls, e.db)
+		hookForget(e.db)
 		e.db = 0
 	}
 	e.tls.Close()

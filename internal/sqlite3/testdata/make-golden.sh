@@ -192,6 +192,21 @@ run 100-auth-usage 'printf ".auth\n" | $SQLITE "$DB"'
 run 101-auth-bad 'printf ".auth banana\nSELECT 5;\n" | $SQLITE "$DB"'
 run 102-auth-quoting 'printf ".auth ON\nCREATE TABLE \"we\"\"ird\"\"x\"(\"c\"\"d\");\n" | $SQLITE "$DB"'
 
+# .trace: statement lines on the chosen target, one per event, with the
+# reference's trailing semicolon. "--profile" is not recorded: its nanosecond
+# number changes on every run (TestTraceProfileFormat checks the shape).
+# "--expanded" is recorded without .parameter: the reference keeps parameters
+# in a temp table that it traces, akmesh binds them without SQL and traces
+# nothing there (docs/measurements.md).
+run 103-trace-default 'printf ".trace stdout\nCREATE TABLE tr_t(a);\nINSERT INTO tr_t VALUES(1);\nSELECT a FROM tr_t;\n" | $SQLITE "$DB"'
+run 104-trace-expanded 'printf ".trace stdout --expanded\nCREATE TABLE tr_t(a);\nINSERT INTO tr_t VALUES(?1);\n" | $SQLITE "$DB"'
+run 105-trace-row 'printf ".trace stdout --row\nCREATE TABLE tr_t(a);\nINSERT INTO tr_t VALUES(1),(2);\nSELECT a FROM tr_t;\n" | $SQLITE "$DB"'
+run 106-trace-off 'printf ".trace stdout\n.trace off\nSELECT 7;\n" | $SQLITE "$DB"'
+run 107-trace-bad-option 'printf ".trace stdout --nope\n" | $SQLITE "$DB"'
+run 108-trace-trigger 'printf ".trace stdout\nCREATE TABLE tr_t(a);\nCREATE TABLE tr_log(x);\nCREATE TRIGGER tr_g AFTER INSERT ON tr_t BEGIN INSERT INTO tr_log VALUES(new.a); END;\nINSERT INTO tr_t VALUES(7);\n" | $SQLITE "$DB"'
+run 109-trace-close 'printf ".trace stdout --close\nSELECT 1;\n" | $SQLITE "$DB"'
+run 110-trace-file 'printf ".trace tr.log\nSELECT 5;\n" | $SQLITE "$DB"; cat tr.log'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages

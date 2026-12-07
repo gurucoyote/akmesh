@@ -3,8 +3,6 @@ package sqlite3
 import (
 	"fmt"
 	"io"
-	"sync"
-	"unsafe"
 
 	"modernc.org/libc"
 	sqlite "modernc.org/sqlite/lib"
@@ -39,50 +37,21 @@ func (p *printer) dotAuth(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// authPrinters maps an open database handle to the printer that must receive
-// the authorizer lines. The callback cannot be a closure: the generated API
-// takes a plain function pointer, so the state travels through the handle that
-// SQLite hands back as the callback argument.
-var authPrinters = struct {
-	mu sync.RWMutex
-	m  map[uintptr]*printer
-}{m: map[uintptr]*printer{}}
-
 // setAuthorizer installs or removes the callback on the current connection.
 func (p *printer) setAuthorizer(on bool) {
 	if p.e == nil || p.e.db == 0 {
 		return
 	}
 	if !on {
-		p.forgetAuthorizer()
 		sqlite.Xsqlite3_set_authorizer(p.e.tls, p.e.db, 0, 0)
 		p.o.auth = false
 		return
 	}
-	authPrinters.mu.Lock()
-	authPrinters.m[p.e.db] = p
-	authPrinters.mu.Unlock()
+	hookSet(p.e.db, p)
 	// The handle is passed back as the callback's argument, which is how the
 	// trampoline finds its printer.
 	sqlite.Xsqlite3_set_authorizer(p.e.tls, p.e.db, funcPointer(authTrampoline), p.e.db)
 	p.o.auth = true
-}
-
-// forgetAuthorizer drops the registration for the current handle, if any.
-func (p *printer) forgetAuthorizer() {
-	if p.e == nil || p.e.db == 0 {
-		return
-	}
-	authForget(p.e.db)
-}
-
-// authForget drops the registration for one handle; called when the
-// connection is closed so that a recycled address cannot reach a stale
-// printer.
-func authForget(db uintptr) {
-	authPrinters.mu.Lock()
-	delete(authPrinters.m, db)
-	authPrinters.mu.Unlock()
 }
 
 // authTrampoline is the C callback. SQLite passes the database handle that was
@@ -90,9 +59,7 @@ func authForget(db uintptr) {
 // printer denies, so a lost registration fails closed instead of allowing
 // everything.
 func authTrampoline(_ *libc.TLS, db uintptr, action int32, z1, z2, zDB, zTrigger uintptr) int32 {
-	authPrinters.mu.RLock()
-	p := authPrinters.m[db]
-	authPrinters.mu.RUnlock()
+	p := hookGet(db)
 	if p == nil {
 		return int32(sqlite.SQLITE_DENY)
 	}
@@ -129,13 +96,4 @@ var authActionNames = []string{
 	"INSERT", "PRAGMA", "READ", "SELECT", "TRANSACTION", "UPDATE", "ATTACH",
 	"DETACH", "ALTER_TABLE", "REINDEX", "ANALYZE", "CREATE_VTABLE", "DROP_VTABLE",
 	"FUNCTION", "SAVEPOINT", "RECURSIVE",
-}
-
-// funcPointer turns a top-level Go function into the uintptr the generated C
-// API takes for a callback. It is the same rule modernc's own driver uses for
-// its authorizer and functions: a function value is a pointer to the function,
-// and that pointer lives in a read-only section. Closures must not be passed,
-// because their value would not be a code pointer.
-func funcPointer[T any](f T) uintptr {
-	return *(*uintptr)(unsafe.Pointer(&struct{ f T }{f}))
 }

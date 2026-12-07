@@ -3,6 +3,7 @@
 package mount
 
 import (
+	"os"
 	"reflect"
 	"testing"
 
@@ -47,5 +48,34 @@ func TestSplitOptionsClears(t *testing.T) {
 	flags, _ := splitOptions([]string{"ro,rw"})
 	if flags&unix.MS_RDONLY != 0 {
 		t.Errorf("flags = %#x, want MS_RDONLY cleared by rw", flags)
+	}
+}
+
+// A missing mount point is created, parents included, and a second call does
+// nothing (acmesh-y3ej: WSL ships only /mnt/c, a stick on D: had no folder).
+func TestEnsureTargetCreatesMissingPoint(t *testing.T) {
+	dir := t.TempDir()
+	target := dir + "/mnt/d"
+	if err := ensureTarget(target); err != nil {
+		t.Fatalf("ensureTarget: %v", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("target not a directory: %v", err)
+	}
+	if err := ensureTarget(target); err != nil {
+		t.Fatalf("second ensureTarget: %v", err)
+	}
+}
+
+// An unreadable target reports the path and the reason instead of mounting.
+func TestEnsureTargetReportsFailure(t *testing.T) {
+	dir := t.TempDir()
+	file := dir + "/plain"
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureTarget(file + "/below"); err == nil {
+		t.Fatalf("want an error for a path below a regular file")
 	}
 }

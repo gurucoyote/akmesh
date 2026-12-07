@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/gurucoyote/akmesh/internal/mount"
+	"github.com/gurucoyote/akmesh/internal/mountwin"
 	"github.com/gurucoyote/narwal"
 )
 
@@ -20,6 +21,7 @@ import (
 // the honest answer needs.
 func init() {
 	Commands["mount"] = mount.Run
+	Commands["mountwin"] = mountwin.Run
 	Commands["narwal"] = runNarwal
 }
 

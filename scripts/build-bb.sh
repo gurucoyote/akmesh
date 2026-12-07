@@ -425,7 +425,7 @@ OURS_ALL="apk apkbuild apkreport apkguard adduser addgroup deluser delgroup rmdi
 # "/bin/mount --internal-only -t drvfs C: /mnt/c", and that filesystem type has
 # to be handed to WSL's own /init. On Windows the command does not exist, as
 # before.
-[ "$GOOS" = linux ] && OURS_ALL="$OURS_ALL mount"
+[ "$GOOS" = linux ] && OURS_ALL="$OURS_ALL mount mountwin"
 # narwal is on both: Linux runs the boxes, Windows hands the call to the WSL
 # distribution (acmesh-4uu2). mount stays Linux only for now.
 

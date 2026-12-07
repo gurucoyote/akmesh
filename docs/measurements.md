@@ -9611,3 +9611,24 @@ Batterie auf beiden Seiten zu "<engine-version>", wie schon die Versionszeile.
 Go-Tests
 TestDbToTextBasicShape, TestDbToTextVisibleCharacters, TestDbToTextEmptyFile,
 TestDbToTextEmptyMemory, TestDbToTextMemoryWithTable.
+
+### mount: fehlender Zielpunkt und mountwin (acmesh-y3ej, 07.12.2026)
+
+Gemessen auf diesem Rechner (WSL, akmesh als root):
+
+- `./akmesh mount -t tmpfs none /tmp/mnttest/a/b` legte beide Ordner an und
+  mountete; rc 0, `ls -ld` zeigt drwxrwxrwt auf dem neuen Punkt. Der Anlass
+  steht im Ticket: ohne das Anlegen kam "mount: 9p: no such file or directory",
+  eine Meldung ueber das Dateisystem, die den fehlenden Ordner meinte.
+- `./akmesh mountwin` (ohne Argument) meldete `D: at /mnt/d` und
+  `X: at /mnt/x`, rc 0; /proc/self/mounts fuehrt beide als 9p drvfs und
+  `ls /mnt/d` zeigt den Inhalt des Sticks (boot_out.txt, code.py - CircuitPython).
+  Ein zweiter Lauf meldet "mountwin: nothing new; a drive that is not connected
+  stays out", rc 0.
+- `./akmesh mountwin d` bei bereits gemountetem D: meldet dasselbe und rc 0;
+  ein ausdruecklich genanntes Laufwerk, das nicht hochkommt, ergibt rc 1
+  (Go-Test TestRunNamedDriveFails).
+
+mountwin liest /proc/self/mounts und laesst bereits gemountete Punkte aus, statt
+ein EBUSY zu provozieren. Es ist Linux-only wie mount (OURS_ALL nur fuer
+GOOS=linux), Gruppe System, Faehigkeit privileged.

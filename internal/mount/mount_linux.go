@@ -28,6 +28,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ensureTarget creates a mount point and its parents when they are missing.
+// An existing path is left alone, so a second call is silent.
+func ensureTarget(target string) error {
+	if _, err := os.Stat(target); err == nil {
+		return nil
+	}
+	return os.MkdirAll(target, 0o755)
+}
+
 // drvfsInit is where WSL puts its own /init; it is a file the distribution does
 // not ship, WSL mounts it. Overridable so a test can point at a stub.
 var drvfsInit = "/init"
@@ -185,6 +194,15 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	}
 	source, target := pos[0], pos[1]
 	optString := strings.Join(options, ",")
+
+	// A missing target is created first (acmesh-y3ej): WSL starts with only
+	// /mnt/c, so mounting a stick on D: failed with "9p: no such file or
+	// directory", a message that sounds like a filesystem and means the
+	// folder.
+	if err := ensureTarget(target); err != nil {
+		fmt.Fprintf(stderr, "mount: %s: %v\n", target, err)
+		return 1
+	}
 
 	// The WSL case, and the reason this command exists.
 	if fsType == "drvfs" {

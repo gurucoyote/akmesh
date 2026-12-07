@@ -162,13 +162,14 @@ var caps = map[string]string{
 	"mkpasswd": CapAccounts,
 	"passwd":   CapAccounts,
 	"su":       CapAccounts,
-	// privileged (8).
+	// privileged (9).
 	"blkid":    CapPrivileged,
 	"dhclient": CapPrivileged,
 	"ip":       CapPrivileged,
 	"losetup":  CapPrivileged,
 	"mknod":    CapPrivileged,
 	"mount":    CapPrivileged,
+	"mountwin": CapPrivileged,
 	"setsid":   CapPrivileged,
 	"umount":   CapPrivileged,
 	// host (5).

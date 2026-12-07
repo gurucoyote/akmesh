@@ -183,6 +183,7 @@ var groups = map[string]string{
 	"mkcert":    System,
 	"mknod":     System,
 	"mount":     System,
+	"mountwin":  System,
 	"narwal":    Containers,
 	"policy":    System,
 	"printenv":  System,

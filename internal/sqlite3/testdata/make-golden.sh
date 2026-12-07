@@ -157,6 +157,15 @@ run 085-dbconfig-set 'printf ".dbconfig defensive off\\n.dbconfig defensive\\n" 
 run 086-dbconfig-unknown 'printf ".dbconfig bogus\\n.dbconfig DEFENSIVE\\n" | $SQLITE "$DB"'
 run 087-dbconfig-number 'printf ".dbconfig enable_fkey 2\\n.dbconfig enable_fkey\\n" | $SQLITE "$DB"'
 
+# .lint: the usage text, and the empty answer on a schema whose foreign keys are
+# covered. The suggestion line is covered by TestLintFkeyIndexesSuggestion; the
+# fixture has no uncovered key, so there is no golden line for it.
+# ".intck" has no golden case: the reference counts b-tree work in its own loop
+# (33 steps on the fixture) while akmesh counts rows (2), so only the semantics
+# match (docs/measurements.md).
+run 088-lint-usage 'printf ".lint\n" | $SQLITE "$DB"'
+run 089-lint-fkey-indexes 'printf ".lint fkey-indexes\n" | $SQLITE "$DB"'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages

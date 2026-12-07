@@ -117,8 +117,10 @@ den Schnitt):
   Referenz 3.50.2 hat keine sqlite_dbpage und druckt nur Kopfzeile und Fehler,
   unsere Engine hat sie - es gibt also keinen gemessenen Sollwert
   (docs/measurements.md).
-- .intck und .lint (acmesh-399f): SQL-Diagnose (integrity_check schrittweise,
-  fkey-indexes), kein C-Aufruf.
+- .intck und .lint (acmesh-399f): gebaut, SQL-Diagnose ohne C-Aufruf. .lint
+  kennt fkey-indexes und schlägt nur Indizes vor, die den Schlüssel wirklich
+  decken; .intck zählt seine eigenen Zeilen, die Schrittzahl der Referenz ist
+  eine andere Zählung derselben Arbeit (docs/measurements.md).
 - .auth (acmesh-qvbf): Xsqlite3_set_authorizer; die Referenz schreibt je
   Entscheidung eine Zeile ("authorizer: CREATE_TABLE \"t\" NULL \"main\" NULL").
 - .session (acmesh-cuzn): SESSION-API ist vorhanden, aber ein eigenes Thema

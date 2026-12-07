@@ -9312,3 +9312,32 @@ per diff gegen die Referenz Zeile für Zeile gleich.
 
 Beleg: Go-Tests TestCloneCopiesSchemaAndRows und TestCloneUsage grün; Golden 66
 Fälle, 0 Fehler auf Linux und Windows.
+
+### sqlite3: .intck und .lint gegen die Referenz (acmesh-399f, 07.12.2026)
+
+Referenz /usr/bin/sqlite3 3.50.2, Engine 3.54.1.
+
+.lint:
+- ohne Unterbefehl: `Usage lint sub-command ?switches...?`, `Where sub-commands
+  are:` und `    fkey-indexes`, auf stderr, rc 0.
+- `.lint fkey-indexes` druckt je Fremdschlüssel ohne passenden Index eine Zeile
+  `CREATE INDEX 'TABELLE_SPALTEN' ON 'TABELLE'('sp1', 'sp2'); --> vater(a,b)`;
+  die Namensform ist Tabelle plus Spaltennamen mit Unterstrich, die Spaltenliste
+  in einfachen Anführungszeichen und mit Komma-Leerzeichen getrennt, die
+  Vaterliste ohne Leerzeichen.
+- Gedeckt ist ein Schlüssel nur, wenn ein Index mit genau diesen Spalten beginnt:
+  ein Index auf (x) deckt den Schlüssel (x,y) nicht, das tut auch die Referenz
+  nicht. Auf der Fixture-Datei antwortet die Referenz leer, akmesh auch.
+
+.intck STEPS_PER_UNLOCK:
+- Ablauf wie die Referenz: PRAGMA integrity_check Zeile für Zeile, Fehlerzeilen
+  auf stdout, am Ende `N steps, M errors`; ohne Argument, mit 0 oder einem Wort
+  `Usage: .intck STEPS_PER_UNLOCK` auf stderr, rc 1.
+- Die Zahl der Schritte ist nicht vergleichbar: die Referenz zählt die Arbeit
+  ihres eigenen Durchlaufs (33 Schritte auf der Fixture, 18 auf einer kleineren
+  Datei, unabhängig von STEPS_PER_UNLOCK), akmesh zählt Zeilen des Checks
+  (2 auf jeder gesunden Datei). Die Bedeutung der Zeile - Fehlerzahl null -
+  stimmt; die Zahl davor ist die jeweils eigene Zählung. Deshalb kein
+  Golden-Fall für .intck, dafür TestIntckReportsZeroErrors und TestIntckUsage.
+
+Golden-Batterie mit diesem Stand: 68 Fälle, 0 Fehler auf Linux und Windows.

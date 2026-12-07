@@ -125,14 +125,6 @@ jobs:
         if: matrix.target == 'linux-arm64'
         uses: docker/setup-qemu-action@v3
 
-      - name: wine, to run the Windows cut on this runner
-        if: matrix.target == 'windows-amd64'
-        run: |
-          set -eu
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq wine 2>/dev/null ||
-            sudo apt-get install -y -qq --no-install-recommends wine64
-
       - name: Go
         uses: actions/setup-go@v5
         with:
@@ -160,7 +152,7 @@ jobs:
         run: |
           set -eu
           bin=$(ls dist/*/akmesh dist/*/akmesh.exe 2>/dev/null | head -1)
-          file "$bin"
+          command -v file >/dev/null 2>&1 && file "$bin" || true
           ./scripts/test-tiers.sh --profile "$PROFILE" "$bin"
 
       - name: upload the package
@@ -216,9 +208,45 @@ jobs:
         working-directory: akmesh
         run: ./scripts/test-tiers.sh .
 
+  windows-cuts:
+    name: the Windows cuts hold on Windows
+    needs: [build]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: akmesh
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version || github.ref }}
+          path: akmesh
+
+      - name: the five Windows packages
+        uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: '*-windows-amd64'
+
+      # A Windows binary is checked on Windows: wine on a Linux runner answers
+      # nothing and would turn every name into a failure (acmesh-eqs0).
+      - name: unpack and check
+        working-directory: akmesh
+        run: |
+          set -eu
+          for d in ../art/*-windows-amd64; do
+            profile=${d##*/}
+            profile=${profile%-windows-amd64}
+            mkdir -p "../work/$profile"
+            python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+              "$d"/*.zip "../work/$profile"
+            bin=$(ls "../work/$profile"/*.exe | head -1)
+            ./scripts/test-tiers.sh --profile "$profile" "$bin"
+          done
+
   publish:
     name: publish the release
-    needs: [build, tiers]
+    needs: [build, tiers, windows-cuts]
     runs-on: ubuntu-latest
     steps:
       - name: collect the packages

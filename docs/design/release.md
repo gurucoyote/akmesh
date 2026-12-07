@@ -69,8 +69,9 @@ a push event.
 
 The workflow runs every check on every cut, and it starts the binaries it
 packaged: linux directly, arm64 through qemu (`docker/setup-qemu-action`), and
-Windows through wine. A binary that cannot be started on the runner is a failed
-check, not a skip.
+the Windows binaries on `windows-latest`, where they ship. Wine on a Linux runner
+was tried first and answered nothing, so every name looked absent; a foreign
+binary is checked where it runs, not through an emulator that stays silent.
 
 ## When the number is not enough
 

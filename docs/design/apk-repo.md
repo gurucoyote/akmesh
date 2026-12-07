@@ -1,6 +1,6 @@
 # Ein eigenes apk-Repository
 
-> **Stand 07.12.2026: entschieden, noch nicht gebaut.**
+> **Stand 07.12.2026: Repo und Pages stehen (200 auf der Wurzel), Pakete noch nicht.**
 > Ort: GitHub Pages in einem eigenen Repo `gurucoyote/akmesh-apk`. Zuschnitt: Module,
 > nicht ein einziges Paket. Aufgenommen werden akmesh samt Schnitten und die
 > Schwesterprojekte kuhl, narwal, suntoad und remu.

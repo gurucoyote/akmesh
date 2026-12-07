@@ -9875,3 +9875,18 @@ haengen Clients an ihrem Cache.
 
 Der Client prueft den datahash des Pakets: eine .apk mit einem geaenderten Byte
 wird abgelehnt (Batterie, apkbuild-tamper-exit).
+
+### apk-Repo gurucoyote/akmesh-apk angelegt (07.12.2026)
+
+    $ gh repo create gurucoyote/akmesh-apk --public   -> public, default main
+    $ git push origin main gh-pages                    -> main 060cc35, gh-pages 4fa3ad8
+    $ gh api repos/gurucoyote/akmesh-apk/pages --jq .status
+    built
+    $ curl -s -o /dev/null -w '%{http_code}' https://gurucoyote.github.io/akmesh-apk/
+    200
+    $ curl -s -o /dev/null -w '%{http_code}' https://gurucoyote.github.io/akmesh-apk/keys/README.md
+    200
+
+Befund dabei: mit .nojekyll rendert Pages kein README.md als Startseite; die Wurzel
+antwortete 404, bis ein index.html im gh-pages-Branch lag. Der Schluessel selbst
+fehlt noch (acmesh-5cad), keys/ enthaelt nur die Erklaerung.

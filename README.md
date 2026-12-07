@@ -163,6 +163,23 @@ straight from a checkout or from the module proxy:
 
     go install github.com/gurucoyote/akmesh/cmd/jq@latest
 
+## Versions
+
+akmesh is pre-1.0, and the number says so. `akmesh --version`, or `-V`, prints
+the release a build came from, and every binary of a tree answers the same one,
+the split ones included:
+
+    $ akmesh --version
+    akmesh v0.2.0
+    $ akmesh-docs -V
+    akmesh-docs v0.2.0
+
+A build from a working copy says `dev` instead, so it cannot pass for a release.
+Releases are git tags `vMAJOR.MINOR.PATCH`: MINOR moves when a command is added
+or removed or a documented behaviour changes, PATCH for fixes, docs and build
+work. The current line is 0.2; there was no 0.1 release. The reasoning, and the
+point where 1.0 becomes honest, are in `docs/design/release.md`.
+
 ## Build
 
     GOTOOLCHAIN=auto ./scripts/build-bb.sh linux     # akmesh and the four parts

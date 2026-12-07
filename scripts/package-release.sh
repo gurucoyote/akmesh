@@ -44,7 +44,7 @@ BIN=akmesh
 [ "$PROFILE" = full ] || BIN="akmesh-profile-$PROFILE"
 [ "$GOOS" = windows ] && BIN="$BIN.exe"
 
-AKMESH_ARCH=$GOARCH ./scripts/build-bb.sh "$GOOS" "$PROFILE"
+AKMESH_ARCH=$GOARCH AKMESH_VERSION=$VERSION ./scripts/build-bb.sh "$GOOS" "$PROFILE"
 
 DIR="$OUTDIR/$NAME"
 rm -rf "$DIR"

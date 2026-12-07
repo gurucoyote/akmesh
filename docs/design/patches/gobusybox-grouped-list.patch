@@ -1,28 +1,37 @@
-# Replace gobusybox's flat command list with a call to our own printer, and let
-# a bare "akmesh" answer with the list instead of a failed dispatch.
+# Replace gobusybox's flat command list with a call to our own printer, let a
+# bare "akmesh" answer with the list instead of a failed dispatch, and answer
+# --version / -V from the same generated file.
 #
 # This patch does NOT touch a foreign project's source. makebb generates the
 # multicall main.go into .build/gen; these hunks change that generated file, so
-# the text an agent reads is ours (internal/cmdlist) and the generator stays as
-# it is. It is applied by scripts/build-bb.sh with -N (forward only): a second
-# build skips the hunks it already has, and a reworded upstream dispatcher
-# leaves both markers missing, which stops the build instead of shipping the
-# flat list again.
+# the text an agent reads is ours (internal/cmdlist, internal/version) and the
+# generator stays as it is. It is applied by scripts/build-bb.sh with -N (forward
+# only): a second build skips the hunks it already has, and a reworded upstream
+# dispatcher leaves the markers missing, which stops the build instead of
+# shipping the flat list again.
 #
 # The context is gobusybox v0.6.0 (pkg/bb/bbmain/cmd/main.go).
 --- main.go
 +++ main.go
-@@ -252,6 +252,9 @@
+@@ -252,6 +252,17 @@
  	}
  
  	name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(os.Args[0]), "-"), ".exe")
++	// --version and -V answer in every binary of the tree, split ones
++	// included: the release number belongs to the source tree, not to one cut
++	// of it. A name that is a command keeps its own --version.
++	if len(os.Args) == 2 && !isCommand(name) &&
++		(os.Args[1] == "--version" || os.Args[1] == "-V") {
++		printVersion()
++		os.Exit(0)
++	}
 +	// A bare invocation (no subcommand at all) is the list, not a failure.
 +	// The shift below rewrites os.Args, so remember it before that.
 +	bare := len(os.Args) == 1
  	err := bbmain.Run(name)
  
  	// This test should not run on Plan 9.
-@@ -262,13 +265,18 @@
+@@ -262,13 +273,18 @@
  		}
  	}
  	if errors.Is(err, bbmain.ErrNotRegistered) {

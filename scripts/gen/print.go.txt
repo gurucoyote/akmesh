@@ -10,10 +10,22 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 
 	"bb.u-root.com/bb/pkg/bbmain"
+)
+
+// buildName and buildVersion are set at link time by scripts/build-bb.sh:
+//
+//	-X main.buildName=akmesh -X main.buildVersion=v0.2.0
+//
+// They live here because the generated dispatcher is package main and cannot
+// import internal/version (the generated module vendors a fixed package set).
+var (
+	buildName    = "akmesh"
+	buildVersion = "dev"
 )
 
 // printSupportedTo writes the command list on w, grouped.
@@ -27,4 +39,22 @@ func printSupportedTo(w io.Writer) {
 // dispatch.
 func printSupported() {
 	printSupportedTo(os.Stderr)
+}
+
+// printVersion answers --version and -V in every binary, split ones included:
+// the release number belongs to the source tree, not to one cut of it.
+func printVersion() {
+	fmt.Printf("%s %s\n", buildName, buildVersion)
+}
+
+// isCommand reports whether name is one of this binary's commands. It decides
+// whether "--version" is the tool's own question or belongs to the command the
+// binary was called as ("ls --version" is ls, not akmesh).
+func isCommand(name string) bool {
+	for _, c := range bbmain.ListCmds() {
+		if c == name {
+			return true
+		}
+	}
+	return false
 }

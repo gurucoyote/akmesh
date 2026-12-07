@@ -1773,6 +1773,15 @@ if [ -z "$WINDOWS" ]; then
   rm -rf "$SVD"
 fi
 
+# --- the release number (docs/design/release.md) -----------------------------
+# Every binary of a tree answers the same --version, and -V is the short form.
+VER_OUT=$("$BIN" --version 2>&1); VER_RC=$?
+checkcode version-flag-status "0" "$VER_RC"
+check version-flag-shape "1" "$(printf '%s\n' "$VER_OUT" | grep -cE '^(akmesh|akmesh-[a-z]+|bssdsh) (v[0-9]+\.[0-9]+\.[0-9]+|dev)$')"
+check version-short-agrees "1" "$([ "$("$BIN" -V 2>&1)" = "$VER_OUT" ] && echo 1 || echo 0)"
+# "ls --version" is still ls: a command name does not lose its own flags.
+check version-leaves-command-alone "0" "$("$BIN" ls --version 2>&1 | grep -cE '^(akmesh|akmesh-[a-z]+) (v[0-9]|dev)$')"
+
 # --- the dispatcher's own answers -------------------------------------------
 # A bare call is the list, not a failure: rc 0, list on stdout, nothing on
 # stderr. A mistyped name still fails with the message and the list, on stderr.

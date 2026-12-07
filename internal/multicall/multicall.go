@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/gurucoyote/akmesh/internal/cmdrun"
+	"github.com/gurucoyote/akmesh/internal/version"
 	"github.com/gurucoyote/akmesh/internal/policy"
 )
 
@@ -59,6 +60,12 @@ func (p Prog) Run(argv []string, stdin, stdout, stderr *os.File) int {
 	var args []string
 	if len(argv) > 1 {
 		args = argv[1:]
+	}
+	// The release number answers in every cut of the tree, not only in the
+	// full binary (docs/design/release.md).
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") {
+		fmt.Fprintln(stdout, version.Line(name))
+		return 0
 	}
 	if _, ok := p.Commands[name]; !ok {
 		if len(args) == 0 {

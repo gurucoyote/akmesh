@@ -32,6 +32,10 @@ export CGO_ENABLED=0
 # into the two dispatcher messages, which come from gobusybox and are renamed
 # here because they are strings in a foreign file, not variables.
 NAME=${AKMESH_NAME:-akmesh}
+# The release number a build reports (docs/design/release.md). A local build
+# says dev; the release workflow passes the tag, and package-release.sh hands it
+# on, so a download can be traced back to the tree it came from.
+VERSION=${AKMESH_VERSION:-dev}
 # The architecture defaults to amd64, because that is what the targets are. CI
 # builds the second one (arm64) through this variable instead of a second script:
 # the command list is identical, only the GOARCH changes.
@@ -214,7 +218,8 @@ prepare_gen() {
 	# markers below are what the build actually needs; a reworded dispatcher
 	# loses them and stops here.
 	patch -N -p0 -d "$gen" -i "$LISTPATCH" >/dev/null 2>&1 || true
-	if ! grep -q 'printSupported()' "$gen/main.go" || ! grep -q 'printSupportedTo(os.Stdout)' "$gen/main.go"; then
+	if ! grep -q 'printSupported()' "$gen/main.go" || ! grep -q 'printSupportedTo(os.Stdout)' "$gen/main.go" ||
+		! grep -q 'printVersion()' "$gen/main.go"; then
 		echo "the generated dispatcher does not match $LISTPATCH: the command list cannot be grouped" >&2
 		exit 1
 	fi
@@ -626,7 +631,7 @@ prepare_gen "$GEN_DIR"
 	cd "$GEN_DIR" &&
 		GOWORK=off GOTOOLCHAIN=auto \
 			go build -o "$ROOT/$OUT" -mod=vendor -a \
-			-ldflags "-s -w -buildid= -X github.com/gurucoyote/akmesh/internal/appname.Name=$NAME" -trimpath .
+			-ldflags "-s -w -buildid= -X github.com/gurucoyote/akmesh/internal/appname.Name=$NAME -X main.buildName=$NAME -X main.buildVersion=$VERSION" -trimpath .
 )
 # The rename above must reach the binary. A vendor/module mismatch would build
 # fine and still ship u-root's wording, so the build checks its own output.
@@ -729,7 +734,7 @@ full | "")
 		out="$pkg"
 		case "$GOOS" in windows) out="$pkg.exe" ;; esac
 		( cd "$ROOT" && GOTOOLCHAIN=auto GOOS="$GOOS" GOARCH="$GOARCH" \
-			go build -trimpath -ldflags "-s -w -buildid=" -o "$ROOT/$out" "./cmd/$pkg" ) || {
+			go build -trimpath -ldflags "-s -w -buildid= -X github.com/gurucoyote/akmesh/internal/version.Version=$VERSION" -o "$ROOT/$out" "./cmd/$pkg" ) || {
 			echo "$pkg did not build" >&2
 			exit 1
 		}

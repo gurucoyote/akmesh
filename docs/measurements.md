@@ -9729,3 +9729,35 @@ kuhl und kpm stehen in internal/cmdlist in der Gruppe Scripts, die der
 Vollbau ausschliesst ("profile full: excluding groups scripts"); `akmesh kuhl`
 gibt es im Binary deshalb nicht. kuhl laeuft als eigenes Binary und ist laut
 seinem README ein Prototyp ohne ESM, native Addons und npm-CLI (dafuer kpm).
+
+### Versionsnummer im Binary (acmesh-8lx1, 07.12.2026)
+
+Konvention in docs/design/release.md: Tags vMAJOR.MINOR.PATCH, MINOR bei
+Aenderung der Befehlsliste oder eines dokumentierten Verhaltens, PATCH fuer
+Fixes und Doku; 0.2 ist die erste Nummer, die ein Download tragen darf (es gab
+kein 0.1-Release, weil narwal damals noch im akmesh-Repository lag).
+
+Gemessen mit AKMESH_VERSION=v0.2.0 (Linux) bzw. ohne (Windows):
+
+    $ AKMESH_VERSION=v0.2.0 ./scripts/build-bb.sh linux
+    $ ./akmesh --version          -> akmesh v0.2.0, rc 0
+    $ ./akmesh -V                 -> akmesh v0.2.0
+    $ ./akmesh-docs --version     -> akmesh-docs v0.2.0
+    $ ./akmesh-net -V             -> akmesh-net v0.2.0
+    $ ./akmesh-write --version    -> akmesh-write v0.2.0
+    $ ./akmesh-shell --version    -> akmesh-shell v0.2.0
+    $ ./scripts/build-bb.sh windows
+    $ ./akmesh.exe --version      -> akmesh dev
+
+Der Symlink-Fall: ln -s /root/akmesh/akmesh /tmp/lsx; /tmp/lsx --version ->
+akmesh v0.2.0, /tmp/lsx ls README.md -> README.md. Ein Name, der ein Befehl ist,
+behaelt seine eigenen Flags: ./akmesh ls --version sucht weiter nach einer Datei
+namens --version, wie ls es soll.
+
+Technik: der volle Bau bekommt -X main.buildName/-X main.buildVersion (der
+generierte Verteiler ist package main und kann internal/version nicht
+importieren); die Split-Binaries laufen ueber internal/multicall und bekommen
+-X internal/version.Version. package-release.sh gibt AKMESH_VERSION an
+build-bb.sh weiter. Neue Batterie-Pruefungen: version-flag-status,
+version-flag-shape, version-short-agrees, version-leaves-command-alone (599
+Pruefungen Linux, vorher 595).

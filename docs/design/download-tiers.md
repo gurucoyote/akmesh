@@ -25,7 +25,6 @@ Aus der Tabelle in internal/cmdlist, eine Klasse je Befehl:
     install      apk, apkbuild, apkguard, apkreport - installiert fremden Code
     accounts     passwd, su, mkpasswd, adduser, addgroup, deluser, delgroup
     privileged   mount, umount, mknod, losetup, blkid, ip, dhclient, setsid
-    host         wsl-init, wsl-delete, wsl-list, wsl-default, wslconf
     fetch        curl, wget, ping, netstat - holen und messen, ohne Login
     remote       ssh, scp, httpd, netcat, sendmail - Login, Dienst, Post
     docs         die 14 Konverter (fremde Eingabe parsen, fremdes Format schreiben)
@@ -57,7 +56,7 @@ Die Zahlen sind aus der Tabelle gezaehlt, nicht geschaetzt:
 `cap:files` 64, `cap:inspect` 26, `cap:shell` 2, `cap:fetch` 4, `cap:remote` 5,
 `cap:privileged` 8, `cap:docs` 14.
 
-core enthält bewusst kein install, kein accounts, kein privileged, kein host,
+core enthält bewusst kein install, kein accounts, kein privileged,
 kein fetch, kein remote, kein docs. Damit kann ein Agent Dateien und Text
 bearbeiten, in einer Shell rechnen, Prozesse ansehen - und nichts nachladen,
 sich nicht anmelden, nichts mounten, nichts am Host schalten.

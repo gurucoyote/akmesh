@@ -429,7 +429,8 @@ Docker-Form (ein Objekt je Zeile).
 Der Befehl lebt seit 06.12.2026 in einem eigenen Projekt (~/narwal, Modul
 github.com/gurucoyote/narwal) mit eigener Historie, eigenen Tests und eigener
 AGENTS.md. akmesh haelt nur noch die Einbettung: cmd/narwal setzt die Policy und
-reicht an narwal.Run weiter, unter Windows an internal/wslrun. Der Aufbau unten
+reicht an narwal.Run weiter; auf Windows bringt narwal seine eigene Route mit
+(WSL-Distribution, `--exec /bin/narwal`). Der Aufbau unten
 gilt unveraendert, er steht nur nicht mehr in diesem Baum.
 
 Aufbau (internal/narwal, jetzt in ~/narwal):

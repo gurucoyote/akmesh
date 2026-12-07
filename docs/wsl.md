@@ -1,5 +1,12 @@
 # akmesh als WSL-Distribution
 
+Stand 07.12.2026: die Befehle `wsl-init`, `wsl-list`, `wsl-default`, `wsl-delete`
+und `wslconf` sind aus akmesh heraus und liegen im narwal-Modul; aufgerufen werden
+sie als `akmesh narwal wsl-init` und so weiter. Dieser Text beschreibt weiterhin
+das Image, das `scripts/make-wsl-image.sh` baut - importiert wird es mit narwals
+Befehl (`--tar akmesh-wsl.tar`). Die Abschnitte ueber die frueheren flachen Namen
+sind durch den Schlussabschnitt "Die Befehle gehoeren narwal" ersetzt.
+
 `./scripts/make-wsl-image.sh` baut `akmesh-wsl.tar`: ein Rootfs, das Windows mit
 `wsl --import` als eigene Distribution aufnimmt. Damit lässt sich akmesh als
 tägliche Shell testen, ohne dem Harness eine einzelne Datei unterzuschieben.
@@ -241,45 +248,39 @@ Schreibweise `sh -lc '...'`, die ash und bash annehmen. Aufgefallen beim
 Schreiben der Prüfung oben; dort steht jetzt die getrennte Form, damit die
 Prüfung das Image misst und nicht die Shell.
 
-## Die Befehle dafuer: wsl-init, wsl-list, wsl-default, wsl-delete
+## Die Befehle gehoeren narwal
 
-Das Anlegen und Entfernen ist ein ausdruecklicher Befehl, nicht ein Nebeneffekt
-von narwal. Vier flache Namen statt eines "wsl" mit Unterbefehlen, weil jede andere
-Stelle im Binary auch ein Name mit eigenem Hilfetext ist:
+Der Import und die Verwaltung sind jetzt Teil von narwal, weil Anlegen einer
+Distribution und Starten von Boxen dasselbe Thema sind:
 
-    akmesh wsl-list                          die registrierten Distributionen
-    akmesh wsl-init [--name akmesh] [--dir DIR] [--tar FILE]
-                    [--user akmesh] [--hostname NAME] [--version 2]
-                    [--no-interop] [--no-automount] [--systemd]
-    akmesh wsl-default [NAME]                welche ein blankes "wsl" startet
-    akmesh wsl-delete [--name akmesh] [--yes]
+    akmesh narwal wsl-list
+    akmesh narwal wsl-init [--name narwal] [--dir DIR] [--tar FILE]
+                           [--user narwal] [--hostname NAME] [--version 2]
+                           [--no-interop] [--no-automount] [--systemd]
+    akmesh narwal wsl-default [NAME]
+    akmesh narwal wsl-delete [--name narwal] [--yes]
+    akmesh narwal wslconf ...
 
-wsl-init macht drei Schritte in dieser Reihenfolge: `wsl --import` mit dem Rootfs,
-dann `/bin/akmesh wslconf` als root *in* der neuen Distribution (Windows kann
-/etc/wsl.conf nicht schreiben, es liegt in der VHD), dann `wsl --terminate`, weil
-WSL die Datei erst beim naechsten Start liest. Ein vorhandener Name wird
-abgelehnt, ein `--version 1` ebenso: ohne echten Kernel gibt es keine Boxen.
+akmesh.exe bringt auf Windows das narwal-Rootfs mit (Bauprofil `wsl`, Tags
+`narwal_distro`), also braucht `akmesh narwal wsl-init` keine Datei daneben. Das
+Rootfs ist absichtlich schlank: `/bin/narwal`, passwd, group, shadow, CA-Bundle,
+leere Verzeichnisse, keine Shell. WSL startet das Programm mit `--exec`, deshalb
+wird keine `sh` gebraucht.
 
-`wslconf` ist der Helfer, den wsl-init dort aufruft; von Hand braucht ihn niemand.
+Was das fuer dieses Image bedeutet: es hat eine Shell, also funktioniert dort auch
+der Weg ohne `--exec`; das Rootfs von narwal selbst hat keine, dort ist
+`wsl -d narwal --exec /bin/narwal ps` der Weg.
+
+Diese Distribution hier (also das akmesh-Image) wird mit narwals Befehl
+aufgenommen:
+
+    akmesh narwal wsl-init --tar akmesh-wsl.tar --name akmesh
 
 ## narwal unter Windows
 
-Ein Aufruf von narwal auf der Windows-Seite wird nicht portiert, sondern an
-`/bin/akmesh` in der Distribution durchgereicht: `wsl.exe -d <distro> -u root --
-/bin/akmesh narwal <args>`. argv geht unveraendert durch, die drei Stroeme werden
-geerbt, der Exit-Code ist der der Linux-Seite.
-
-- Welche Distribution: `AKMESH_WSL_DISTRO`, sonst eine registrierte `akmesh`,
-  sonst eine Meldung mit den gefundenen Namen. Keine stille Wahl.
-- Ohne passende Distribution fragt narwal in einem Terminal, ob eine angelegt
-  werden soll; ohne Terminal (Harness) nennt es `akmesh wsl-init` und endet mit 1.
-- Ist WSL auf der Maschine gar nicht vorhanden, steht das da und nicht "Box kaputt":
-  `wsl.exe is not available on this machine`.
-- Der Distribution fehlt `/bin/akmesh`? Dann ist sie nicht die akmesh-Distribution,
-  und der Aufruf endet mit 1, statt in ein fremdes System zu greifen.
-- Windows-Pfade in den Argumenten werden uebersetzt: `C:\x` wird `/mnt/c/x`,
-  `\\wsl.localhost\<distro>\x` wird `/x`. Ohne das zeigt ein Bind-Mount auf ein
-  leeres Verzeichnis.
-- `-it` (und `-t`) wird abgelehnt: wsl.exe gibt der Linux-Seite nur dann ein
-  Terminal, wenn der Aufrufer eine Konsole hat, und was narwal dort tut, ist nicht
-  gemessen. Die Meldung sagt das und nennt den Weg ueber `wsl -d <distro>`.
+narwal portiert die Boxen nicht, sondern haelt die Linux-Seite in einer
+Distribution und reicht den Aufruf durch (`wsl.exe -d <distro> -u root --exec
+/bin/narwal <args>`). Die Wahl der Distribution, die Frage nach dem Anlegen, der
+Umgang mit fehlendem wsl.exe und die Uebersetzung der Windows-Pfade gehoeren
+dazu und stehen in narwals `README.md` und `docs/measurements.md`. akmesh
+verdrahtet dafuer nichts mehr: `cmd/narwal` ruft nur noch `narwal.Run`.

@@ -9953,3 +9953,35 @@ er), die .exe laeuft ueber WSL-Interop:
 
 narwal kennt kein --version (Ticket acmesh-fcx7); die Paketversion kommt aus dem
 Tag, nicht aus dem Binary.
+
+### Aggregator-Workflow im apk-Repo (acmesh-5tp2, 07.12.2026)
+
+Lauf 47931308133 in gurucoyote/akmesh-apk: success. Der Workflow checkt dies Repo
+(projects.txt, site/index.html) und akmesh main als Bauwerkzeug aus, holt das
+Werkzeug selbst aus dem Release v0.2.0, laedt je Projekt das neueste Release samt
+SHA256SUMS (alle 15 Summen "OK"), baut Pakete, signiert die Indexe und schiebt
+den Baum in einem Commit nach gh-pages.
+
+Bezogen nach dem Lauf, beide Plattformen, ohne --allow-untrusted:
+
+    $ apk -p root -X https://gurucoyote.github.io/akmesh-apk/linux add akmesh narwal
+    (1/2) Installing akmesh (0.2.0-r0)
+    (2/2) Installing narwal (0.1.0-r0)          -> OK: 69.7 MiB
+    $ apk -p win -X https://gurucoyote.github.io/akmesh-apk/windows add akmesh narwal
+    (1/2) Installing akmesh (0.2.0-r0) ...      -> OK: 60.9 MiB
+    $ win/usr/bin/akmesh.exe --version          -> akmesh v0.2.0
+
+Drei Fehlschlaege vorher, alle echt und behoben:
+1. projects.txt nicht gefunden - das eigene Repo wurde nicht ausgecheckt.
+2. "make-apk.sh: No such file" - der Commit mit dem Skript lag nur lokal.
+3. "./akmesh: Permission denied" (rc 126) - im Arbeitsverzeichnis heisst der
+   ausgecheckte Quellordner akmesh, also zeigte ./akmesh auf ein Verzeichnis.
+   Der Checkout heisst jetzt builder, und make-apk.sh nimmt das Werkzeug ueber
+   AKMESH_TOOL, prueft -f und -x.
+
+Befund beim ersten Bezug direkt nach dem Push: apk meldete
+"narwal-0.1.0-r0: checksum mismatch: index says Q1jd7BVMJxxNidmr1hvCNr6TFYNp4=,
+control segment is Q1shr2EyMIX6KHCryIdVcvQ3ZEUTc=" - der Index war neu, das Paket
+kam noch aus dem Edge-Cache. Minuten spaeter ging derselbe Befehl in beiden
+Reihenfolgen durch. Als Ticket festgehalten, weil es Clients ohne Wiederholung
+trifft.

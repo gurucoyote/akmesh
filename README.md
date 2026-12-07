@@ -83,9 +83,8 @@ without a command, so the number can be checked:
 
 Ten commands are Linux-only, because they read a kernel interface Windows does
 not offer: `mount`, `umount` and `mountwin` (drvfs), `losetup` and `mknod`
-(block devices), `blkid`'s siblings aside, `ip` and `dhclient` (netlink),
-`netstat` and `ss` (`/proc`), `sshd` (a foreground server, `docs/ssh.md`) and
-`strace`. The list is measured, not guessed: `comm -23` over the two command
+(block devices), `ip` and `dhclient` (netlink), `netstat` (`/proc`), `sshd` (a
+foreground server, `docs/ssh.md`) and `strace`. The list is measured, not guessed: `comm -23` over the two command
 lists of the built binaries gives exactly `dhclient ip losetup mknod mount
 mountwin netstat sshd strace umount`. Everything else builds for both targets
 from the same source; `narwal` runs its boxes on Linux and routes to WSL on

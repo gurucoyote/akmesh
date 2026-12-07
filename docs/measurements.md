@@ -9698,3 +9698,34 @@ angewandt, damit ein zweiter Bau in derselben Baumstruktur nicht scheitert).
 Neue Batterie-Pruefungen: bare-call-status, bare-call-quiet, bare-call-lists,
 bare-call-many, unknown-call-status, unknown-call-names-it, unknown-call-lists,
 symlink-form.
+
+### Schwestern und Dokumentensuche, belegt (07.12.2026)
+
+Anlass: die README soll sagen, fuer wen akmesh gedacht ist und was die
+Schwestern beitragen. Dafuer wurde gemessen, nicht zitiert:
+
+Dokumentensuche mit rg in einem Archiv:
+
+    mkdir /tmp/ds; printf '# Vertrag\n\nDer Vertrag endet am 31.12.\n' > in.md
+    akmesh md2docx -o vertrag.docx in.md
+    (zip mit vertrag.docx und note.txt: akte.zip, per python zipfile gebaut,
+     weil es auf diesem Rechner kein zip-Kommando gibt)
+    akmesh rg -z 'endet am 31.12' akte.zip        -> rc 1, kein Treffer
+    akmesh rg -z --pre any2md 'endet am 31.12' akte.zip
+      -> akte.zip{vertrag.docx}:Der Vertrag endet am 31.12., rc 0
+    akmesh rg --pre any2md 'endet am 31.12' v.pdf  -> Der Vertrag endet am 31.12.
+
+Die Hilfe von rg nennt fuer -z genau: zip, jar, tar, tar.gz, tar.bz2, gz, bz2.
+
+any2md erkennt das Format an den Bytes (help: "The format is read from the
+bytes, so the file name does not matter"), die fuenf *2md-Namen pinnen es.
+
+narwal ist auch im Windows-Binary vorhanden: `akmesh.exe narwal run` antwortet
+"no narwal distribution in WSL; registered: Ubuntu-24.04, alpine, golang,
+akmesh". Die README nannte narwal vorher "Linux only"; das war falsch und ist
+jetzt "auf Linux direkt, unter Windows ueber WSL".
+
+kuhl und kpm stehen in internal/cmdlist in der Gruppe Scripts, die der
+Vollbau ausschliesst ("profile full: excluding groups scripts"); `akmesh kuhl`
+gibt es im Binary deshalb nicht. kuhl laeuft als eigenes Binary und ist laut
+seinem README ein Prototyp ohne ESM, native Addons und npm-CLI (dafuer kpm).

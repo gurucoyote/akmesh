@@ -6,6 +6,55 @@ not hand their agent the real system shell.
 akmesh is spoken as Ak Mesh: a mesh of tools rather than one big shell. It runs
 on Linux and Windows from the same source.
 
+## Who it is for
+
+Harnesses come first, because that is what akmesh was built for. But it is just
+as much a small system for a person who lives in a terminal: one static binary in
+`PATH`, no install, no shared libraries, the same commands on both platforms.
+
+Under Windows that replaces the msys or git-bash layer many people keep around:
+`ls`, `grep`, `sed`, `awk`, `find`, `tar`, `unzip`, `curl`, `ssh`, `jq`,
+`diff`/`patch` and the rest, without a package manager and without a second
+directory tree next to the system. Paths are written the way Windows writes them
+(`akmesh ls C:/Windows`), and the policy still applies when a harness sets it.
+
+Two groups are worth calling out because they go beyond a usual userland:
+
+- **Documents.** `any2md` reads PDF, docx, EPUB, RTF and HTML and prints
+  Markdown; the format comes from the bytes, so a file without its suffix still
+  works, and the five `*2md` names are the same reader with the format pinned.
+  The writers go back the other way (`md2pdf`, `md2docx`, `md2epub`,
+  `html2docx`, `html2epub`), so a report can be read, changed and written
+  without another tool on the machine.
+- **Search, including inside archives and documents.** `rg` keeps ripgrep's
+  shape - gitignore-aware, no `-r` needed, `-P` for PCRE2 - and adds two things.
+  `-z` searches inside zip, jar, tar, tar.gz, tar.bz2, gz and bz2 and labels a
+  hit `archive.zip{member}`; `--pre any2md` searches inside documents. Measured:
+
+      rg -z --pre any2md 'endet am 31.12' akte.zip
+      akte.zip{vertrag.docx}:Der Vertrag endet am 31.12.
+
+  The same call without `--pre` finds nothing, because the text sits in the
+  docx, not in the bytes. Archives also come apart with `tar`, `cpio`, `gzip`
+  and `unzip`, so searching and unpacking stay in one binary.
+
+Two sister projects extend this binary far beyond a userland:
+
+- **kuhl** - a `node` lookalike. JavaScript runs on goja, and the Node APIs an
+  agent expects on startup (argv, require, promises, exit codes, HTTP) are
+  supplied in Go. It is a prototype, and it says so: no ESM, no native addons,
+  and `kpm` takes the place of the npm CLI. In akmesh's command table it sits in
+  the Scripts group, which the full profile leaves out today.
+- **narwal** - OCI images as short-lived boxes: pull, run, exec, compose with
+  services and health checks, no daemon, no docker socket, no host install. It
+  is embedded here as `akmesh narwal`: on Linux it runs boxes directly, on
+  Windows the same command routes into an existing WSL distribution (`narwal
+  wsl-init` sets one up). It also ships as its own binary.
+
+Both live in their own repositories with their own history; akmesh uses them as
+libraries.
+
+
 ## Why
 
 A harness that gives an agent `bash` gives it everything: any path, any binary,
@@ -29,12 +78,13 @@ itself, which lists its own table when called without a command:
 | Network | 11 | curl, wget, ssh, scp, httpd, ping, ip, netcat, netstat, dhclient, sendmail |
 | Shell | 2 | sh and gosh - mvdan/sh as a library, so the shell the agent gets is the shell the policy covers |
 | Other | 1 | strace (Linux only) |
-| Containers | 1 | narwal - pull an OCI image and run it as a short-lived box, no daemon (Linux only) |
+| Containers | 1 | narwal - pull an OCI image and run it as a short-lived box, no daemon (on Windows through WSL) |
 
-Five commands are Linux-only, because they need a kernel interface Windows does
+Four commands are Linux-only, because they need a kernel interface Windows does
 not hand out the same way: `mount` and `mountwin` (drvfs), `sshd` (a foreground
-server, `docs/ssh.md`), `strace` and `narwal`. Everything else builds for both
-targets from the same source.
+server, `docs/ssh.md`) and `strace`. Everything else builds for both targets
+from the same source; `narwal` runs its boxes on Linux and routes to WSL on
+Windows.
 
 Two things are worth naming, because agents rely on them and busybox does not
 have them:
@@ -60,7 +110,7 @@ have them:
     akmesh sed -i 's/alt/neu/' datei.txt
     akmesh any2md report.pdf > report.md
     akmesh md2pdf -o report.pdf report.md
-    akmesh narwal run --rm alpine:3.20 /bin/echo hallo   (Linux only)
+    akmesh narwal run --rm alpine:3.20 /bin/echo hallo   (Linux; via WSL on Windows)
     akmesh narwal net-init --egress                     (Linux, once, as root)
     akmesh narwal run -d --net boxnet -p 8080:80 --name web nginx:alpine
     akmesh sh -c 'apk add --root ./rootfs busybox'      (Linux, needs root)

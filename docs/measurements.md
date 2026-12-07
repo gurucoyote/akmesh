@@ -9789,3 +9789,18 @@ Zweiter Befund: ein verschobener Tag startet den Workflow nicht erneut
 (force-push von v0.2.0 auf den neuen Commit 2c02a32 erzeugte keinen Lauf).
 Deshalb hat release.yaml jetzt workflow_dispatch mit Eingabe version; der Lauf
 um 20:23 wurde per gh workflow run release -f version=v0.2.0 gestartet.
+
+### netstat ist Linux-only (acmesh-eqs0, 07.12.2026)
+
+Der Windows-Lauf des Tier-Checks meldete "netstat is missing" im net-Schnitt.
+Beleg auf beiden Zielen:
+
+    $ ./scripts/build-bb.sh windows net; ./akmesh-profile-net.exe | grep netstat
+    (keine Zeile)
+    $ ./scripts/build-bb.sh linux net;   ./akmesh-profile-net | grep netstat
+     - netstat
+
+Grund steht in scripts/cmds.txt: "netstat reads the kernel tables in /proc,
+which Windows does not have" (linux: netstat). test-tiers.sh erwartet netstat
+deshalb nur bei einem ELF und verlangt bei einem .exe das Gegenteil; README nennt
+jetzt fuenf Linux-only-Befehle statt vier.

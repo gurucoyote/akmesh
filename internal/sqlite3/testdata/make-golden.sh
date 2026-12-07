@@ -111,6 +111,17 @@ run 061-stdin-dot 'printf ".headers on\n.mode csv\n.tables\nSELECT count(*) FROM
 run 062-stdin-continuation 'printf "CREATE TABLE two(\n a,\n b\n);\n.tables two\n" | $SQLITE "$DB"'
 run 063-import-schema '$SQLITE -cmd ".mode csv" -cmd ".import import.csv imported" "$DB" ".schema imported"'
 
+# Second stage of the dot commands: limits and the busy timeout.
+# .limit with no arguments is not recorded: this engine is 3.54.1 and lists three
+# limits the 3.50.2 reference does not have (parser_depth, schema, trigger_steps),
+# see docs/measurements.md. The single-name form, clamping and the error paths
+# are the same on both sides.
+run 064-limit-name '$SQLITE "$DB" ".limit column"'
+run 065-limit-set '$SQLITE "$DB" ".limit length 5"'
+run 066-limit-unknown '$SQLITE "$DB" ".limit bogus"'
+run 067-limit-usage '$SQLITE "$DB" ".limit length 5 6"'
+run 070-timeout-silent 'printf ".timeout 5000\n.timeout abc\n.timeout\nSELECT 1;\n" | $SQLITE "$DB"'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages

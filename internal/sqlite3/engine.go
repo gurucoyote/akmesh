@@ -114,6 +114,24 @@ func (e *engine) errorOffset() int32 {
 	return sqlite.Xsqlite3_error_offset(e.tls, e.db)
 }
 
+// limit reads one SQLITE_LIMIT_* value, or sets it when newVal is not negative.
+// SQLite returns the value that holds after the call, so a clamped setting is
+// answered with what the engine really uses.
+func (e *engine) limit(id, newVal int32) int32 {
+	if e == nil || e.db == 0 {
+		return 0
+	}
+	return sqlite.Xsqlite3_limit(e.tls, e.db, id, newVal)
+}
+
+// busyTimeout sets how long a locked table is retried, in milliseconds.
+func (e *engine) busyTimeout(ms int32) {
+	if e == nil || e.db == 0 {
+		return
+	}
+	sqlite.Xsqlite3_busy_timeout(e.tls, e.db, ms)
+}
+
 // complete reports whether text is a complete SQL statement, using SQLite's
 // own parser. The interactive rule of the C shell is the same call.
 func (e *engine) complete(text string) bool {

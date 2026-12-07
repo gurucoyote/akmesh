@@ -13,7 +13,7 @@ import (
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".parameter, .backup, .bail, .changes, .crlf, .databases, .dump, .echo, .exit, .fullschema, .headers, .help, .import, .indexes, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timer, .version, .width"
+const supportedDots = ".parameter, .backup, .bail, .changes, .crlf, .databases, .dump, .echo, .exit, .fullschema, .headers, .help, .import, .indexes, .limit, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -431,6 +431,10 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		return p.dotOnOff(args, "timer", stderr, func(on bool) { p.o.timer = on }), false
 	case "stats":
 		return p.dotOnOff(args, "stats", stderr, func(on bool) { p.o.stats = on }), false
+	case "limit":
+		return p.dotLimit(args, stderr), false
+	case "timeout":
+		return p.dotTimeout(args, stderr), false
 	case "once":
 		if len(args) == 0 {
 			fmt.Fprintln(stderr, "Usage: .once FILE")

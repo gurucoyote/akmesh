@@ -71,10 +71,55 @@ Aus der Messung übernommene Details, die die Umsetzung treffen muss:
 
 ## Stufe 2 (acmesh-hggz, nicht Teil des Epic-Ziels)
 
-.limit, .dbconfig, .filectrl, .vfsinfo, .vfslist, .vfsname, .trace, .eqp,
-.explain, .stats, .auth, .progress, .timeout, .session, .intck, .dbtotxt,
-.clone, .connection, .lint. Vor dem Bauen je Befehl prüfen, was modernc an
-C-API offenlegt.
+Am 07.12.2026 begonnen und je Kandidat entschieden, was die Engine hergibt und
+was das Kommando erwartbar macht. Reihenfolge: erst messen (Referenz 3.50.2),
+dann bauen oder mit Grund ablehnen. Alle Messungen stehen in
+docs/measurements.md.
+
+Umgesetzt und mit Golden-Fällen belegt:
+
+- .limit: ohne Argument die Liste, mit Namen ein Wert, mit Namen und Wert
+  setzen und den Wert zeigen, den die Engine danach hält (die Referenz kappt,
+  ".limit length 5" antwortet 30). Der Name wird auf 20 Spalten rechtsbündig
+  gestellt, in jedem Modus.
+- .timeout MS: still, ohne Argument wirkungslos, unlesbarer Wert zählt als 0 -
+  das ist das atoi der Referenz.
+
+Bewusst anders als die Referenz, eine Grenze der Engine:
+
+- .limit ohne Argument zeigt 15 Zeilen statt 12: die Engine ist 3.54.1 und hat
+  parser_depth, schema und trigger_steps zusätzlich. Sie zu verschweigen hieße,
+  ".limit parser_depth" als unbekannt abzuweisen, obwohl die Engine das Limit
+  durchsetzt. Die Werte weichen entsprechend ab (variable_number 32766 statt
+  250000, parser_depth 2500, schema 10000000, trigger_steps 65000). Deshalb ist
+  ".limit" ohne Argument kein Golden-Fall; die Einzelformen sind es.
+
+Offen, als Ticket geschnitten (API ist vorhanden, der Aufwand ist der Grund für
+den Schnitt):
+
+- .eqp und .explain (acmesh-ke6e): reine Shell-Logik über EXPLAIN QUERY PLAN
+  bzw. EXPLAIN, kein neuer C-Aufruf.
+- .trace mit --stmt/--profile/--row/--close (acmesh-gef2): Xsqlite3_trace_v2.
+- .dbconfig und .filectrl (acmesh-bvvf): Xsqlite3_db_config und
+  Xsqlite3_file_control.
+- .dbtotxt und .clone (acmesh-zsqq): Datei lesen bzw. Xsqlite3_backup_init.
+- .intck und .lint (acmesh-399f): SQL-Diagnose (integrity_check schrittweise,
+  fkey-indexes), kein C-Aufruf.
+- .auth (acmesh-qvbf): Xsqlite3_set_authorizer; die Referenz schreibt je
+  Entscheidung eine Zeile ("authorizer: CREATE_TABLE \"t\" NULL \"main\" NULL").
+- .session (acmesh-cuzn): SESSION-API ist vorhanden, aber ein eigenes Thema
+  (attach, changeset, patchset).
+
+Abgelehnt, mit gemessenem Grund:
+
+- .vfsinfo, .vfslist, .vfsname: die Referenz druckt die Felder der C-Struktur
+  sqlite3_vfs (szOsFile, mxPathname, iVersion). In modernc ist die VFS eine
+  Go-Emulation; dieselben Zahlen würden eine Dateischicht beschreiben, die es
+  hier nicht gibt. Eine Diagnose, die Fiktion meldet, ist schlechter als keine.
+- .connection: ein akmesh-sqlite3-Prozess hat genau eine Verbindung; ein
+  Umschalter ohne zweite Verbindung wäre eine Attrappe.
+- .progress: die Referenz 3.50.2 kennt den Befehl nicht (keine Ausgabe, nicht in
+  .help); er gehört damit nicht in eine Kompatibilitätsliste.
 
 .shell und .system laufen, wenn sie kommen, über die eigene Shell
 (internal/sh) und die Policy, nie über /bin/sh des Hosts.
@@ -117,7 +162,7 @@ hier.
 
 ## Tests
 
-- Golden-Fälle in internal/sqlite3/testdata/cases (44, erzeugt von
+- Golden-Fälle in internal/sqlite3/testdata/cases (49, erzeugt von
   /usr/bin/sqlite3 3.50.2 mit make-golden.sh). Normalisiert werden nur der
   Arbeitspfad (<work>) und die Laufzeitzeile von .timer (<timer>).
 - Go-Tests für Dispatch, Modi und Fehlerform; die Batterie läuft über

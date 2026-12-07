@@ -442,3 +442,70 @@ func TestWidthWrapsColumn(t *testing.T) {
 		t.Fatalf("out=%q want=%q", out, want)
 	}
 }
+
+// .limit with no arguments lists the limits this engine really has. The
+// reference shell is built from 3.50.2 and shows twelve of them, this engine is
+// 3.54.1 and has three more; hiding those would answer "unknown limit" for a
+// limit that is enforced (docs/measurements.md, acmesh-hggz).
+func TestLimitListIsPaddedOneColumn(t *testing.T) {
+	out, errs, code := run(t, []string{":memory:"}, ".limit\n")
+	if code != 0 || errs != "" {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != len(sqliteLimits) {
+		t.Fatalf("%d lines, want %d:\n%s", len(lines), len(sqliteLimits), out)
+	}
+	for i, line := range lines {
+		if len(line) <= limitNameWidth || line[limitNameWidth] != ' ' {
+			t.Fatalf("line %d is not padded to %d: %q", i, limitNameWidth, line)
+		}
+		if got := strings.TrimSpace(line[:limitNameWidth]); got != sqliteLimits[i].name {
+			t.Fatalf("line %d names %q, want %q", i, got, sqliteLimits[i].name)
+		}
+	}
+	if !strings.Contains(out, "like_pattern_length 50000\n") {
+		t.Fatalf("padded like_pattern_length row missing:\n%s", out)
+	}
+}
+
+// Reading one limit answers the name in lower case whatever the caller typed,
+// and a value is clamped to what the engine accepts: ".limit length 5" answers
+// 30, exactly like the reference (golden case 065).
+func TestLimitSetAndClamp(t *testing.T) {
+	out, _, code := run(t, []string{":memory:"}, ".limit LENGTH 5\n")
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if !strings.HasSuffix(out, " length 30\n") {
+		t.Fatalf("out=%q", out)
+	}
+	out, _, _ = run(t, []string{":memory:"}, ".limit length abc\n")
+	if !strings.HasSuffix(out, " length 30\n") {
+		t.Fatalf("garbage value: out=%q", out)
+	}
+	// -1 asks for the value and changes nothing, like the reference.
+	out, _, _ = run(t, []string{":memory:"}, ".limit trigger_depth -3\n")
+	if !strings.HasSuffix(out, " trigger_depth 1000\n") {
+		t.Fatalf("negative value: out=%q", out)
+	}
+}
+
+// .timeout is silent, and a value the engine cannot parse counts as zero, which
+// is the atoi behaviour of the reference (golden case 070).
+func TestTimeoutIsSilent(t *testing.T) {
+	out, errs, code := run(t, []string{":memory:"}, ".timeout 5000\n.timeout abc\n.timeout\nSELECT 1;\n")
+	if code != 0 || errs != "" || out != "1\n" {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out, errs)
+	}
+}
+
+func TestAtoiCLikeC(t *testing.T) {
+	for in, want := range map[string]int{
+		"5000": 5000, " 42": 42, "-3": -3, "+7": 7, "abc": 0, "": 0, "12abc": 12, "1 2": 1,
+	} {
+		if got := atoiC(in); got != want {
+			t.Fatalf("atoiC(%q)=%d want %d", in, got, want)
+		}
+	}
+}

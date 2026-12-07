@@ -9153,3 +9153,68 @@ Batterie mit diesem Stand: ./scripts/test-akmesh.sh ./akmesh 587 Prüfungen,
 "hostname: executable file not found" und "id: executable file not found" in der
 Windows-Ausgabe gehören zu Prüfungen, die dort so erwartet werden.
 
+
+### sqlite3: .limit und .timeout gegen die Referenz (acmesh-hggz, 07.12.2026)
+
+Referenz: /usr/bin/sqlite3, 3.50.2 2025-06-28 14:00:48 (64-bit), auf diesem
+Host. Engine: modernc.org/sqlite v1.64.0, SQLite 3.54.1.
+
+Gemessene Referenz (Ausgabe wörtlich, Stellen als / gezählt):
+
+    sqlite3 :memory: ".limit"
+                  length 1000000000
+              sql_length 1000000000
+                  column 2000
+              expr_depth 1000
+         compound_select 500
+                 vdbe_op 250000000
+            function_arg 1000
+                attached 10
+     like_pattern_length 50000
+         variable_number 250000
+           trigger_depth 1000
+          worker_threads 0
+
+Der Name steht rechtsbündig in 20 Spalten (14 Leerzeichen vor "column"), dann
+ein Leerzeichen, dann der Wert; das gilt in jedem Ausgabemodus (.mode csv,
+json, column, line gemessen - überall dieselbe Polsterung).
+
+    sqlite3 :memory: ".limit length 5"     -> "              length 30", rc=0
+    sqlite3 :memory: ".limit LENGTH"       -> Name klein geschrieben, Wert wie
+                                              bei ".limit length"
+    sqlite3 :memory: ".limit length abc"   -> 30 (atoi: kein Zahlwert = 0)
+    sqlite3 :memory: ".limit trigger_depth -3" -> 1000 (negativ = nur lesen)
+    sqlite3 :memory: ".limit bogus"        -> stderr: unknown limit: "bogus"
+                                              enter ".limits" with no arguments
+                                              for a list.   rc=1
+    sqlite3 :memory: ".limit length 5 6"   -> stderr: Usage: .limit NAME
+                                              ?NEW-VALUE?   rc=1
+    .timeout 5000 / .timeout abc / .timeout -> keine Ausgabe, rc=0
+
+Die Engine selbst (über das Kommando `.limit` gemessen, 07.12.2026):
+
+    length 1000000000            attached 10                 parser_depth 2500
+    sql_length 1000000000        like_pattern_length 50000    schema 10000000
+    column 2000                  variable_number 32766        trigger_steps 65000
+    expr_depth 1000              trigger_depth 1000
+    compound_select 500          worker_threads 0
+    vdbe_op 250000000
+    function_arg 1000
+
+Fünfzehn Namen statt zwölf: 3.54.1 hat parser_depth, schema und trigger_steps
+zusätzlich, und variable_number ist 32766 statt 250000. Deshalb ist ".limit"
+ohne Argument kein Golden-Fall; die Einzelformen sind es (064 bis 067).
+
+Falle der C-API: Xsqlite3_limit liefert beim Setzen den ALTEN Wert. Gemessen im
+Paket mit ".limit length 5" gefolgt von ".limit length": erst 1000000000, dann
+30. Die Referenz zeigt 30, sie liest also nach dem Setzen erneut; das tut
+akmesh auch (lim.go).
+
+Golden-Batterie mit diesem Stand: 49 Fälle, 0 Fehler, Linux
+(./scripts/test-sqlite3-golden.sh ./akmesh); die fünf neuen Fälle sind 064, 065,
+066, 067 und 070.
+
+Falle des Erzeugers: make-golden.sh schreibt ALLE Fälle neu und überschreibt
+dabei die handgepflegte Erwartung von 052-error-dot (akmesh-Text statt
+Referenztext). Nach jedem Lauf `git diff` auf testdata/cases prüfen und 052 aus
+dem Repo zurückholen, dann nur den Befehlslisten-Text fortschreiben.

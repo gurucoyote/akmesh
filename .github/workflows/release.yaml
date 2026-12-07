@@ -242,7 +242,10 @@ jobs:
             mkdir -p "../work/$profile"
             python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
               "$d"/*.zip "../work/$profile"
-            bin=$(ls "../work/$profile"/*.exe | head -1)
+            # The archive holds a directory named after the download, so the
+            # binary sits one level down. Find it instead of assuming a depth.
+            bin=$(find "../work/$profile" -name 'akmesh*.exe' | head -1)
+            echo "$profile: $bin"
             ./scripts/test-tiers.sh --profile "$profile" "$bin"
           done
 

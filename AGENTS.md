@@ -202,8 +202,10 @@ holds.
 
 ## Git
 
-- Local only. **Never push, never pull, never fetch** unless Martin asks for it
-  in that session.
+- **Push only when Martin asks for it in that session.** A push is the close of a
+  finished section, not the close of a commit: it starts CI
+  (`.github/workflows/build.yaml`), so CI checks one whole section instead of
+  every commit. Pull and fetch follow the same rule and need his word as well.
 - Commit atomically: one topic per commit, imperative one-line message, the
   ticket ID in it when there is one.
 - Keep `.beads/issues.jsonl` in the same commit as the change it belongs to.
@@ -216,7 +218,7 @@ binary must carry their notices; `docs/design/akmesh.md` keeps the list.
 
 ## Session close
 
-There is no remote. Work is complete when:
+Work is complete when:
 
 1. Remaining work is a ticket, not a sentence in the chat.
 2. The build ran on the target and the result is in `docs/measurements.md`.
@@ -224,4 +226,6 @@ There is no remote. Work is complete when:
 4. `git status` is clean and every commit message names the work.
 5. `progress.txt` has one German line saying what got done.
 
-Never push, never claim work is done because it compiles.
+The push stays outside this list: it happens on Martin's word and marks the end
+of a section (see Git). Work counts as done by the build and the run on the
+target, never by a clean compile.

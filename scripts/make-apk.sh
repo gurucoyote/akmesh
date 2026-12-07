@@ -31,9 +31,11 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-APK=.build/akmesh
-[ -x "$APK" ] || APK=./akmesh
-if [ ! -x "$APK" ]; then
+# The tool may be named explicitly; otherwise a built binary beside us. A
+# directory called "akmesh" is not a tool (that cost a CI run).
+APK=${AKMESH_TOOL:-.build/akmesh}
+[ -f "$APK" ] && [ -x "$APK" ] || APK=./akmesh
+if [ ! -f "$APK" ] || [ ! -x "$APK" ]; then
 	echo "no akmesh binary to run apkbuild: build it or put ./akmesh here" >&2
 	exit 1
 fi

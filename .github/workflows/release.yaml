@@ -146,6 +146,8 @@ jobs:
           ./scripts/package-release.sh "$VERSION" "$PROFILE" "$TARGET" dist
 
       - name: the cut holds on the package
+        # Windows packages are checked by the windows-cuts job, on Windows.
+        if: matrix.target != 'windows-amd64'
         working-directory: akmesh
         env:
           PROFILE: ${{ matrix.profile }}

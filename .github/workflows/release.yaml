@@ -218,10 +218,12 @@ jobs:
       run:
         shell: bash
     steps:
+      # The checker comes from the default branch, not from the tag: the
+      # artifacts are what the release ships, the check itself is a script we
+      # keep improving (the tag v0.2.0 predates the netstat rule).
       - name: akmesh
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.version || github.ref }}
           path: akmesh
 
       - name: the five Windows packages

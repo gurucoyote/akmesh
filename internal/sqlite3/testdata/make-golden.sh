@@ -131,6 +131,32 @@ run 072-eqp-compound 'printf ".eqp on\nSELECT name FROM users UNION SELECT name 
 run 073-eqp-bad '$SQLITE "$DB" ".eqp maybe"'
 run 074-eqp-usage '$SQLITE "$DB" ".eqp"'
 
+# ".filectrl has_moved" is not recorded: the Windows file layer refuses it while
+# the Linux one answers 0 (docs/measurements.md).
+
+# .filectrl: the controls this engine answers with the same value as the
+# reference. Not recorded: "psow" without an argument (the Go VFS starts at 0,
+# the C VFS at 1), ".filectrl size_limit" and ".filectrl lock_timeout" (the Go
+# VFS raises SQLITE_NOTFOUND; akmesh says so on stderr) and ".filectrl
+# tempfilename" (the name is random). docs/design/sqlite3.md keeps the reasons.
+run 075-filectrl-list 'printf ".filectrl\n" | $SQLITE "$DB"'
+run 076-filectrl-data-version 'printf ".filectrl data_version\n" | $SQLITE "$DB"'
+run 077-filectrl-chunk-size 'printf ".filectrl chunk_size 4096\n" | $SQLITE "$DB"'
+run 078-filectrl-reserve-bytes 'printf ".filectrl reserve_bytes\n" | $SQLITE "$DB"'
+run 079-filectrl-persist-wal 'printf ".filectrl persist_wal on\n" | $SQLITE "$DB"'
+run 080-filectrl-psow-set 'printf ".filectrl psow true\n.filectrl psow off\n" | $SQLITE "$DB"'
+run 081-filectrl-unknown 'printf ".filectrl bogus\n" | $SQLITE "$DB"'
+run 082-filectrl-usage 'printf ".filectrl chunk_size\n.filectrl data_version 3\n" | $SQLITE "$DB"'
+
+# .dbconfig: the switch list and the state it reports. The list matches the
+# reference line by line, including its alphabetical order and the shell's own
+# defaults (defensive on, load_extension on, trusted_schema off).
+run 083-dbconfig-list 'printf ".dbconfig\\n" | $SQLITE "$DB"'
+run 084-dbconfig-read 'printf ".dbconfig defensive\\n" | $SQLITE "$DB"'
+run 085-dbconfig-set 'printf ".dbconfig defensive off\\n.dbconfig defensive\\n" | $SQLITE "$DB"'
+run 086-dbconfig-unknown 'printf ".dbconfig bogus\\n.dbconfig DEFENSIVE\\n" | $SQLITE "$DB"'
+run 087-dbconfig-number 'printf ".dbconfig enable_fkey 2\\n.dbconfig enable_fkey\\n" | $SQLITE "$DB"'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages

@@ -9245,3 +9245,43 @@ wie 052 den akmesh-Text trägt); make-golden.sh überschreibt beide, nach jedem
 Lauf also 052 und 072 aus dem Repo zurückholen.
 
 Golden-Batterie mit diesem Stand: 53 Fälle, 0 Fehler, Linux.
+
+### sqlite3: .dbconfig und .filectrl gegen die Referenz (acmesh-bvvf, 07.12.2026)
+
+Referenz /usr/bin/sqlite3 3.50.2, Engine 3.54.1, frische Datei aus
+internal/sqlite3/testdata/fixture.sql.
+
+.dbconfig:
+- ohne Argument 21 Zeilen, alphabetisch, Name rechtsbündig auf 19 Spalten, dann
+  ein Leerzeichen, dann on oder off.
+- Vorgaben der Referenz, die nicht die der Engine sind: defensive on,
+  load_extension on, trusted_schema off. akmesh setzt die drei beim Öffnen, sonst
+  wäre die Liste an drei Stellen falsch.
+- ".dbconfig NAME" druckt den Stand; ".dbconfig NAME WERT" setzt und druckt den
+  Stand danach. Namen sind groß/klein-empfindlich (DEFENSIVE ist unbekannt).
+- Wert: on/off/yes/no/1/0; eine Zahl ungleich null gilt als on, ein Wort, das
+  kein Boolean ist, bekommt `ERROR: Not a boolean value: "x". Assuming "no".` und
+  gilt als off; zusätzliche Argumente werden ignoriert.
+- Unbekannter Name: `Error: unknown dbconfig "x"` und
+  `Enter ".dbconfig" with no arguments for a list`, rc 0.
+
+.filectrl:
+- ohne Argument die Liste der neun Ops mit `Available file-controls:` und je
+  zwei Leerzeichen Einrückung, rc 1; mit `--help` dieselbe Liste, rc 0.
+- Setzform ohne Ausgabe: chunk_size SIZE, lock_timeout MILLISEC.
+- Form mit Ausgabe des Werts danach: persist_wal, psow, reserve_bytes,
+  size_limit; reine Abfrage: data_version, has_moved, tempfilename.
+- Fehlender Pflichtwert oder überzähliges Argument: `Usage: .filectrl NAME ...`
+  auf stdout, rc 1. Unbekannter Name: zwei Zeilen auf stderr, rc 0.
+
+Abweichungen, alle drei aus der Go-Dateischicht (die Go-Dateischicht von modernc):
+- ".filectrl psow" ohne Argument: Engine 0, Referenz 1. Der Wert ist die Vorgabe
+  der Schicht, nicht etwas, das der Befehl setzt.
+- ".filectrl size_limit" und ".filectrl lock_timeout": die Engine antwortet
+  SQLITE_NOTFOUND (12). akmesh schreibt
+  `.filectrl NAME: not implemented by this engine (result code 12)` auf stderr,
+  statt eine Zahl zu erfinden; die Referenz zeigt -1 bzw. schweigt.
+- ".filectrl tempfilename": der Name ist zufällig, deshalb kein Golden-Fall.
+
+Golden-Batterie mit diesem Stand: 66 Fälle, 0 Fehler, Linux; .dbconfig-Liste
+per diff gegen die Referenz Zeile für Zeile gleich.

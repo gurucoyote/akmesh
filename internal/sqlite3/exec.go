@@ -13,7 +13,7 @@ import (
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
-const supportedDots = ".parameter, .backup, .bail, .changes, .crlf, .databases, .dump, .echo, .eqp, .exit, .fullschema, .headers, .help, .import, .indexes, .limit, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
+const supportedDots = ".parameter, .backup, .bail, .changes, .crlf, .databases, .dbconfig, .dump, .echo, .eqp, .exit, .filectrl, .fullschema, .headers, .help, .import, .indexes, .limit, .mode, .nullvalue, .once, .open, .output, .print, .quit, .read, .restore, .save, .schema, .separator, .show, .stats, .tables, .timeout, .timer, .version, .width"
 
 const helpText = `Usage: sqlite3 [OPTIONS] FILENAME [SQL...]
 FILENAME is the name of an SQLite database. A new database is created
@@ -418,6 +418,10 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		return p.dotIndexes(args, stderr), false
 	case "databases":
 		return p.dotDatabases(stderr), false
+	case "dbconfig":
+		return p.dotDBConfig(args, stderr), false
+	case "filectrl":
+		return p.dotFileCtrl(args, stderr), false
 	case "show":
 		return p.dotShow(), false
 	case "read":

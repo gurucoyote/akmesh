@@ -106,8 +106,12 @@ den Schnitt):
   "trace" und "trigger" lehnt akmesh mit einer Zeile ab, die die unterstützten
   Werte nennt - der Bytecode-Druck ist nicht implementiert.
 - .trace mit --stmt/--profile/--row/--close (acmesh-gef2): Xsqlite3_trace_v2.
-- .dbconfig und .filectrl (acmesh-bvvf): Xsqlite3_db_config und
-  Xsqlite3_file_control.
+- .dbconfig und .filectrl (acmesh-bvvf): gebaut. .dbconfig listet 21 Schalter
+  alphabetisch, liest, setzt und meldet den Stand danach; die Shell setzt beim
+  Öffnen defensive an, load_extension an und trusted_schema aus, weil das die
+  Vorgaben der Referenz sind und nicht die der Engine. .filectrl deckt die neun
+  Ops der Referenzliste ab; psow ohne Argument, size_limit und lock_timeout
+  weichen ab, weil die Go-Dateischicht sie nicht führt (docs/measurements.md).
 - .dbtotxt und .clone (acmesh-zsqq): Datei lesen bzw. Xsqlite3_backup_init.
 - .intck und .lint (acmesh-399f): SQL-Diagnose (integrity_check schrittweise,
   fkey-indexes), kein C-Aufruf.

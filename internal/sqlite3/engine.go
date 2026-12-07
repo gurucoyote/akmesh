@@ -75,6 +75,16 @@ func openEngine(path string, readOnly, noFollow bool) (*engine, int32, string) {
 		e.close()
 		return nil, rc, msg
 	}
+	// The reference shell starts with defensive mode on (measured with a fresh
+	// database: ".dbconfig defensive" answers "on"). It is a protection of the
+	// shell, not of the file, so this happens here and not in the caller.
+	// The same measurement gives load_extension on and trusted_schema off: those
+	// are the shell's own choices, not the engine's compile-time defaults.
+	var res int32
+	e.dbConfig(sqlite.SQLITE_DBCONFIG_DEFENSIVE, 1, &res)
+	e.dbConfig(sqlite.SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 1, &res)
+	e.dbConfig(sqlite.SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, &res)
+	runtime.KeepAlive(&res)
 	return e, 0, ""
 }
 

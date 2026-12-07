@@ -22,13 +22,11 @@ func (p *printer) dotEqp(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: .eqp off|on|trace|trigger|full")
 		return 1
 	}
+	if on, ok := parseBool(args[0]); ok {
+		p.o.eqp = on
+		return 0
+	}
 	switch strings.ToLower(args[0]) {
-	case "on", "1", "yes", "true":
-		p.o.eqp = true
-		return 0
-	case "off", "0", "no", "false":
-		p.o.eqp = false
-		return 0
 	case "full", "trace", "trigger":
 		fmt.Fprintf(stderr, ".eqp: %q is not supported by akmesh sqlite3 (supported: on, off)\n", args[0])
 		return 2

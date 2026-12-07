@@ -20,13 +20,13 @@ directory tree beside the system. Windows paths work as written
 
 Two parts of the binary do more than a userland usually does:
 
-- Documents: `any2md` reads PDF, docx, EPUB, RTF and HTML and prints Markdown.
+- **Documents.** `any2md` reads PDF, docx, EPUB, RTF and HTML and prints Markdown.
   The format comes from the bytes, so a file without its suffix still works, and
   the five `*2md` names are the same reader with the format pinned. The writers
   go back the other way (`md2pdf`, `md2docx`, `md2epub`, `html2docx`,
   `html2epub`), so a report can be read, changed and written without another
   tool on the machine.
-- Search, including inside archives and documents: `rg` keeps ripgrep's shape
+- **Search, including inside archives and documents.** `rg` keeps ripgrep's shape
   (gitignore-aware, no `-r` needed, `-P` for PCRE2) and adds two things. `-z`
   searches inside zip, jar, tar, tar.gz, tar.bz2, gz and bz2 and labels a hit
   `archive.zip{member}`; `--pre any2md` searches inside documents. Measured:
@@ -40,16 +40,17 @@ Two parts of the binary do more than a userland usually does:
 
 Two sister projects can be reached from the same binary:
 
-- kuhl, a `node` lookalike: JavaScript runs on goja, and the Node APIs an agent
-  expects on startup (argv, require, promises, exit codes, HTTP) are supplied in
-  Go. It is a prototype, and a rough one in places: ESM and native addons are
-  missing, and `kpm` takes the place of the npm CLI. In akmesh's command table it
-  sits in the Scripts group, which the full profile leaves out today.
-- narwal, OCI images as short-lived boxes: pull, run, exec, compose with services
-  and health checks. There is no daemon, no docker socket and no host install.
-  It is embedded here as `akmesh narwal`: on Linux it runs boxes directly, on
-  Windows the same command routes into an existing WSL distribution (`narwal
-  wsl-init` sets one up). It also ships as its own binary.
+- **kuhl**, a `node` lookalike: JavaScript runs on goja, and the Node APIs an
+  agent expects on startup (argv, require, promises, exit codes, HTTP) are
+  supplied in Go. It is a prototype, and a rough one in places: ESM and native
+  addons are missing, and `kpm` takes the place of the npm CLI. In akmesh's
+  command table it sits in the Scripts group, which the full profile leaves out
+  today.
+- **narwal**, OCI images as short-lived boxes: pull, run, exec, compose with
+  services and health checks. There is no daemon, no docker socket and no host
+  install. It is embedded here as `akmesh narwal`: on Linux it runs boxes
+  directly, on Windows the same command routes into an existing WSL distribution
+  (`narwal wsl-init` sets one up). It also ships as its own binary.
 
 Both live in their own repositories with their own history; akmesh uses them as
 libraries.
@@ -88,12 +89,12 @@ Windows.
 
 Agents rely on these, and busybox does not have them:
 
-- Familiar spellings: `ps -ef`, `ps aux`, `find -maxdepth 1`, `head -5`,
+- **Familiar spellings.** `ps -ef`, `ps aux`, `find -maxdepth 1`, `head -5`,
   `grep -rn`, combined short flags like `curl -fsSL`, and `sed -i`. A command
   behaves the way the agent already expects, even where we would have chosen
   otherwise. Where a command is a forked copy of u-root for that reason, the copy
   keeps the u-root copyright header and names its upstream commit.
-- One place for the policy: with `AKMESH_POLICY` set to a JSON file, the
+- **One place for the policy.** With `AKMESH_POLICY` set to a JSON file, the
   rule is applied to the process before any command runs, and the kernel
   (Landlock on Linux) enforces it for every child. Without the variable the
   binary is an ordinary akmesh and restricts nothing. A broken policy exits

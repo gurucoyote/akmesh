@@ -9545,3 +9545,26 @@ gemessen mit `sqlite3 /tmp/j9/db.sqlite ".show"` gegen `sqlite3 db.sqlite
 Golden-Batterie als absoluten Pfad ($work/db.sqlite), damit beide Seiten
 denselben Namen sehen; die Faelle 025, 026, 091 und 111 bis 116 tragen
 <work>/db.sqlite.
+
+### sqlite3: .eqp-Beschriftungen bei Verbundabfragen (acmesh-yu5o, 07.12.2026)
+
+Gemessen 07.12.2026 mit `EXPLAIN QUERY PLAN` gegen /usr/bin/sqlite3 3.50.2 und
+akmesh (Engine 3.54.1), je Abfrage derselbe Text ohne .eqp-Baum:
+
+    UNION                UNION ALL            INTERSECT            EXCEPT
+ref  COMPOUND QUERY       COMPOUND QUERY       COMPOUND QUERY       COMPOUND QUERY
+     LEFT-MOST SUBQUERY   LEFT-MOST SUBQUERY   LEFT-MOST SUBQUERY   LEFT-MOST SUBQUERY
+     UNION USING TEMP     UNION ALL            INTERSECT USING      EXCEPT USING TEMP
+     B-TREE                                    TEMP B-TREE          B-TREE
+ak   MERGE (UNION)        COMPOUND QUERY       MERGE (INTERSECT)    MERGE (EXCEPT)
+     LEFT                 LEFT-MOST SUBQUERY   LEFT                 LEFT
+     RIGHT                UNION ALL            RIGHT                RIGHT
+
+UNION ALL stimmt woertlich; bei den drei Operatoren, die eine Temp-B-Tree
+brauchen, beschriftet die neuere Engine den Knoten als MERGE (<Op>) und die
+beiden Kinder als LEFT und RIGHT, die aeltere als COMPOUND QUERY mit
+LEFT-MOST SUBQUERY und "<Op> USING TEMP B-TREE". Der Text kommt aus der
+Engine, nicht aus der Shell; akmesh zeigt ihn unveraendert (dieselbe Linie wie
+bei den .limit-Konstanten: Abweichung benennen statt Zahl oder Text erfinden).
+Golden-Fall 072 traegt deshalb den akmesh-Text und ist als Eigenbeleg
+kommentiert, nicht als Referenzbeleg.

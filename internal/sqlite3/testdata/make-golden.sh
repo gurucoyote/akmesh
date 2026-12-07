@@ -127,6 +127,11 @@ run 070-timeout-silent 'printf ".timeout 5000\n.timeout abc\n.timeout\nSELECT 1;
 # implemented in akmesh and is refused with a line naming on/off
 # (docs/design/sqlite3.md).
 run 071-eqp-on '$SQLITE -cmd ".eqp on" "$DB" "SELECT id, name FROM users WHERE id = 1"'
+# 072 is the one case recorded from akmesh, not from the reference: for the
+# set operations that need a temp b-tree the 3.54.1 engine says "MERGE (UNION)"
+# while 3.50.2 says "COMPOUND QUERY" with "LEFT-MOST SUBQUERY" and "UNION USING
+# TEMP B-TREE" (measured 07.12.2026, docs/measurements.md). The engine text
+# stays as it is; the case guards against regressions.
 run 072-eqp-compound 'printf ".eqp on\nSELECT name FROM users UNION SELECT name FROM users;\n" | $SQLITE "$DB"'
 run 073-eqp-bad '$SQLITE "$DB" ".eqp maybe"'
 run 074-eqp-usage '$SQLITE "$DB" ".eqp"'

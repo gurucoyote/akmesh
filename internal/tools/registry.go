@@ -19,7 +19,6 @@ import (
 	"github.com/gurucoyote/akmesh/internal/shuf"
 	"github.com/gurucoyote/akmesh/internal/sort"
 	"github.com/gurucoyote/akmesh/internal/usage"
-	"github.com/gurucoyote/akmesh/internal/wslcmd"
 )
 
 // Func is the signature every command implements. It receives the arguments
@@ -27,27 +26,6 @@ import (
 // It is an alias so that a command's Run can be handed to the shared help gate
 // without a conversion.
 type Func = usage.Func
-
-// The WSL commands live here and not in a build-tagged file: they answer on
-// Linux too, where wsl.exe usually *is* reachable through interop, and where the
-// honest answer is "not available" when it is not (acmesh-4uu2).
-func init() {
-	Commands["wsl-init"] = func(args []string, stdin, stdout, stderr *os.File) int {
-		return wslcmd.Init(args, stdout, stderr)
-	}
-	Commands["wsl-list"] = func(args []string, stdin, stdout, stderr *os.File) int {
-		return wslcmd.List(args, stdout, stderr)
-	}
-	Commands["wsl-default"] = func(args []string, stdin, stdout, stderr *os.File) int {
-		return wslcmd.Default(args, stdout, stderr)
-	}
-	Commands["wsl-delete"] = func(args []string, stdin, stdout, stderr *os.File) int {
-		return wslcmd.Delete(args, stdin, stdout, stderr)
-	}
-	Commands["wslconf"] = func(args []string, stdin, stdout, stderr *os.File) int {
-		return wslcmd.Conf(args, stdout, stderr)
-	}
-}
 
 // Commands maps a command name to its implementation.
 var Commands = map[string]Func{

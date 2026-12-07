@@ -4,9 +4,10 @@
 // local checkout.
 //
 // The policy call is here on purpose: the module knows nothing about akmesh'
-// Landlock layer. Windows needs nothing in this file either - the module asks
-// the embedder for a route (narwal.SetForward) and wire_windows.go supplies
-// akmesh' one.
+// Landlock layer. On Windows the module brings its own route: it answers the
+// wsl- commands itself and hands every other command to /bin/narwal inside the
+// distribution akmesh narwal wsl-init creates (distro_windows.go embeds the
+// rootfs for it).
 package main
 
 import (

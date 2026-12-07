@@ -31,7 +31,6 @@ const (
 	CapInstall    = "install"    // put foreign code into the system
 	CapAccounts   = "accounts"   // change users, passwords, identity
 	CapPrivileged = "privileged" // devices, mounts, addresses
-	CapHost       = "host"       // reach into the machine below (WSL)
 	CapFetch      = "fetch"      // fetch from the network, no login
 	CapRemote     = "remote"     // log in somewhere, listen, send mail
 	CapDocs       = "docs"       // parse foreign formats, write foreign formats
@@ -43,7 +42,7 @@ const (
 // capOrder is the order of the capabilities in CapIDs and in any listing.
 var capOrder = []string{
 	CapFiles, CapDB, CapShell, CapInspect, CapKeys, CapInstall, CapAccounts,
-	CapPrivileged, CapHost, CapFetch, CapRemote, CapDocs, CapContainers,
+	CapPrivileged, CapFetch, CapRemote, CapDocs, CapContainers,
 	CapScripts, CapDaemons,
 }
 
@@ -173,11 +172,6 @@ var caps = map[string]string{
 	"setsid":   CapPrivileged,
 	"umount":   CapPrivileged,
 	// host (5).
-	"wsl-default": CapHost,
-	"wsl-delete":  CapHost,
-	"wsl-init":    CapHost,
-	"wsl-list":    CapHost,
-	"wslconf":     CapHost,
 	// fetch (4).
 	"curl":    CapFetch,
 	"netstat": CapFetch,

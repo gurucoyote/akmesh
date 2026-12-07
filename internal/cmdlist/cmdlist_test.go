@@ -188,7 +188,6 @@ func TestTheDownloadCutHolds(t *testing.T) {
 		"apk", "apkbuild", "apkguard", "apkreport", // install
 		"passwd", "su", "adduser", "deluser", "mkpasswd", // accounts
 		"mount", "umount", "mknod", "losetup", "blkid", "ip", "dhclient", // privileged
-		"wsl-init", "wsl-list", "wsl-default", "wsl-delete", "wslconf", // host
 		"curl", "wget", "ping", "netstat", // fetch
 		"ssh", "scp", "httpd", "netcat", "sendmail", // remote
 		"any2md", "pdf2md", "md2pdf", "docx2md", "epub2md", // docs

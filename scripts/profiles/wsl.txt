@@ -1,0 +1,3 @@
+# full command list, and the Windows binary carries narwal's rootfs so
+# "akmesh narwal wsl-init" needs no file beside the exe (docs/wsl.md).
+tags narwal_distro

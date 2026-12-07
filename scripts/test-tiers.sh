@@ -79,7 +79,6 @@ core_checks() {
 	# formats, runs containers or starts a system.
 	expect_absent "$1" apk apkbuild apkguard apkreport passwd su adduser deluser mkpasswd \
 		mount umount mknod losetup blkid setsid ip dhclient \
-		wsl-init wsl-list wsl-default wsl-delete wslconf \
 		curl wget ping netstat ssh scp httpd netcat sendmail \
 		any2md pdf2md docx2md epub2md md2pdf md2docx narwal sqlite3 init login crond syslogd
 }

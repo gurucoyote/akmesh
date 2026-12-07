@@ -310,18 +310,19 @@ esac
 checkcode ln-missing-operand 2 "$(run ln >/dev/null 2>&1; echo $?)"
 checkcode ln-unknown-flag 2 "$(run ln -Z a b >/dev/null 2>&1; echo $?)"
 
-# wsl-*: the commands that manage the distribution akmesh is handed to. On
-# Windows they reach wsl.exe, here they must say so instead of failing obscurely
-# (acmesh-4uu2).
+# wsl-*: the commands that manage the distribution narwal runs its boxes in.
+# They live in the narwal module now, reachable as `akmesh narwal wsl-*`; on a
+# machine without wsl.exe they must say so instead of failing obscurely.
 if command -v wsl.exe >/dev/null 2>&1; then
-	checkcode wsl-list 0 "$(run wsl-list >/dev/null 2>&1; echo $?)"
-	check wsl-list-names "ja" "$(run wsl-list 2>/dev/null | grep -q '[A-Za-z]' && echo ja)"
+	checkcode narwal-wsl-list 0 "$(run narwal wsl-list >/dev/null 2>&1; echo $?)"
+	check narwal-wsl-list-names "ja" "$(run narwal wsl-list 2>/dev/null | grep -q '[A-Za-z]' && echo ja)"
 else
-	checkcode wsl-list-without-wsl 1 "$(run wsl-list >/dev/null 2>&1; echo $?)"
-	check wsl-list-message "ja" "$(run wsl-list 2>&1 | grep -q 'not available' && echo ja)"
+	checkcode narwal-wsl-list-without-wsl 1 "$(run narwal wsl-list >/dev/null 2>&1; echo $?)"
+	check narwal-wsl-list-message "ja" "$(run narwal wsl-list 2>&1 | grep -q 'not available' && echo ja)"
 fi
-checkcode wsl-init-help 0 "$(run wsl-init --help >/dev/null 2>&1; echo $?)"
-checkcode wsl-delete-help 0 "$(run wsl-delete --help >/dev/null 2>&1; echo $?)"
+checkcode narwal-wsl-init-help 0 "$(run narwal wsl-init --help >/dev/null 2>&1; echo $?)"
+checkcode narwal-wsl-delete-help 0 "$(run narwal wsl-delete --help >/dev/null 2>&1; echo $?)"
+checkcode narwal-wslconf-help 0 "$(run narwal wslconf --help >/dev/null 2>&1; echo $?)"
 rm -rf cdir
 # cp und tar laufen in Go seit acmesh-qiz (internal/tools/files_test.go):
 #   -a, verschachtelt        -> TestCpArchiveCopiesTheTree
@@ -479,8 +480,8 @@ case "$BIN" in
 		# first build is a miss even when the cache still holds older entries.
 		printf 'FROM alpine\nRUN echo bat%s > /marke.txt\nCMD ["cat","/marke.txt"]\n' "$$" >"$BATCTX/Dockerfile.cache"
 		( cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.cache -t akmesh-bat:cache . >/dev/null 2>&1 )
-		check narwal-build-cache-trifft "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.cache -t akmesh-bat:cache2 . 2>&1) | grep -q 'CACHED step' && echo ja)"
-		check narwal-build-cache-aus "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build --no-cache -f Dockerfile.cache -t akmesh-bat:cache3 . 2>&1) | grep -q 'CACHED step' || echo ja)"
+		check narwal-build-cache-trifft "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build -f Dockerfile.cache -t akmesh-bat:cache2 . 2>&1) | grep -q -- '--> Using cache' && echo ja)"
+		check narwal-build-cache-aus "ja" "$( (cd "$BATCTX" && timeout 300 $BIN narwal build --no-cache -f Dockerfile.cache -t akmesh-bat:cache3 . 2>&1) | grep -q -- '--> Using cache' || echo ja)"
 		$BIN narwal rmi akmesh-bat:cache akmesh-bat:cache2 akmesh-bat:cache3 >/dev/null 2>&1
 		# Dockerfile forms an agent writes: RUN in exec form, the old
 		# "ENV NAME value" spelling, and --target naming a stage that is not there.

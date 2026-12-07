@@ -35,7 +35,10 @@ type options struct {
 	// is explain) or "auto" (statements that start with EXPLAIN are shown in
 	// explain form). "on" is carried by mode alone.
 	explain string
-	params  map[string]string
+	// auth is ".auth ON": the authorizer callback is installed on this
+	// connection and prints one line per decision.
+	auth   bool
+	params map[string]string
 }
 
 func defaultOptions() *options {

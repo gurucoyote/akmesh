@@ -9389,3 +9389,49 @@ Nicht verglichen, sondern als eigene Abweichung notiert: nach `.explain on` und
 `.mode`, nicht `.explain`, und ist aelter als dieser Befehl (eigenes Ticket).
 Der Bytecode von `EXPLAIN SELECT 1` ist zwischen 3.54.1 und 3.50.2 gleich; bei
 zusammengesetzten Plaenen (UNION) weichen die Engine-Texte ab, wie bei .eqp.
+
+### sqlite3: .auth gegen die Referenz (acmesh-qvbf, 07.12.2026)
+
+Referenz /usr/bin/sqlite3 3.50.2, Engine 3.54.1. Verglichen mit
+`printf ".auth ON\n..." | sqlite3 :memory:` gegen denselben Lauf mit akmesh;
+19 Faelle (DDL, Index, View, Trigger, Funktionen, Transaktion, ATTACH/DETACH,
+PRAGMA, Quoting, .output, Fehler-SQL, -cmd, .open, doppeltes .auth, .show)
+waren byte-gleich in stdout, stderr und Exit-Code.
+
+Form:
+- Je Entscheidung eine Zeile auf stdout, im aktuellen Ausgabeziel (.output
+  schickt sie in die Datei): `authorizer: ACTION arg1 arg2 database trigger`.
+- Fehlende Argumente stehen als `NULL`; Texte sind C-gequotet, also mit
+  Backslash-Escapes (`"we\"ird\"x"` fuer den Tabellennamen `we"ird"x`).
+- Aktionsnamen sind die SQLite-Konstanten ohne Praefix, 1 bis 33:
+  CREATE_INDEX ... DROP_VIEW, INSERT, PRAGMA, READ, SELECT, TRANSACTION,
+  UPDATE, ATTACH, DETACH, ALTER_TABLE, REINDEX, ANALYZE, CREATE_VTABLE,
+  DROP_VTABLE, FUNCTION, SAVEPOINT, RECURSIVE.
+- Die Argumente sind je Aktion die der C-API: READ Tabellenname, Spalte,
+  Datenbank, Trigger; SAVEPOINT "BEGIN"/"RELEASE"/"ROLLBACK", Name.
+- Der Authorizer der Referenz lehnt nie ab: jede Entscheidung ist SQLITE_OK,
+  .auth beobachtet nur. Deshalb gibt es keine Syntax, die etwas verbietet.
+- `.auth` ohne Argument oder mit zweitem Argument: `Usage: .auth ON|OFF` auf
+  stderr, rc 1. Ein Wort, das kein Boolean ist, ergibt die Referenz-Zeile
+  `ERROR: Not a boolean value: "X". Assuming "no".`, schaltet ab, rc 0.
+- `.open` oeffnet eine neue Verbindung ohne Authorizer (gemessen): nach .open
+  kommen bis zum naechsten .auth keine Zeilen. akmesh setzt den Zustand beim
+  Wechsel entsprechend zurueck.
+- `.show` hat keine auth-Zeile (gemessen: keine Treffer).
+
+Callback-Weg (loest zugleich die Frage aus acmesh-gef2):
+- Xsqlite3_set_authorizer nimmt eine C-Funktion; moderne Treiber registrieren
+  keine. modernc's eigener Treiber zeigt das Muster: cFuncPointer() macht aus
+  einem Go-Funktionswert einen uintptr (Funktionswert ist ein Zeiger auf den
+  Code, der in einem Nur-Lese-Abschnitt liegt), der Zustand reist als pArg in
+  Gestalt des DB-Handles mit, die Zuordnung Handle -> Printer steht in einer
+  Map hinter einem Mutex. Closures duerfen nicht uebergeben werden.
+- Ohne Registrierung antwortet der Trampolin mit SQLITE_DENY (fail closed).
+- Bei Verbindungsende wird der Eintrag geloescht (engine.close ruft
+  authForget), damit eine wiederverwendete Adresse nicht auf einen alten
+  Printer zeigt.
+
+Belege: Golden-Faelle 097 bis 102 (SELECT, DDL mit Index und View, off, Usage,
+Fehlerwert, Quoting im Namen); Go-Tests TestAuthPrintsDecisionsOnStdout,
+TestAuthUsage, TestAuthBadValue, TestAuthStopsAfterOpen, TestAuthLineFormat,
+TestAuthTrampolineFailsClosed, TestAuthActionNames.

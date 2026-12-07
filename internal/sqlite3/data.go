@@ -637,6 +637,9 @@ func (p *printer) dotOpen(args []string, stderr io.Writer) int {
 	}
 	p.e.close()
 	p.e = ne
+	// The reference's new connection has no authorizer either (measured): the
+	// lines stop after .open until .auth is given again.
+	p.o.auth = false
 	p.o.dbName = file
 	p.o.readOnly = readOnly
 	p.o.noFollow = noFollow

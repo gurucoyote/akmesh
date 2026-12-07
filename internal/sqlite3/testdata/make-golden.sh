@@ -182,6 +182,16 @@ run 094-explain-bad 'printf ".explain banana\nSELECT 5;\n" | $SQLITE "$DB"'
 run 095-explain-nine-columns 'printf ".explain on\nSELECT 1 AS c1,2 AS c2,3 AS c3,4 AS c4,5 AS c5,6 AS c6,7 AS c7,8 AS c8,9 AS c9;\n" | $SQLITE "$DB"'
 run 096-explain-overflow 'printf ".explain on\nSELECT 1234567 AS a, 2 AS b;\nSELECT 1 AS a, 123456789012345678 AS b, 3 AS c;\n" | $SQLITE "$DB"'
 
+# .auth: one stdout line per authorization decision, in the reference's
+# spelling. The generator records stdout only; the usage answer on stderr is
+# covered by TestAuthUsage and the golden err file of 100-auth-usage.
+run 097-auth-select 'printf ".auth ON\nSELECT id, name FROM users WHERE id = 1;\n" | $SQLITE "$DB"'
+run 098-auth-ddl 'printf ".auth ON\nCREATE TABLE auth_t(a,b);\nCREATE INDEX auth_i ON auth_t(b);\nCREATE VIEW auth_v AS SELECT * FROM auth_t;\nDROP INDEX auth_i;\n" | $SQLITE "$DB"'
+run 099-auth-off 'printf ".auth ON\nSELECT 1;\n.auth OFF\nSELECT 2;\n" | $SQLITE "$DB"'
+run 100-auth-usage 'printf ".auth\n" | $SQLITE "$DB"'
+run 101-auth-bad 'printf ".auth banana\nSELECT 5;\n" | $SQLITE "$DB"'
+run 102-auth-quoting 'printf ".auth ON\nCREATE TABLE \"we\"\"ird\"\"x\"(\"c\"\"d\");\n" | $SQLITE "$DB"'
+
 printf 'golden cases written to %s from %s\n' "$out" "$version"
 
 # The temporary work directory leaks into .databases and into error messages

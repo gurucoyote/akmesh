@@ -125,8 +125,12 @@ den Schnitt):
   kennt fkey-indexes und schlägt nur Indizes vor, die den Schlüssel wirklich
   decken; .intck zählt seine eigenen Zeilen, die Schrittzahl der Referenz ist
   eine andere Zählung derselben Arbeit (docs/measurements.md).
-- .auth (acmesh-qvbf): Xsqlite3_set_authorizer; die Referenz schreibt je
-  Entscheidung eine Zeile ("authorizer: CREATE_TABLE \"t\" NULL \"main\" NULL").
+- .auth (acmesh-qvbf): gebaut. Je Entscheidung eine Zeile auf stdout
+  (`authorizer: READ "t" "a" "main" NULL`), fehlende Argumente als NULL, Texte
+  C-gequotet, 33 Aktionsnamen. Der Callback laeuft ueber das Muster aus
+  modernc's eigenem Treiber (Funktionszeiger aus einem Go-Funktionswert, Zustand
+  als Handle in einer Map) und lehnt nie ab, wie die Referenz; .open setzt ihn
+  zurueck (docs/measurements.md). Dieser Weg gilt auch fuer .trace.
 - .session (acmesh-cuzn): SESSION-API ist vorhanden, aber ein eigenes Thema
   (attach, changeset, patchset).
 

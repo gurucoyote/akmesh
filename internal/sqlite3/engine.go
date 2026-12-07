@@ -94,6 +94,7 @@ func (e *engine) close() {
 		return
 	}
 	if e.db != 0 {
+		authForget(e.db)
 		sqlite.Xsqlite3_close_v2(e.tls, e.db)
 		e.db = 0
 	}

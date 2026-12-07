@@ -9822,3 +9822,31 @@ ptrace (strace).
 test-tiers.sh prueft das jetzt plattformgerecht: netstat, mount, umount und ip
 sind im .exe als abwesend erwartet, im ELF als vorhanden. Lokal: net 18/0 und
 remote 21/0 auf beiden Zielen.
+
+### Erster Release v0.2.0 veroeffentlicht (acmesh-eqs0, 07.12.2026)
+
+Lauf 47912484546 (workflow_dispatch, version=v0.2.0) endete mit success; publish
+legte https://github.com/gurucoyote/akmesh/releases/tag/v0.2.0 an.
+
+    $ gh release view v0.2.0 --json assets -q '.assets[].name' | wc -l
+    16        # 5 Profile x 3 Ziele = 15 Archive, dazu SHA256SUMS
+
+Am heruntergeladenen Paket geprueft, nicht am Arbeitsbaum:
+
+    $ gh release download v0.2.0 --pattern 'akmesh-v0.2.0-linux-amd64.tar.gz'
+    $ sha256sum -c SHA256SUMS        -> OK
+    $ tar xzf akmesh-v0.2.0-linux-amd64.tar.gz; ./akmesh-v0.2.0-linux-amd64/akmesh --version
+    akmesh v0.2.0
+    $ ./akmesh-v0.2.0-linux-amd64/akmesh | wc -l
+    165       # Befehlsliste, wie im Arbeitsbaum
+    Paketinhalt: LICENSE, README.md, Dockerfile, akmesh
+
+    $ gh release download v0.2.0 --pattern 'akmesh-v0.2.0-windows-amd64-core.zip'
+    $ ./akmesh-v0.2.0-windows-amd64-core/akmesh.exe --version
+    akmesh v0.2.0
+    $ ./akmesh-v0.2.0-windows-amd64-core/akmesh.exe | grep -c '^ - '
+    92        # core-Schnitt unter Windows
+
+Im Workflow geprueft: gofmt/vet/tests; Tier-Check je Paket (linux nativ, arm64
+ueber qemu, Windows auf windows-latest). Ein Job, der nicht starten kann, ist ein
+Fehlschlag, kein Skip.

@@ -9285,3 +9285,30 @@ Abweichungen, alle drei aus der Go-Dateischicht (die Go-Dateischicht von modernc
 
 Golden-Batterie mit diesem Stand: 66 Fälle, 0 Fehler, Linux; .dbconfig-Liste
 per diff gegen die Referenz Zeile für Zeile gleich.
+
+### sqlite3: .clone und .dbtotxt gegen die Referenz (acmesh-zsqq, 07.12.2026)
+
+.clone FILENAME (gebaut):
+- Eine neue Datei bekommt Schema und Zeilen der Quelle; je Schemaobjekt eine
+  Zeile "<name>... done", in Schema-Reihenfolge (gemessen an einer Datei mit
+  Tabellen, Index, View und Trigger).
+- Ohne Argument oder mit zwei Argumenten: `Usage: .clone FILENAME` auf stderr,
+  rc 1. Existiert die Datei schon: `File "x" already exists.`, rc 0. Ziel nicht
+  anlegbar: `Cannot create output database: unable to open database file`, rc 0.
+- Weg: kein sqlite3_backup_init in der modernc-Bibliothek (nicht exportiert),
+  also ATTACH und Kopie. Tabellen werden zuerst angelegt und sofort gefüllt,
+  danach Index, View und Trigger - so feuert kein Trigger auf den kopierten
+  Zeilen.
+
+.dbtotxt (nicht gebaut, nicht messbar):
+- Die Referenz /usr/bin/sqlite3 3.50.2 hat die Tabellenwertfunktion
+  sqlite_dbpage nicht und antwortet: `| size 16384 pagesize 4096 filename
+  unk.db` und `ERROR: no such table: sqlite_dbpage`, rc 1.
+- Unsere Engine hat sqlite_dbpage (SELECT count(*) FROM sqlite_dbpage -> 4).
+  Damit gäbe es keinen Vergleichswert: entweder wir drucken wie die kaputte
+  Referenz (also nichts) oder wir erfinden ein Format, das niemand gemessen hat.
+  Deshalb bleibt .dbtotxt offen, bis eine Referenz mit DBPAGE_VTAB zur Verfügung
+  steht.
+
+Beleg: Go-Tests TestCloneCopiesSchemaAndRows und TestCloneUsage grün; Golden 66
+Fälle, 0 Fehler auf Linux und Windows.

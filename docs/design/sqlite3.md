@@ -112,7 +112,11 @@ den Schnitt):
   Vorgaben der Referenz sind und nicht die der Engine. .filectrl deckt die neun
   Ops der Referenzliste ab; psow ohne Argument, size_limit und lock_timeout
   weichen ab, weil die Go-Dateischicht sie nicht führt (docs/measurements.md).
-- .dbtotxt und .clone (acmesh-zsqq): Datei lesen bzw. Xsqlite3_backup_init.
+- .clone (acmesh-zsqq): gebaut, über ATTACH und Kopie je Tabelle; die
+  Bibliothek exportiert kein sqlite3_backup_init. .dbtotxt bleibt offen: die
+  Referenz 3.50.2 hat keine sqlite_dbpage und druckt nur Kopfzeile und Fehler,
+  unsere Engine hat sie - es gibt also keinen gemessenen Sollwert
+  (docs/measurements.md).
 - .intck und .lint (acmesh-399f): SQL-Diagnose (integrity_check schrittweise,
   fkey-indexes), kein C-Aufruf.
 - .auth (acmesh-qvbf): Xsqlite3_set_authorizer; die Referenz schreibt je

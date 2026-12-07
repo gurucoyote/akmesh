@@ -9148,3 +9148,8 @@ PID 999999, der folgende Windows-Bau lief durch. Am sauberen Lauf geprüft: der
 Linux-Bau mit gesetzter Sperre daneben endete mit rc=0, die Sperre war danach
 weg.
 
+Batterie mit diesem Stand: ./scripts/test-akmesh.sh ./akmesh 587 Prüfungen,
+0 Fehler; ./akmesh.exe 413 Prüfungen, 0 Fehler. Die beiden Zeilen
+"hostname: executable file not found" und "id: executable file not found" in der
+Windows-Ausgabe gehören zu Prüfungen, die dort so erwartet werden.
+

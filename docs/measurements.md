@@ -10022,3 +10022,46 @@ WSL schreibt (Windows-Seite schreibt durch \\wsl$). Unter Windows zaehlt die
 Endung .exe, unter WSL scheitert der Start dann mit "Permission denied". Mit
 chmod +x nachgeprueft, dass Inhalt und Rechte im Paket 755 sind:
 akmesh.exe --version -> akmesh v0.2.0.
+
+### Ein Tag wird ein Release: geteilter Workflow fuer die Schwestern (acmesh-dwit, 08.12.2026)
+
+.github/workflows/sibling-release.yaml in akmesh: workflow_call, Matrix aus
+inputs.targets (JSON), baut jede Command unter cmd/<name>, paketiert als
+<name>-<tag>-<os>-<arch>.tar.gz|.zip mit SHA256SUMS, legt den Release erst an,
+wenn alle Ziele gebaut sind, und laedt bei einem zweiten Lauf mit --clobber
+darueber. Aufrufer: je eine kurze release.yaml in kuhl, suntoad, remu
+(push: tags v*, workflow_dispatch mit version).
+
+kuhl v0.2.0, Lauf 48024256848: success.
+
+    build (linux/amd64) success, build (linux/arm64) success, publish success
+    gh release view v0.2.0 -> kuhl-v0.2.0-linux-amd64.tar.gz 11.282.844
+                               kuhl-v0.2.0-linux-arm64.tar.gz 10.120.312
+                               SHA256SUMS                     198
+
+Befund: kuhl baut nicht fuer Windows - internal/nodejs/childprocess.go:715
+"c.SysProcAttr.Setpgid undefined", process_signals.go "undefined: signalFor",
+"undefined: syscall.Kill". Lokal mit GOOS=windows nachgestellt. Der Aufrufer
+nennt deshalb nur die zwei Linux-Ziele; kuhls eigener ci-Lauf ist aus demselben
+Grund rot.
+
+Aggregator-Lauf 48024467547 danach: success, projects.txt hat jetzt drei Zeilen.
+
+    tree/linux/x86_64/kuhl-0.2.0-r0.apk (6866910 bytes, 17158304 installed)
+    site-out/linux/x86_64/APKINDEX.tar.gz (1183 bytes, 4 packages)
+    -> akmesh-0.2.0-r0, kuhl-0.2.0-r0, narwal-0.1.0-r0, narwal-0.1.3-r0
+
+Die alte narwal-Fassung 0.1.0 blieb neben der neuen 0.1.3 stehen - die
+Aufbewahrung greift also im Echtbetrieb.
+
+    $ apk -p root -X https://gurucoyote.github.io/akmesh-apk/linux add kuhl
+    (1/1) Installing kuhl (0.2.0-r0)
+    OK: 32.7 MiB in 1 package
+    $ kuhl -V -> kuhl v0.2.0
+
+Zwei Befunde dabei:
+- Der erste Bezug direkt nach dem Push scheiterte mit "apk: kuhl (no such
+  package)", Minuten spaeter ging es. Das ist dieselbe CDN-Schere wie beim Paket,
+  nur auf dem Index: fetchVerified deckt Pakete ab, loadIndexes noch nicht.
+- kpm fehlt im Paket: make-apk.sh installiert nur die Binary mit dem Paketnamen,
+  also kuhl. Das Archiv enthaelt beide (kuhl, kpm).

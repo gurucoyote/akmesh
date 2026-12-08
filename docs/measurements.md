@@ -10151,3 +10151,11 @@ suchen. Damit sind kpm und suntoads drei Programme kein Sonderfall mehr.
 Offen und bewusst nicht behauptet: wie eine .so zur Laufzeit gefunden wird. Im
 Test lag sie unter usr/lib/<paket>; ob akmesh dort sucht oder LD_LIBRARY_PATH
 braucht, ist nicht gemessen.
+
+Nachtrag zum Windows-Beleg (09.12.2026): kuhl-0.2.1-r0.apk fuer Windows enthaelt
+usr/bin/kuhl.exe (17651712 Bytes) und usr/bin/kpm.exe (11829760 Bytes), beide als
+PE32+ x86-64 bestaetigt (file). Starten liess sich in dieser Sitzung keins davon:
+die WSL-Interop ist ausgefallen, auch /mnt/c/Windows/System32/cmd.exe antwortet
+"cannot execute binary file: Exec format error", und /proc/sys/fs/binfmt_misc ist
+leer. Der fruehere Lauf von kuhl.exe -V (v0.2.1) geschah vor diesem Ausfall; ein
+Startnachweis fuer kpm.exe unter Windows fehlt daher noch.

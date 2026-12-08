@@ -1,8 +1,13 @@
 # The package manager of the script runtime: kpm, plus the tools an agent
 # needs around it (look, read, check a download). Nothing else - no runtime,
-# no document writers, no daemons. Building kpm with kuhl is a different
-# profile on purpose: kpm carries esbuild and costs 4,3 MB stripped, and a
-# build that only wants to run scripts must not pay for it.
+# no document writers, no daemons.
+#
+# This profile is for a build that wants the manager WITHOUT the runtime. The
+# runtime profile (kuhl.txt) carries kpm itself since acmesh-l8lf, because a
+# runtime that installs packages needs the manager beside it. kpm carries
+# esbuild and costs about 5 MiB in a build (measured 08.12.2026: the kuhl
+# profile went from 24010876 to 29098108 bytes), which is why it is not in
+# every build.
 #
 # kpm is a module of its own (github.com/gurucoyote/kuhl, checkout in KUHL_DIR),
 # the same module that brings kuhl. Standalone it is 11,1 MB stripped.

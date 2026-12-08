@@ -10274,3 +10274,56 @@ Und der db-Schnitt als Download, aus dem Release v0.2.2:
 Der Windows-db-Schnitt wurde im Release-Lauf auf einem Windows-Runner geprueft
 (Job "the Windows cuts hold on Windows", `test-tiers.sh --profile db`); lokal
 ist er hier nicht startbar.
+
+## kuhl-Profil mit kpm (08.12.2026, acmesh-l8lf)
+
+Das Profil kuhl bringt seit acmesh-l8lf den Paketmanager kpm mit, damit ein
+einziges Binary in einem fast leeren Container Laufzeit und Paketinstallation
+abdeckt (Playwright-Install im Debian-13-Container).
+
+    $ GOTOOLCHAIN=auto ./scripts/build-bb.sh linux kuhl
+    own commands in this build: ... touch tracedeps kuhl kpm
+    report: akmesh-profile-kuhl is 27.8 MiB (29098108 bytes), statically linked, stripped
+    size: akmesh-profile-kuhl grew by 5087232 bytes since the last build of this target (24010876 -> 29098108)
+    size: akmesh-profile-kuhl is 29098108 bytes, over the warning line of 25000000
+
+Die 5087232 Bytes sind der Unterschied gegen den letzten Bau DIESES Ziels, also
+kpm plus alles, was seit jenem Bau dazukam; kpm ist der grosse Posten (esbuild).
+Der Rest bis zur harten Grenze von 30000000 Bytes sind 901892 Bytes.
+
+    $ ./akmesh-profile-kuhl kuhl -e 'console.log(2+2)'
+    4
+    $ ./akmesh-profile-kuhl kpm
+    Usage: kpm <command> [options]      (exit 0)
+
+    $ ./scripts/test-akmesh.sh ./akmesh-profile-kuhl -c "<44 Namen, die das Binary selbst druckt>"
+    209 checks, 0 failures
+    364 skipped (group list)
+
+Die uebersprungenen Pruefungen gehoeren zu Befehlen, die dieses Profil
+absichtlich nicht enthaelt; die stderr-Zeilen aus fehlenden Fixtures (apk,
+guard, rep) sind dieselbe Ursache und keine Fehler.
+
+
+## suntoad und remu im apk-Repo (08.12.2026, acmesh-5i75)
+
+Beide in projects.txt aufgenommen, Lauf 48177194771 gruen. Lokal vorher mit einem
+Wegwerfschluessel gebaut, dann live aus Pages installiert:
+
+    $ ./akmesh apk -p liveroot2 -X https://gurucoyote.github.io/akmesh-apk/linux add suntoad remu
+    (1/2) Installing suntoad (0.1.0-r0)
+    (2/2) Installing remu (0.1.0-r0)
+    OK: 210.2 MiB in 2 packages
+
+Inhalt der Pakete:
+
+    suntoad-0.1.0-r0.apk  46513453 Bytes, installiert 105517419
+      usr/bin/st (50266272 Bytes), usr/bin/stocr (17182880), usr/bin/html2pdf (37937312)
+    remu-0.1.0-r0.apk      2015978 Bytes, installiert 4710107
+      usr/bin/remu (4681912 Bytes)
+
+Das Paket heisst suntoad, die Befehle darin heissen st, stocr und html2pdf -
+tree-from-release.sh hat das flache Archiv einsortiert. remu hat kein
+Windows-Asset, deshalb steht es nur unter linux/x86_64 und linux/arm64;
+suntoad steht auf beiden Plattformen. Probe: ./remu --help antwortet, st
+startet (es kennt kein --version, ein unbekanntes Flag gibt die Usage).

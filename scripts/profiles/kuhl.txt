@@ -1,15 +1,23 @@
 # The script runtime: kuhl, plus the tools an agent needs around it (look,
-# read, edit, check a download). No document writers, no package tools, no
-# daemons.
+# read, edit, check a download). No document writers, no daemons.
 #
 # kuhl is a module of its own (github.com/gurucoyote/kuhl, checkout in KUHL_DIR);
 # inside akmesh it adds 10,4 MB stripped (measured 06.12.2026, acmesh-duda).
-# Everything else here is a few hundred kilobytes. The package manager kpm is
-# not part of this profile, it has its own (scripts/profiles/kpm.txt).
+# Everything else here is a few hundred kilobytes.
+#
+# The package manager kpm is part of this profile since acmesh-l8lf: a runtime
+# that installs packages needs the manager beside it, and the intended use is a
+# near-empty container where one copied binary has to do both. kpm carries
+# esbuild. The price is measured: the same target went from 24010876 to
+# 29098108 bytes, 4,85 MiB more (docs/measurements.md, 08.12.2026). That leaves
+# under a megabyte to the hard limit of 30000000 - nothing else belongs in this
+# profile. The profile kpm (scripts/profiles/kpm.txt) still exists for a build
+# that wants the manager without the runtime.
 #
 # The command is called kuhl. A harness that looks for "node" uses an alias or
 # a two-line wrapper - docs/design/akmesh.md, "kuhl: JavaScript-Runtime".
 keep kuhl
+keep kpm
 keep sh echo pwd true false env
 keep cat ls rm mkdir mv cp chmod touch
 keep stat file df du free uname hostname

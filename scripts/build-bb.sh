@@ -116,6 +116,19 @@ KUHL_DIR=$(cd "$KUHL_DIR" && pwd)
 # (its cmd/narwal imports it), nothing is copied. NARWAL_DIR points at that
 # checkout (default: next to this one).
 NARWAL_DIR=${NARWAL_DIR:-$ROOT/../narwal}
+
+# The narwal module keeps its own number, and the embedded command has to say
+# that number, not akmesh'. It comes from the newest tag of the checkout, plus
+# "+N" when the checkout has moved on; a working copy with no tag is "dev".
+NARWAL_VERSION=dev
+if [ -d "$NARWAL_DIR/.git" ]; then
+	narwal_tag=$(git -C "$NARWAL_DIR" describe --tags --abbrev=0 2>/dev/null || true)
+	if [ -n "$narwal_tag" ]; then
+		narwal_ahead=$(git -C "$NARWAL_DIR" rev-list --count "$narwal_tag..HEAD" 2>/dev/null || echo 0)
+		NARWAL_VERSION=$narwal_tag
+		[ "${narwal_ahead:-0}" -gt 0 ] && NARWAL_VERSION="$narwal_tag+$narwal_ahead"
+	fi
+fi
 if [ ! -f "$NARWAL_DIR/go.mod" ]; then
 	echo "narwal not found: $NARWAL_DIR has no go.mod (set NARWAL_DIR)" >&2
 	exit 1
@@ -631,7 +644,7 @@ prepare_gen "$GEN_DIR"
 	cd "$GEN_DIR" &&
 		GOWORK=off GOTOOLCHAIN=auto \
 			go build -o "$ROOT/$OUT" -mod=vendor -a \
-			-ldflags "-s -w -buildid= -X github.com/gurucoyote/akmesh/internal/appname.Name=$NAME -X main.buildName=$NAME -X main.buildVersion=$VERSION" -trimpath .
+			-ldflags "-s -w -buildid= -X github.com/gurucoyote/akmesh/internal/appname.Name=$NAME -X main.buildName=$NAME -X main.buildVersion=$VERSION -X github.com/gurucoyote/narwal/internal/version.Version=$NARWAL_VERSION -X 'github.com/gurucoyote/narwal/internal/version.Host=akmesh $VERSION'" -trimpath .
 )
 # The rename above must reach the binary. A vendor/module mismatch would build
 # fine and still ship u-root's wording, so the build checks its own output.

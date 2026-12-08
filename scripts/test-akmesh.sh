@@ -430,7 +430,20 @@ case "$BIN" in
 	check narwal-ps-empty "" "$(run narwal ps --format json 2>/dev/null | tr -d '\r\n')"
 	checkcode narwal-stop-unknown 1 "$(run narwal stop gibtsnicht >/dev/null 2>&1; echo $?)"
 	check narwal-union-refused "ja" "$(run narwal run -v /tmp:/x:rw alpine 2>&1 | grep -q 'ro or nothing' && echo ja)"
-	check narwal-version-json "0.1.0" "$(run narwal version --format json 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["Client"]["Version"])' 2>/dev/null)"
+	# The embedded narwal names its own number and its host, instead of borrowing
+	# akmesh' number or saying "dev" (acmesh-fcx7). Which tag that is changes
+	# with the checkout, so the shape is checked, not a fixed string.
+	narwal_json=$(run narwal version --format json 2>/dev/null)
+	check narwal-version-own "vX.Y.Z" "$(printf '%s' "$narwal_json" | python3 -c '
+import json, re, sys
+v = json.load(sys.stdin)["Client"]["Version"]
+print("vX.Y.Z" if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(\+[0-9]+)?", v) else v)
+' 2>/dev/null)"
+	check narwal-version-host "akmesh" "$(printf '%s' "$narwal_json" | python3 -c '
+import json, sys
+h = json.load(sys.stdin)["Client"].get("Host", "")
+print(h.split()[0] if h else "")
+' 2>/dev/null)"
 	check narwal-ps-json-empty "" "$(run narwal ps --format json 2>/dev/null | tr -d '\r\n')"
 	# What the tool cannot do is refused, not silently downgraded. The net
 	# modes are the live contract from acmesh-f6iy, which is still open:

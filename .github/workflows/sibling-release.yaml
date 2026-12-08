@@ -53,11 +53,6 @@ on:
         required: false
         type: string
         default: ''
-      targets:
-        description: 'os/arch list'
-        required: false
-        type: string
-        default: 'linux/amd64,linux/arm64,windows/amd64'
 
 permissions:
   contents: write
@@ -78,7 +73,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(format('["{0}"]', replace(inputs.targets, ',', '","'))) }}
+        # The three targets every sibling ships. Expressed as a literal list on
+        # purpose: GitHub's expression language has no replace() here, and a
+        # list of three does not need to be configurable.
+        target:
+          - linux/amd64
+          - linux/arm64
+          - windows/amd64
     steps:
       - uses: actions/checkout@v4
         with:

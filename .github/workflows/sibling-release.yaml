@@ -166,7 +166,13 @@ jobs:
           ls -l
           sha256sum -c ./*.sha256
           rm -f ./*.sha256
-          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
+          : > SHA256SUMS
+          # A project may ship two archives instead of three, so the globs are
+          # walked by hand: an unmatched glob must not kill the run.
+          for f in ./*.tar.gz ./*.zip; do
+            [ -e "$f" ] || continue
+            sha256sum "$f" >> SHA256SUMS
+          done
           cat SHA256SUMS
 
       - name: the release

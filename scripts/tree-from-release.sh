@@ -1,7 +1,7 @@
 #!/bin/sh
 # Turn an unpacked release folder into a package tree.
 #
-#	./scripts/tree-from-release.sh NAME SRC OUT
+#	./scripts/tree-from-release.sh NAME SRC OUT [AS]
 #
 # Two shapes are accepted, because both exist in the wild:
 #
@@ -12,12 +12,16 @@
 #                      DLLs next to the .exe (Windows looks there), everything
 #                      that reads like documentation to usr/share/doc/NAME
 #
+# AS renames the one program the archive holds (a cut of the multicall binary
+# ships as "akmesh" but must install as its own name, e.g. akmesh-db).
+#
 # Executability is taken from the file mode when the platform has one; a file
 # named *.exe counts as a program too, because a Windows archive carries no mode.
 
 set -eu
 
 NAME=${1:?package name} SRC=${2:?source directory} OUT=${3:?output directory}
+AS=${4:-}
 
 [ -d "$SRC" ] || { echo "tree-from-release: no such directory: $SRC" >&2; exit 1; }
 rm -rf "$OUT"
@@ -70,4 +74,24 @@ for f in "$SRC"/*; do
 done
 
 echo "tree-from-release: $NAME sorted from a flat archive"
+
+# A cut of a multicall binary carries the same program name as the full one
+# ("akmesh" in akmesh-<tag>-linux-amd64-db). Installed as usr/bin/akmesh it would
+# collide with the full package, so the package name is also the program name
+# here: AS names the one program the archive holds. More than one program means
+# the archive is not a cut, and renaming the wrong one would be a guess.
+if [ -n "$AS" ]; then
+	set -- "$OUT"/usr/bin/*
+	[ -e "$1" ] || { echo "tree-from-release: nothing to rename in $OUT/usr/bin" >&2; exit 1; }
+	if [ $# -ne 1 ] || [ -d "$1" ]; then
+		echo "tree-from-release: AS expects exactly one program in usr/bin, found: $*" >&2
+		exit 1
+	fi
+	case "$1" in
+	*.exe) mv "$1" "$OUT/usr/bin/$AS.exe" ;;
+	*) mv "$1" "$OUT/usr/bin/$AS" ;;
+	esac
+	echo "tree-from-release: program renamed to $AS"
+fi
+
 find "$OUT" -mindepth 1 -maxdepth 3 | sed "s|$OUT|  |"

@@ -40,8 +40,8 @@ are English; documents meant for Martin are German.
 - `scripts/test-tiers.sh`: the download cut, checked on the built binaries
   (`./scripts/test-tiers.sh .`): core must not answer apk, ssh, mount, passwd,
   curl or a converter, net must answer curl but not ssh, docs only the
-  converters, full carries apk and the daemons. It runs in the release workflow
-  before anything is published.
+  converters, db only sqlite3, full carries apk and the daemons. It runs in the
+  release workflow before anything is published.
 - `scripts/package-release.sh VERSION PROFILE TARGET [OUTDIR]`: builds one
   download, names it `akmesh-<version>-<os>-<arch>[-profile]`, puts LICENSE,
   README and (on Linux) the Dockerfile beside the binary, wraps it as tar.gz or

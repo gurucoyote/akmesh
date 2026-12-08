@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [core, net, remote, docs, full]
+        profile: [core, net, remote, docs, db, full]
         # Hyphenated on purpose: an artifact name cannot carry a slash.
         target: [linux-amd64, linux-arm64, windows-amd64]
     runs-on: ubuntu-latest

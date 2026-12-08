@@ -153,7 +153,7 @@ All five are stripped Go binaries. The reasoning and the measurements behind the
 split are in `docs/design/split.md` and `docs/measurements.md`.
 
 Downloads are cut by capability, not by group: `scripts/profiles/<name>.txt` says
-what a profile keeps (core, docs, net, full) and a check runs on the built binary
+what a profile keeps (core, docs, net, db, full) and a check runs on the built binary
 for each cut, so a download cannot quietly grow a command it does not name. The
 reasoning is in `docs/design/download-tiers.md`.
 
@@ -215,7 +215,7 @@ Build artifacts are not committed.
     internal/multicall/  the shared dispatcher for the split binaries
     cmd/<name>/          one tiny main per own command
     scripts/             build, image, security scan, battery, golden cases, tiers
-    scripts/profiles/    what a download keeps (core, docs, net, full)
+    scripts/profiles/    what a download keeps (core, docs, net, db, full)
     docs/design/         architecture and decisions
     docs/                the rest: ssh, policy, profiles, measurements, comparisons
     docs/measurements.md every number, with the command that produced it

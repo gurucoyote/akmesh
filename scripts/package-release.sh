@@ -5,7 +5,7 @@
 #	./scripts/package-release.sh VERSION PROFILE TARGET [OUTDIR]
 #
 #	VERSION  the tag, v0.1.0
-#	PROFILE  core, net, remote, docs or full (scripts/profiles/<name>.txt)
+#	PROFILE  core, net, remote, docs, db or full (scripts/profiles/<name>.txt)
 #	TARGET   linux/amd64, linux/arm64, windows/amd64
 #	OUTDIR   where the archives and SHA256SUMS land, default dist
 #

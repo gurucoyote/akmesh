@@ -20,6 +20,7 @@ Deshalb steht apk genau einmal: in akmesh-full, und nur dort.
 Aus der Tabelle in internal/cmdlist, eine Klasse je Befehl:
 
     files        lesen, schreiben, Text (die heutige Gruppe files, 65 Namen)
+    db           sqlite3 - Datenbanken oeffnen und schreiben (1 Name)
     shell        sh, gosh
     inspect      Prozesse und System ansehen: ps, pkill, free, df, du, uname
     install      apk, apkbuild, apkguard, apkreport - installiert fremden Code
@@ -49,6 +50,7 @@ Drei Regeln dazu:
     akmesh-net       core + fetch                               96 Namen
     akmesh-remote    net + remote + privileged                 109 Namen
     akmesh-docs      docs (nur die Konverter)                   14 Namen
+    akmesh-db        db (nur sqlite3)                            1 Name
     akmesh-full      alles, inklusive apk und Daemons;
                      ohne kuhl und kpm (eigene Projekte)       150 Namen
 
@@ -106,7 +108,7 @@ Sie wirken nur, wenn jemand sie als System startet - init als PID 1, der Rest
 von init gestartet. In einem Download sind sie tote Namen, bis das passiert.
 
 Bekommen tut man sie über akmesh-full; die Betriebs-Downloads (core, net,
-remote, docs) kennen sie nicht. Wer ein Abbild bauen will, nimmt
+remote, docs, db) kennen sie nicht. Wer ein Abbild bauen will, nimmt
 scripts/make-image.sh - dieses Abbild wird aber nicht verteilt, es entsteht
 lokal.
 
@@ -141,12 +143,12 @@ dort die Auswahl eine Frage des Abbilds ist und nicht des Downloads.
    vereinigt Gruppen und Klassen. Ein Schreibfehler bricht den Bau (Exit 2),
    keep-cap zusammen mit exclude oder keep auch - eine Allowlist und eine
    Verbotsliste nebeneinander wären zweideutig.
-3. Profile: scripts/profiles/core.txt, net.txt, remote.txt, docs.txt. Jedes ist
+3. Profile: scripts/profiles/core.txt, net.txt, remote.txt, docs.txt, db.txt. Jedes ist
    eine Allowlist, ein neuer Befehl kommt also nur mit ausdrücklicher Klasse
    hinein.
-4. Release: .github/workflows/release.yaml baut fünf Profile mal drei
-   Plattformen (core, net, remote, docs, full auf linux/amd64, linux/arm64,
-   windows/amd64), dazu einen Lauf, der die vier Schnitte baut und die Grenzen
+4. Release: .github/workflows/release.yaml baut sechs Profile mal drei
+   Plattformen (core, net, remote, docs, db, full auf linux/amd64, linux/arm64,
+   windows/amd64), dazu einen Lauf, der die fünf Schnitte baut und die Grenzen
    am Binary prüft. Gepackt wird von scripts/package-release.sh, damit Workflow
    und lokaler Lauf dieselben Schritte gehen; die Pakete heißen
    akmesh-<version>-<os>-<arch>[-profil], das Binary darin immer akmesh.
@@ -154,14 +156,15 @@ dort die Auswahl eine Frage des Abbilds ist und nicht des Downloads.
    Lokal heissen die Profil-Binaries akmesh-profile-<profil>, damit sie nicht
    mit den Split-Binaries akmesh-docs/-net/-shell/-write kollidieren; im Paket
    heisst das Binary immer akmesh (scripts/package-release.sh).
-6. sqlite3 liegt in der eigenen Klasse db und damit zunaechst nur in full
-   (Entscheidung Martin, 06.12.2026). Die Engine kostet rund 5 MB; in den
-   kleinen Downloads waere sie der groesste Einzelposten. Kein Profil nennt
-   keep-cap db, also faellt das Kommando aus core, net, remote und docs
-   heraus, ohne dass dort eine Zeile geaendert werden muss. Wenn ein kleiner
-   Download Datenbanken lesen soll, wird db in sein Profil aufgenommen und
-   die Grenze in scripts/test-tiers.sh mitgezogen.
+6. sqlite3 liegt in der eigenen Klasse db. Am 06.12.2026 stand es nur in full
+   (die Engine war in den kleinen Downloads der groesste Einzelposten); seit dem
+   08.12.2026 hat es ein eigenes Profil (scripts/profiles/db.txt, acmesh-usxd,
+   Wunsch Martin). Es kostet 7,4 MiB (7807100 Bytes) statisch und gestrippt auf
+   linux/amd64, gemessen mit `keep-cap db`. Kein anderes Profil nennt keep-cap
+   db, deshalb faellt das Kommando aus core, net, remote und docs heraus, ohne
+   dass dort eine Zeile geaendert werden muss.
 7. Grenztest am gebauten Binary: scripts/test-tiers.sh - core darf apk, ssh,
    mount, passwd, curl und die Konverter nicht kennen, net darf curl aber nicht
    ssh oder apk, remote darf ssh und mount aber nicht apk, docs nur die
-   Konverter, und full trägt apk und die Daemons.
+   Konverter, db nur sqlite3 (kein ls, cat, sh, curl, apk), und full trägt apk
+   und die Daemons.

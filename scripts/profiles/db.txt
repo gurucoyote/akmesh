@@ -1,0 +1,13 @@
+# sqlite3 as its own download: the database engine and nothing else.
+#
+# The engine (modernc.org/sqlite, pure Go) cannot be cut smaller than the
+# command, so this is the smallest honest package that can read and write a
+# SQLite file: 7.4 MiB (7807100 bytes) on linux/amd64, statically linked,
+# stripped (measured 08.12.2026, acmesh-usxd). For comparison: core 15.3 MiB,
+# docs 9.9 MiB.
+#
+# No shell and no file commands on purpose: sqlite3 opens, reads and writes its
+# database itself, and a harness that hands out a database tool does not thereby
+# hand out a userland and a pipe. Everything else stays out by the allowlist
+# rule (docs/design/download-tiers.md).
+keep-cap db

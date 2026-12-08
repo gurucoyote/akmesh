@@ -10159,3 +10159,89 @@ die WSL-Interop ist ausgefallen, auch /mnt/c/Windows/System32/cmd.exe antwortet
 "cannot execute binary file: Exec format error", und /proc/sys/fs/binfmt_misc ist
 leer. Der fruehere Lauf von kuhl.exe -V (v0.2.1) geschah vor diesem Ausfall; ein
 Startnachweis fuer kpm.exe unter Windows fehlt daher noch.
+
+## sqlite3 als eigener Schnitt, akmesh-db (08.12.2026, acmesh-usxd)
+
+Wunsch Martin: sqlite3 wie die anderen Addons als eigener Download. Profil
+scripts/profiles/db.txt, eine Zeile `keep-cap db`. Am gebauten Binary:
+
+    $ GOCACHE=/root/akmesh/.cache GOTOOLCHAIN=auto ./scripts/build-bb.sh linux db
+    report: akmesh-profile-db is 7.4 MiB (7807100 bytes), statically linked, stripped
+    $ ./scripts/build-bb.sh windows db
+    report: akmesh-profile-db.exe is 6.9 MiB (7283712 bytes), Windows PE, stripped
+    $ ./scripts/test-tiers.sh --profile db ./akmesh-profile-db
+    14 checks, 0 failures (db)
+    $ ./akmesh-profile-db sqlite3 --version
+    3.54.1 2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76 (64-bit)
+    $ ./akmesh-profile-db sqlite3 :memory: "select 6*7;"
+    42
+    $ ./akmesh-profile-db ls
+    Failed to run command: command is not present in akmesh: ls
+
+Zum Vergleich (Abschnitt "Download-Schnitte nach Faehigkeit"): core 15.3 MiB
+(15966332 Bytes), docs 9.9 MiB (10420348), voll 26.8 MiB (28065916). Ein
+Zwischenschritt mit `keep-cap "db files shell"` kostet 20.1 MiB (21110908) -
+files und shell zusammen also mehr als das Doppelte der Engine. Deshalb bleibt
+das Profil bei db allein.
+
+Die Engine ist modernc.org/sqlite 1.64.0 (SQLite 3.54.1, CGO_ENABLED=0). Sie
+laesst sich nicht unter das Kommando schneiden, 7.4 MiB ist damit die
+Untergrenze fuer ein eigenstaendiges Datenbank-Werkzeug.
+
+Windows ist lokal nicht belegt: die WSL-Interop ist in dieser Sitzung
+ausgefallen (auch akmesh.exe endet mit "Exec format error", kein wine
+installiert), also laeuft die Windows-Pruefung in der Release-Matrix, die
+`test-tiers.sh --profile db` je Job aufruft. Das PE ist gestrippt und statisch,
+mehr ist hier nicht behauptet.
+
+## Verteiler nannte akmesh-kuhl (08.12.2026, acmesh-8rhw)
+
+Beim Bau des db-Schnitts fiel auf: jedes Binary sagte "command is not present in
+akmesh-kuhl", auch das volle. Ursache: rewrite_in_dispatcher in
+scripts/build-bb.sh prueft mit `grep -q "not present in akmesh"`, ob der Name
+schon dasteht; das ist ein Teilstring von "not present in akmesh-kuhl", also
+wurde die Umbenennung uebersprungen und makebb nicht neu gebaut (die gleiche
+Pruefung schuetzte den Neubau). Fix: `name_carried` mit Lookahead
+`([^A-Za-z0-9_.-]|$)`, an beiden Stellen.
+
+    $ ./akmesh __nope__
+    Failed to run command: command is not present in akmesh: __nope__
+
+Und in die andere Richtung, damit ein umbenannter Bau weiter geht:
+
+    $ AKMESH_NAME=bssdsh ./scripts/build-bb.sh linux db
+    report: bssdsh-profile-db is 7.4 MiB (7807100 bytes), statically linked, stripped
+    $ ./bssdsh-profile-db __nope__
+    Failed to run command: command is not present in bssdsh: __nope__
+    $ ./scripts/build-bb.sh linux db
+    $ ./akmesh-profile-db __nope__
+    Failed to run command: command is not present in akmesh: __nope__
+
+## tes als apk-Paket im Windows-Zweig (08.12.2026, acmesh-v31n)
+
+tes ist windows/386, akmesh (der apk-Client) windows/amd64. Weil eine 32-Bit-Exe
+auf 64-Bit-Windows laeuft und das arch-Feld den Zielrechner beschreibt, landet
+tes im Ordner windows/x86_64. Im apk-Repo: eine Zeile in projects.txt, ein
+Muster `*-windows-386` im Asset-Filter (gurucoyote/akmesh-apk).
+
+Lokal mit einem Wegwerfschluessel durchgebaut, dieselben Schritte wie der
+Workflow:
+
+    $ tree-from-release.sh tes unz/tes-v0.0.10-windows-386 staged
+    tree-from-release: tes sorted from a flat archive
+    staged: usr/bin/tes32.exe, usr/share/doc/tes/{LICENSE,NOTICE,README.md}
+    $ make-apk.sh tes 0.0.10 x86_64 - tree/windows/x86_64 --tree staged --key testkey.rsa
+    tes-0.0.10-r0.apk (7701582 bytes, 19235776 installed)
+    $ ./akmesh apk -p root -X .../tree/windows add tes
+    (1/1) Installing tes (0.0.10-r0)
+    OK: 36.7 MiB in 1 package
+    $ file root/usr/bin/tes32.exe
+    PE32 executable for MS Windows 10.00 (console), Intel i386, 7 sections
+
+Paket-Metadaten aus dem Index: P:tes, V:0.0.10-r0, A:x86_64, S:7701582,
+I:19235776, T "A Windows reader for the UI Automation tree, 32-bit on purpose".
+
+Nicht behauptet: ein Startnachweis auf Windows (WSL-Interop ausgefallen) und die
+Veroeffentlichung selbst - die laeuft im Workflow mit dem Secretschluessel. Auf
+einem echten 32-Bit-Windows ist das Paket nicht installierbar, weil dort kein
+akmesh.exe laeuft; dort bleibt das Zip der Weg.

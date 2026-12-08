@@ -2,12 +2,12 @@
 # Check the download cut on the binaries themselves, not on the profiles: a
 # capability a package must not know has to be absent from the built artifact.
 #
-#	./scripts/test-tiers.sh                      # all five, from the repo root
-#	./scripts/test-tiers.sh DIR                  # all five, from DIR
+#	./scripts/test-tiers.sh                      # all six, from the repo root
+#	./scripts/test-tiers.sh DIR                  # all six, from DIR
 #	./scripts/test-tiers.sh --profile core ./akmesh
 #
-# DIR holds akmesh-core, akmesh-net, akmesh-remote, akmesh-docs and akmesh for the
-# full build (with .exe on Windows). A missing binary is a failure, not a skip:
+# DIR holds akmesh-core, akmesh-net, akmesh-remote, akmesh-docs, akmesh-db and
+# akmesh for the full build (with .exe on Windows). A missing binary is a failure, not a skip:
 # the point of the run is the promise in docs/design/download-tiers.md.
 #
 # Why on the binary: a profile can be right while the build still links a command,
@@ -155,6 +155,12 @@ docs_checks() {
 	expect_absent "$1" ls cat sh curl apk mount sqlite3
 }
 
+# db: the database engine alone - no userland, no installer, no network.
+db_checks() {
+	expect_present "$1" sqlite3
+	expect_absent "$1" ls cat sh grep curl apk mount passwd pdf2md narwal kuhl init
+}
+
 # full: the bootstrap package - apk and the daemons live here, and nowhere else.
 full_checks() {
 	expect_present "$1" apk apkbuild ssh curl ls pdf2md sqlite3 init crond
@@ -170,8 +176,8 @@ if [ "${1:-}" = "--profile" ]; then
 	profile=${2:-}
 	bin=${3:-}
 	case "$profile" in
-	core|net|remote|docs|full) ;;
-	*) echo "usage: $0 --profile core|net|remote|docs|full BINARY" >&2; exit 2 ;;
+	core|net|remote|docs|db|full) ;;
+	*) echo "usage: $0 --profile core|net|remote|docs|db|full BINARY" >&2; exit 2 ;;
 	esac
 	if [ ! -x "$bin" ]; then
 		echo "FAIL $bin not found"
@@ -188,7 +194,7 @@ suffix=""
 if [ -x "$DIR/akmesh-profile-core.exe" ]; then suffix=".exe"; fi
 
 missing=0
-for name in "akmesh-profile-core$suffix" "akmesh-profile-net$suffix" "akmesh-profile-remote$suffix" "akmesh-profile-docs$suffix" "akmesh$suffix"; do
+for name in "akmesh-profile-core$suffix" "akmesh-profile-net$suffix" "akmesh-profile-remote$suffix" "akmesh-profile-docs$suffix" "akmesh-profile-db$suffix" "akmesh$suffix"; do
 	if [ ! -x "$DIR/$name" ]; then
 		echo "FAIL $name not found in $DIR"
 		missing=$((missing + 1))
@@ -203,10 +209,11 @@ core_checks "$DIR/akmesh-profile-core$suffix"
 net_checks "$DIR/akmesh-profile-net$suffix"
 remote_checks "$DIR/akmesh-profile-remote$suffix"
 docs_checks "$DIR/akmesh-profile-docs$suffix"
+db_checks "$DIR/akmesh-profile-db$suffix"
 full_checks "$DIR/akmesh$suffix"
 
 if [ -z "$suffix" ]; then
-	for bin in akmesh-profile-core akmesh-profile-net akmesh-profile-remote akmesh-profile-docs akmesh; do
+	for bin in akmesh-profile-core akmesh-profile-net akmesh-profile-remote akmesh-profile-docs akmesh-profile-db akmesh; do
 		static_check "$DIR/$bin"
 	done
 fi

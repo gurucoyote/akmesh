@@ -48,6 +48,11 @@ on:
         required: false
         type: string
         default: ''
+      tag:
+        description: 'Tag to publish; empty means the tag that fired the push'
+        required: false
+        type: string
+        default: ''
       targets:
         description: 'os/arch list'
         required: false
@@ -76,6 +81,8 @@ jobs:
         target: ${{ fromJSON(format('["{0}"]', replace(inputs.targets, ',', '","'))) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Go
         uses: actions/setup-go@v5
@@ -92,12 +99,13 @@ jobs:
           NAME: ${{ inputs.name }}
           COMMANDS: ${{ inputs.commands }}
           VERSION_VAR: ${{ inputs.version_var }}
+          TAG: ${{ inputs.tag || github.ref_name }}
           TARGET: ${{ matrix.target }}
         run: |
           set -eu
           os=${TARGET%/*}
           arch=${TARGET#*/}
-          tag=${GITHUB_REF_NAME}
+          tag=$TAG
           ver=${tag#v}
 
           # The version is stamped where the project reads it; without a
@@ -148,7 +156,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: publish ${{ github.ref_name }}
+    name: publish ${{ inputs.tag || github.ref_name }}
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -170,7 +178,7 @@ jobs:
       - name: the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -eu
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

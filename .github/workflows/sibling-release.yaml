@@ -1,0 +1,182 @@
+# One tag becomes one release, for the sister projects that ship Go binaries.
+#
+# The projects call this workflow; the packaging lives here, so a change to the
+# naming, the checksum file or the archive layout happens once instead of four
+# times. The contract the apk repository expects (gurucoyote/akmesh-apk) is the
+# akmesh one:
+#
+#   <name>-<tag>-<os>-<arch>.tar.gz    (Linux)
+#   <name>-<tag>-<os>-<arch>.zip       (Windows)
+#   SHA256SUMS                         one line per archive
+#
+# and inside the archive a directory of the same name, holding the binaries, so
+# the aggregator finds "<name>" at depth 1.
+#
+# A release is created only after every target built: an empty release next to a
+# tag is a promise nobody kept. Re-running the same tag uploads over the old
+# assets instead of failing.
+name: sibling release
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: 'Archive and package name, e.g. kuhl'
+        required: true
+        type: string
+      commands:
+        description: 'Command directories under cmd/, space separated, e.g. "kpm kuhl"'
+        required: true
+        type: string
+      description:
+        description: 'One line, later the apk pkgdesc'
+        required: false
+        type: string
+        default: ''
+      licence:
+        description: 'SPDX identifier for the package metadata'
+        required: false
+        type: string
+        default: 'BSD-3-Clause'
+      pre_build:
+        description: 'Shell run once before building (e.g. a module cache patch)'
+        required: false
+        type: string
+        default: ''
+      version_var:
+        description: 'Package path of the version variable, e.g. main.version'
+        required: false
+        type: string
+        default: ''
+      targets:
+        description: 'os/arch list'
+        required: false
+        type: string
+        default: 'linux/amd64,linux/arm64,windows/amd64'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sibling-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: auto
+  # Static, like every akmesh download: a release has to run on a foreign system.
+  CGO_ENABLED: "0"
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(format('["{0}"]', replace(inputs.targets, ',', '","'))) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: prepare
+        if: inputs.pre_build != ''
+        run: ${{ inputs.pre_build }}
+
+      - name: build, name, check
+        env:
+          NAME: ${{ inputs.name }}
+          COMMANDS: ${{ inputs.commands }}
+          VERSION_VAR: ${{ inputs.version_var }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          os=${TARGET%/*}
+          arch=${TARGET#*/}
+          tag=${GITHUB_REF_NAME}
+          ver=${tag#v}
+
+          # The version is stamped where the project reads it; without a
+          # version_var the tag stays the only truth, which is fine for a
+          # project that does not report a number of its own.
+          ld=""
+          [ -n "$VERSION_VAR" ] && ld="-X $VERSION_VAR=$ver"
+
+          dir="$NAME-$tag-$os-$arch"
+          mkdir -p "dist/$dir"
+          ext=""
+          [ "$os" = windows ] && ext=.exe
+
+          for c in $COMMANDS; do
+            GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w $ld" -o "dist/$dir/$c$ext" "./cmd/$c"
+          done
+          for f in LICENSE NOTICE README.md THIRD_PARTY_NOTICES.md; do
+            [ -f "$f" ] && cp "$f" "dist/$dir/"
+          done
+
+          cd dist
+          if [ "$os" = windows ]; then
+            zip -qr "$dir.zip" "$dir"
+            sha256sum "$dir.zip" > "$dir.zip.sha256"
+          else
+            tar czf "$dir.tar.gz" "$dir"
+            sha256sum "$dir.tar.gz" > "$dir.tar.gz.sha256"
+          fi
+          rm -rf "$dir"
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ strategy.job-index }}
+          path: dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: keep the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ strategy.job-index }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish ${{ github.ref_name }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: one checksum file for all archives
+        run: |
+          set -eu
+          cd dist
+          ls -l
+          sha256sum -c ./*.sha256
+          rm -f ./*.sha256
+          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/* --clobber
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" \
+            --json assets -q '.assets[].name'

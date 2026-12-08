@@ -10065,3 +10065,44 @@ Zwei Befunde dabei:
   nur auf dem Index: fetchVerified deckt Pakete ab, loadIndexes noch nicht.
 - kpm fehlt im Paket: make-apk.sh installiert nur die Binary mit dem Paketnamen,
   also kuhl. Das Archiv enthaelt beide (kuhl, kpm).
+
+### kuhl liefert jetzt auch Windows (08.12.2026)
+
+Der Windows-Bau scheiterte an vier Stellen, die Unix voraussetzen:
+childprocess.go fragte SysProcAttr.Setpgid (zweimal) und las syscall.WaitStatus,
+process_signals.go rief syscall.Kill. Neu: signalFor, sendSignal, inOwnGroup und
+signalOf liegen in signal_unix.go bzw. in einem neuen signal_windows.go, das fuer
+SIGINT/SIGTERM os.Interrupt antwortet, fuer alles andere "unbekannt", und wo es
+Prozessgruppen nicht gibt, sagt es das.
+
+    $ GOOS=windows GOARCH=amd64 go build ./...      -> rc 0
+    $ go build ./...                                -> rc 0
+    $ go vet ./... -> 0, go test ./internal/nodejs/ -> ok (29.6s)
+    $ ./kuhl-win.exe -V                             -> kuhl v0.2.1 (unter WSL gestartet)
+
+Tag v0.2.1, Lauf 48031353870: success, alle drei Ziele gebaut.
+
+    build (linux/amd64) success, (linux/arm64) success, (windows/amd64) success, publish success
+    assets: kuhl-v0.2.1-linux-amd64.tar.gz, -linux-arm64.tar.gz,
+            kuhl-v0.2.1-windows-amd64.zip, SHA256SUMS
+
+Aggregator-Lauf 48031588373: success.
+
+    $ apk -p root -X https://gurucoyote.github.io/akmesh-apk/windows add kuhl
+    (1/1) Installing kuhl (0.2.1-r0)
+    OK: 33.7 MiB in 1 package
+    $ root/usr/bin/kuhl.exe -V -> kuhl v0.2.1
+
+Nebenbei bestaetigt: narwal hat inzwischen 0.1.0, 0.1.3 und 0.1.4 im Index, alle
+drei Fassungen liegen nebeneinander.
+
+### suntoad: drei Programme, kein Multicall (08.12.2026)
+
+    $ wc -l cmd/*/main.go
+    101 cmd/_probe/main.go, 90 cmd/html2pdf/main.go, 1670 cmd/st/main.go, 213 cmd/stocr/main.go
+
+Je Befehl ein eigenes main, keins liest os.Args[0] und verteilt. st ist also ein
+eigener Browser, html2pdf und stocr sind eigene Werkzeuge, keine Unterbefehle
+voneinander. Fuer den apk-Index heisst das: ein Paket mit drei Binary (siehe
+Ticket make-apk.sh), und im Archiv liegt keine Datei namens "suntoad", die der
+Aggregator sucht.

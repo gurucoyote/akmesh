@@ -430,3 +430,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 07.12.2026 acmesh-5tp2: Aggregator-Workflow in gurucoyote/akmesh-apk gebaut (Release-Assets + SHA256SUMS, signierte Indexe, ein Commit nach gh-pages); Lauf gruen, Bezug auf Linux und Windows belegt; Nebenbefund CDN-Schere als neues Ticket
 07.12.2026: Publish haelt alte Fassungen (merge-site.sh, ein pkgrel je Version, Index zuletzt, Grenze 20); Buendel hat apk-Zeile und Schluessel; Client laedt bei Mismatch einmal cache-busted nach
 08.12.2026 acmesh-dwit: geteilter Release-Workflow in akmesh, Aufrufer in kuhl/suntoad/remu; kuhl v0.2.0 veroeffentlicht und im Index, installiert; Windows-Bau von kuhl fehlt (Ticket)
+08.12.2026 acmesh-4lnf: kuhl baut und liefert Windows (Signal-Helfer je Plattform); v0.2.1 mit drei Assets, im Windows-Index, kuhl.exe laeuft

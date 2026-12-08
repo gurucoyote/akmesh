@@ -134,10 +134,11 @@ Schlüssel kostet nichts, und ein statischer Ordner genügt.
 
 ## 8. Offene Punkte
 
-- Wie `akmesh-docs` und die anderen Schnitte installieren: Zielpfad
-  (`/usr/bin/akmesh-docs`?) und ob sie `akmesh` ersetzen dürfen (sie
-  überschreiben es nicht, sie liegen daneben). Der Snapshot mit Symlinks aus dem
-  Download-Bündel ist ein anderer Weg als apk.
+- Wie `akmesh-docs` und die anderen Schnitte installieren: entschieden am
+  08.12.2026 (acmesh-9io0). Jedes Paket heisst wie sein Programm und legt es nach
+  usr/bin/<paketname>; sie liegen also neben `akmesh` und ersetzen es nicht. Der
+  Umbau passiert in tree-from-release.sh (vierter Parameter AS) und im
+  Sammel-Workflow, der die Cut-Assets an ihrem Suffix erkennt.
 - arm64-Pakete nur für Linux; eine Windows-arm64-Matrix gibt es nicht.
 - `apk upgrade` aus dem Bündel gegen Pages ist noch nicht gemessen.
 - Private Schlüssel erzeugen und als Secret hinterlegen: macht Martin, nicht der

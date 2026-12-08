@@ -10305,6 +10305,45 @@ absichtlich nicht enthaelt; die stderr-Zeilen aus fehlenden Fixtures (apk,
 guard, rep) sind dieselbe Ursache und keine Fehler.
 
 
+## Die Schnitte als eigene Pakete (08.12.2026, acmesh-9io0)
+
+Die offene Frage war der Zielpfad. Entschieden und gebaut: jedes Paket heisst
+wie sein Programm, also akmesh-core, akmesh-docs, akmesh-net, akmesh-remote,
+akmesh-db, und legt genau dieses Programm nach usr/bin. Damit liegen sie neben
+/usr/bin/akmesh statt darauf; kein Paket ueberschreibt ein anderes, und
+`apk add akmesh-db` neben dem vollen akmesh ist erlaubt.
+
+Dafuer hat tree-from-release.sh einen vierten Parameter (AS): ein Cut-Archiv
+enthaelt ein Programm namens "akmesh", und AS benennt es beim Einsortieren um
+(genau ein Programm im Archiv, sonst bricht das Skript ab). Der Sammel-Workflow
+erkennt die Cut-Assets an ihrem Suffix (-linux-amd64-db und so) und setzt
+Paket- und Programmnamen daraus.
+
+Im Index (linux/x86_64 und windows/x86_64), Groessen aus dem Index:
+
+    akmesh          0.2.2-r0   S 12072617  I 28245998
+    akmesh-core     0.2.2-r0   S  7335198  I 17309678
+    akmesh-docs     0.2.2-r0   S  4503109  I 10444782
+    akmesh-net      0.2.2-r0   S  8216706  I 19513326
+    akmesh-remote   0.2.2-r0   S  8981782  I 21401582
+    akmesh-db       0.2.2-r0   S  3547008  I  7823342
+
+Lauf im apk-Repo 48182050261. Live aus Pages installiert:
+
+    $ ./akmesh apk -p live3 -X https://gurucoyote.github.io/akmesh-apk/linux add akmesh akmesh-db akmesh-docs akmesh-core
+    (1/4) Installing akmesh (0.2.2-r0)
+    (2/4) Installing akmesh-db (0.2.2-r0)
+    (3/4) Installing akmesh-docs (0.2.2-r0)
+    (4/4) Installing akmesh-core (0.2.2-r0)
+    OK: 121.7 MiB in 4 packages
+    $ ls live3/usr/bin -> akmesh akmesh-core akmesh-db akmesh-docs
+    $ ./live3/usr/bin/akmesh-db sqlite3 :memory: "select 7*6;" -> 42
+    $ ./live3/usr/bin/akmesh-docs --version -> akmesh v0.2.2
+    $ ./live3/usr/bin/akmesh-core ls / -> app, bin
+
+Ein umbenanntes Binary bedient seine Befehle unveraendert; der Verteilertext
+nennt weiter den Buildnamen (akmesh), nicht den Dateinamen.
+
 ## suntoad und remu im apk-Repo (08.12.2026, acmesh-5i75)
 
 Beide in projects.txt aufgenommen, Lauf 48177194771 gruen. Lokal vorher mit einem

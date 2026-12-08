@@ -94,6 +94,12 @@ Quell-Repos brauchen dafür kein Secret und kein Push-Recht.
    Fassungen je Paket und Plattform; ältere räumt der Lauf weg und sagt es.
    Grund für die Grenze: Pages empfiehlt, unter 1 GB zu bleiben, und akmesh
    belegt je Plattform rund 12 MB.
+5. Ein Paket trägt, was das Release mitbringt: mehrere Programme, Doku und
+   Bibliotheken. `scripts/tree-from-release.sh` nimmt einen entpackten Ordner und
+   erkennt zwei Formen - liegt schon `usr/` darin, wird er unverändert übernommen;
+   liegt alles flach, wird einsortiert: Programme nach `usr/bin`, `*.so*` nach
+   `usr/lib/<paket>`, DLLs neben die .exe, Lizenz und Liesmich nach
+   `usr/share/doc/<paket>`. `make-apk.sh` baut daraus mit `--tree`.
 
 Versionierung: `pkgver` ist der Tag ohne `v` (0.2.0), `pkgrel` ist 0 beim ersten
 Bau dieser Nummer und zählt Neubauten derselben Nummer.

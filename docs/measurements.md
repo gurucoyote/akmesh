@@ -10106,3 +10106,48 @@ eigener Browser, html2pdf und stocr sind eigene Werkzeuge, keine Unterbefehle
 voneinander. Fuer den apk-Index heisst das: ein Paket mit drei Binary (siehe
 Ticket make-apk.sh), und im Archiv liegt keine Datei namens "suntoad", die der
 Aggregator sucht.
+
+### Pakete mit mehreren Binaries, Doku und .so (09.12.2026)
+
+Der Baukasten konnte Baeume schon immer: internal/apkbuild/build.go packt Ordner,
+Symlinks, Modi und die PAX-Pruefsumme je Datei. Es fehlte die Schnittstelle.
+
+Neu in scripts/make-apk.sh: BINARY wie bisher, dazu --tree DIR (fertiger
+Wurzelbaum), --install SRC:DEST, --bin/--doc/--lib als Kurzformen; Modi kommen aus
+der Quelle, nur die einzelne BINARY wird weiter auf 755 gesetzt. PKGDEPENDS und
+PKGPROVIDES landen im Manifest.
+
+Neu scripts/tree-from-release.sh NAME SRC OUT: erkennt beide Formen.
+
+    flach:   akmesh, kpm, kuhl, README.md, LICENSE, libfoo.so.1, libfoo.so (Symlink)
+    $ tree-from-release.sh demo flat tree -> usr/bin/akmesh, usr/bin/kpm,
+             usr/lib/demo/libfoo.so.1, usr/lib/demo/libfoo.so (Symlink),
+             usr/share/doc/demo/{LICENSE,README.md}; SHA256SUMS uebersprungen
+    Konvention: SRC/usr vorhanden -> unveraendert uebernommen ("already follows
+             the convention")
+
+Ein Paket daraus, installiert und entfernt:
+
+    $ make-apk.sh demo 1.0.0 x86_64 - out --tree tree --key KEY
+    demo-1.0.0-r0.apk (11991790 bytes, 28058869 installed)
+    $ apk -p root -X repo add demo     -> (1/1) Installing demo (1.0.0-r0), 53.5 MiB
+    $ root/usr/bin/akmesh --version    -> akmesh v0.2.0
+    $ ls root/usr/lib/demo             -> libfoo.so -> libfoo.so.1, libfoo.so.1
+    $ ls root/usr/share/doc/demo       -> LICENSE, README.md
+    $ apk -p root del demo             -> OK: 53.5 MiB freed, keine Datei bleibt
+
+Echter Fall, kuhl v0.2.1 (Archiv flach, zwei Programme):
+
+    $ tree-from-release.sh kuhl kuhl-v0.2.1-linux-amd64 tree
+    kuhl sorted from a flat archive -> usr/bin/kpm, usr/bin/kuhl,
+      usr/share/doc/kuhl/{LICENSE,NOTICE,README.md,THIRD_PARTY_NOTICES.md}
+    $ ... add kuhl -> OK: 54.9 MiB; root/usr/bin/kpm -h -> Usage: kpm <command>
+    Unterpaket kuhl-0.2.1-r0.apk: 11883110 Bytes, 28760401 installiert.
+
+Der Aggregator im apk-Repo nimmt jetzt jeden entpackten Ordner durch
+tree-from-release.sh und baut mit --tree, statt eine Datei namens <name> zu
+suchen. Damit sind kpm und suntoads drei Programme kein Sonderfall mehr.
+
+Offen und bewusst nicht behauptet: wie eine .so zur Laufzeit gefunden wird. Im
+Test lag sie unter usr/lib/<paket>; ob akmesh dort sucht oder LD_LIBRARY_PATH
+braucht, ist nicht gemessen.

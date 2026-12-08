@@ -294,6 +294,14 @@ rename_in_dispatcher() {
 # names: AKMESH_NAME=bssdsh followed by a plain build has to work in either
 # order, and a blacklist of old spellings cannot know every name a build may
 # have had.
+# A name that merely begins with ours is a different name: "not present in
+# akmesh" stands inside "not present in akmesh-kuhl", so a plain substring guard
+# believed the rename was already done and shipped the old name (measured
+# 08.12.2026, acmesh-8rhw: every build said "command is not present in
+# akmesh-kuhl"). The lookahead after the name is what makes the check exact.
+name_carried() {
+	grep -qE "$2([^A-Za-z0-9_.-]|\$)" "$1"
+}
 rewrite_in_dispatcher() {
 	new=$1
 	pattern=$2
@@ -301,7 +309,7 @@ rewrite_in_dispatcher() {
 	for file in $DISPATCHER_FILES; do
 		[ -f "$file" ] || continue
 		found=1
-		if grep -q "$new" "$file"; then
+		if name_carried "$file" "$new"; then
 			continue
 		fi
 		if ! grep -q "$pattern" "$file"; then
@@ -309,7 +317,7 @@ rewrite_in_dispatcher() {
 			exit 1
 		fi
 		sed -i "s/$pattern [A-Za-z0-9_.-]*/$pattern $NAME/" "$file"
-		if ! grep -q "$new" "$file"; then
+		if ! name_carried "$file" "$new"; then
 			echo "could not put \"$new\" into $file" >&2
 			exit 1
 		fi
@@ -408,9 +416,9 @@ fi
 # the name instead of listing the old wordings keeps a renamed build (AKMESH_NAME)
 # working: with a blacklist, makebb kept embedding "akmesh" and the message that
 # reached the binary named the wrong tool.
-if ! tr -d '\000' < "$MAKEBB" | grep -q "not present in $NAME"; then
+if ! tr -d '\000' < "$MAKEBB" | grep -qE "not present in $NAME([^A-Za-z0-9_.-]|\$)"; then
 	install_makebb
-	if ! tr -d '\000' < "$MAKEBB" | grep -q "not present in $NAME"; then
+	if ! tr -d '\000' < "$MAKEBB" | grep -qE "not present in $NAME([^A-Za-z0-9_.-]|\$)"; then
 		echo "makebb does not carry \"not present in $NAME\": the rename cannot reach the build" >&2
 		exit 1
 	fi

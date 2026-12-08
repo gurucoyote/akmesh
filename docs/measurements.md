@@ -10245,3 +10245,32 @@ Nicht behauptet: ein Startnachweis auf Windows (WSL-Interop ausgefallen) und die
 Veroeffentlichung selbst - die laeuft im Workflow mit dem Secretschluessel. Auf
 einem echten 32-Bit-Windows ist das Paket nicht installierbar, weil dort kein
 akmesh.exe laeuft; dort bleibt das Zip der Weg.
+
+### Veroeffentlicht und live geprueft (08.12.2026, 23:18)
+
+Der Index (https://gurucoyote.github.io/akmesh-apk) traegt nach dem Lauf
+48174234185: linux/x86_64 und linux/arm64 je akmesh 0.2.2, kuhl 0.2.2,
+narwal 0.3.0; windows/x86_64 zusaetzlich tes 0.0.10-r0. Installation aus dem
+echten Repo mit dem oeffentlichen Schluessel von Pages:
+
+    $ ./akmesh apk -p liveroot -X https://gurucoyote.github.io/akmesh-apk/windows add tes
+    (1/1) Installing tes (0.0.10-r0)
+    OK: 36.7 MiB in 1 package
+    $ file liveroot/usr/bin/tes32.exe
+    PE32 executable for MS Windows 10.00 (console), Intel i386, 7 sections
+
+Und der db-Schnitt als Download, aus dem Release v0.2.2:
+
+    $ gh release download v0.2.2 -R gurucoyote/akmesh --pattern '*linux-amd64-db.tar.gz' --dir .
+    $ sha256sum akmesh-v0.2.2-linux-amd64-db.tar.gz
+    8956c2084ee9c5feba26602f38bf398da0e94b9538c7ff005ed804fdb7d7ef86
+    verglichen mit SHA256SUMS: gleich
+    Archiv 3419495 Bytes (3.4 MB), Binary darin 7807100 Bytes (7.4 MiB),
+    statisch gelinkt, gestrippt
+    $ ./akmesh-v0.2.2-linux-amd64-db/akmesh --version -> akmesh v0.2.2
+    $ ./akmesh ... sqlite3 :memory: "select 42;" -> 42
+    $ ./akmesh ... ls -> command is not present in akmesh: ls
+
+Der Windows-db-Schnitt wurde im Release-Lauf auf einem Windows-Runner geprueft
+(Job "the Windows cuts hold on Windows", `test-tiers.sh --profile db`); lokal
+ist er hier nicht startbar.

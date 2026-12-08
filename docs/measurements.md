@@ -10305,6 +10305,26 @@ absichtlich nicht enthaelt; die stderr-Zeilen aus fehlenden Fixtures (apk,
 guard, rep) sind dieselbe Ursache und keine Fehler.
 
 
+## tes32.exe läuft auf Windows (09.12.2026, acmesh-eqng)
+
+Der Startnachweis, der gestern fehlte. Die WSL-Interop war ausgefallen - die
+binfmt-Registrierung `WSLInterop` fehlte in `/proc/sys/fs/binfmt_misc`, jede
+.exe brach mit `Exec format error` ab, auch `cmd.exe`. Nach dem Eintragen von
+`:WSLInterop:M::MZ::/init:PF` (Prüfschrift `/root/bin/wsl-interop.sh`):
+
+    $ ./liveroot/usr/bin/tes32.exe --help | head -2
+    tes reads the accessibility (UIA) tree of Windows windows and prints it as
+    text. It reads dialogs, toasts, Excel and Word without a keyboard, ...
+    exit 0
+
+    $ ./liveroot/usr/bin/tes32.exe            # offene Fenster auflisten
+    11 Zeilen, exit 0, darunter Taskbar und zwei Terminal-Fenster mit pid
+    (WindowsTerminal.exe, pid=17028)
+
+Damit ist belegt: das 32-Bit-Binary aus dem apk-Paket (`tes-0.0.10-r0`,
+tes32.exe, 19216384 Bytes) startet unter dieser WSL-Interop und liest den
+Fensterbaum. Der Befund zur Interop selbst steht im Skill `wsl2-alpine-host`.
+
 ## Die Schnitte als eigene Pakete (08.12.2026, acmesh-9io0)
 
 Die offene Frage war der Zielpfad. Entschieden und gebaut: jedes Paket heisst

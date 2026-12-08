@@ -53,6 +53,11 @@ on:
         required: false
         type: string
         default: ''
+      windows:
+        description: 'Build the Windows archive too. Off for a project that has no Windows port yet.'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -70,6 +75,7 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     runs-on: ubuntu-latest
+    if: ${{ inputs.windows || matrix.target != 'windows/amd64' }}
     strategy:
       fail-fast: false
       matrix:

@@ -53,11 +53,14 @@ on:
         required: false
         type: string
         default: ''
-      windows:
-        description: 'Build the Windows archive too. Off for a project that has no Windows port yet.'
+      # The target list is JSON: that is the only shape strategy.matrix.include
+      # reads, and a job-level condition cannot see a matrix value, so a project
+      # without a Windows port names its two targets here instead of filtering.
+      targets:
+        description: 'JSON array of {os, arch, ext}'
         required: false
-        type: boolean
-        default: true
+        type: string
+        default: '[{"os":"linux","arch":"amd64","ext":""},{"os":"linux","arch":"arm64","ext":""},{"os":"windows","arch":"amd64","ext":".exe"}]'
 
 permissions:
   contents: write
@@ -73,19 +76,12 @@ env:
 
 jobs:
   build:
-    name: build (${{ matrix.target }})
+    name: build (${{ matrix.os }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
-    if: ${{ inputs.windows || matrix.target != 'windows/amd64' }}
     strategy:
       fail-fast: false
       matrix:
-        # The three targets every sibling ships. Expressed as a literal list on
-        # purpose: GitHub's expression language has no replace() here, and a
-        # list of three does not need to be configurable.
-        target:
-          - linux/amd64
-          - linux/arm64
-          - windows/amd64
+        include: ${{ fromJSON(inputs.targets) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,11 +103,11 @@ jobs:
           COMMANDS: ${{ inputs.commands }}
           VERSION_VAR: ${{ inputs.version_var }}
           TAG: ${{ inputs.tag || github.ref_name }}
-          TARGET: ${{ matrix.target }}
         run: |
           set -eu
-          os=${TARGET%/*}
-          arch=${TARGET#*/}
+          os=${{ matrix.os }}
+          arch=${{ matrix.arch }}
+          ext=${{ matrix.ext }}
           tag=$TAG
           ver=${tag#v}
 
@@ -123,8 +119,6 @@ jobs:
 
           dir="$NAME-$tag-$os-$arch"
           mkdir -p "dist/$dir"
-          ext=""
-          [ "$os" = windows ] && ext=.exe
 
           for c in $COMMANDS; do
             GOOS=$os GOARCH=$arch go build -trimpath \
@@ -144,26 +138,19 @@ jobs:
           fi
           rm -rf "$dir"
 
-      - name: upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: archive-${{ strategy.job-index }}
-          path: dist/*.sha256
-          if-no-files-found: error
-          retention-days: 7
-
       - name: keep the archive
         uses: actions/upload-artifact@v4
         with:
-          name: package-${{ strategy.job-index }}
+          name: package-${{ matrix.os }}-${{ matrix.arch }}
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.sha256
           if-no-files-found: error
           retention-days: 7
 
   publish:
-    name: publish ${{ inputs.tag || github.ref_name }}
+    name: publish
     needs: build
     runs-on: ubuntu-latest
     steps:

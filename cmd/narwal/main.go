@@ -20,5 +20,14 @@ import (
 
 func main() {
 	policy.Enter()
-	os.Exit(usage.RunNamed("narwal", os.Args[1:], os.Stdin, os.Stdout, os.Stderr, narwal.Run))
+	args := os.Args[1:]
+	// narwal decides from argv whether it runs embedded: it looks for the word
+	// "narwal" as the second argument and re-executes the binary as
+	// "narwal __init ..." when it finds it. The multicall dispatcher has already
+	// shifted that word away (os.Args = os.Args[1:]), so the helper was started
+	// as a bare "__init" and the dispatcher refused it as an unknown command
+	// (acmesh-t4oe). Put the word back where narwal reads it; the arguments
+	// handed to Run stay exactly as the dispatcher left them.
+	os.Args = append([]string{os.Args[0], "narwal"}, args...)
+	os.Exit(usage.RunNamed("narwal", args, os.Stdin, os.Stdout, os.Stderr, narwal.Run))
 }

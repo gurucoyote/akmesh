@@ -198,11 +198,11 @@ jobs:
             kuhl/go.sum
             narwal/go.sum
 
-      - name: build the four cuts and the full binary
+      - name: build the five cuts and the full binary
         working-directory: akmesh
         run: |
           set -eu
-          for profile in core net remote docs full; do
+          for profile in core net remote docs db full; do
             AKMESH_ARCH=amd64 ./scripts/build-bb.sh linux "$profile"
           done
 

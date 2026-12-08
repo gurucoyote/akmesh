@@ -432,3 +432,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 08.12.2026 acmesh-dwit: geteilter Release-Workflow in akmesh, Aufrufer in kuhl/suntoad/remu; kuhl v0.2.0 veroeffentlicht und im Index, installiert; Windows-Bau von kuhl fehlt (Ticket)
 08.12.2026 acmesh-4lnf: kuhl baut und liefert Windows (Signal-Helfer je Plattform); v0.2.1 mit drei Assets, im Windows-Index, kuhl.exe laeuft
 08.12.2026 acmesh-oo5u: make-apk.sh baut Baeume (--tree/--install), tree-from-release.sh erkennt flach vs. Konvention; kuhl-Paket traegt kuhl und kpm
+08.12.2026 acmesh-t4oe: Bau gegen narwal-Tag v0.2.0 per Klon (NARWAL_DIR) belegt - akmesh meldet narwal v0.2.0/Host akmesh v0.3.0, Batterie 600/8 Linux und 424/0 Windows; die acht sind narwal build/run eingebettet, Grund __init ohne "narwal"-Wort (Dispatcher shiften)

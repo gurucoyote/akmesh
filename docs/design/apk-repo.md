@@ -104,15 +104,26 @@ Quell-Repos brauchen dafür kein Secret und kein Push-Recht.
 Versionierung: `pkgver` ist der Tag ohne `v` (0.2.0), `pkgrel` ist 0 beim ersten
 Bau dieser Nummer und zählt Neubauten derselben Nummer.
 
-Auslöser: `repository_dispatch` (das Projekt meldet "Release fertig"),
-`schedule` (täglich als Netz) und `workflow_dispatch` (von Hand).
+Auslöser: `workflow_dispatch` von Hand, `schedule` (täglich als Netz) und
+`repository_dispatch` (falls ein Projekt je selbst meldet).
+
+Entschieden am 08.12.2026 (acmesh-p8u9): Die Schwesterprojekte bekommen keine
+Zertifikate und keine Tokens, die in dieses Repo schreiben dürfen. Nach einem
+Release eines Schwesterprojekts wird der Lauf von Hand gestartet, aus der
+Umgebung, in der die Arbeit ohnehin passiert:
+
+    gh workflow run build.yaml -R gurucoyote/akmesh-apk --ref main
+
+Das ist kein Notbehelf, sondern die Regel: ein Schlüssel je Projekt wäre ein
+Secret mehr, das gepflegt und widerrufen werden muss, und der Anlass (ein neues
+Release) entsteht ohnehin in derselben Sitzung. Der tägliche Timer bleibt das
+Netz für alles, was von Hand vergessen wird; er läuft um 03:17 UTC, also ist der
+Index spätestens am nächsten Morgen nachgezogen.
 
 Was die Schwesterprojekte dafür brauchen: veröffentlichte Releases mit denselben
 Assetnamen wie akmesh und narwal (`<name>-<tag>-<os>-<arch>.tar.gz|zip` plus
-SHA256SUMS). kuhl, suntoad und remu haben heute nur CI und noch keine Releases;
-das ist je ein Ticket. narwal veröffentlicht bereits passend
-(`narwal-v0.1.0-linux-amd64.tar.gz`, `-linux-arm64`, `-windows-amd64.zip`,
-SHA256SUMS).
+SHA256SUMS). kuhl, narwal, suntoad, remu und tes erfüllen das heute und stehen im
+Index.
 
 ## 6. Vertrauen von Anfang an
 

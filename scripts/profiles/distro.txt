@@ -9,4 +9,4 @@
 # Deliberately out: docs (the converters), containers (narwal), scripts (kuhl,
 # gosh), remote (ssh, scp, httpd, sendmail) and db. A distro does not need to
 # parse foreign documents or log in somewhere; that is what apk is for.
-keep-cap files shell inspect fetch install accounts privileged daemons
+keep-cap files shell inspect fetch keys install accounts privileged daemons

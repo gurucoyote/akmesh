@@ -10387,6 +10387,22 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Die Crypto-Gruppe (09.12.2026, acmesh-c28s)
+
+`keys` traegt genau drei Namen: `certinfo`, `mkcert`, `verify`
+(`internal/cmdlist/caps.go`, Abschnitt "keys (3)").
+
+Stand vorher: sidecar hatte **nur certinfo** (ausdruecklich in seiner keep-Liste),
+harness und distro keinen der drei. Der Grund war die Beschreibung der Gruppe -
+"create certificates and keys" - und mkcert schreibt tatsaechlich: es legt eine
+lokale CA an und traegt sie in den Trust Store ein. Das ist eine Systemaenderung,
+also fiel die ganze Gruppe aus den Schnitten, die nichts ins System schreiben.
+
+distro mit keys nachgemessen: **22126716 Bytes (22,1 MB), 133 Namen**.
+keys kostet damit **122880 Bytes (123 KB)** gegenueber 22003836 Bytes ohne.
+Am gebauten Binary antworten alle drei: `certinfo --help`, `mkcert --help` und
+`verify --help`.
+
 ## Wie nah sind sich distro und sidecar (09.12.2026, acmesh-c28s)
 
 Verglichen ueber die Namenslisten, die die gebauten Binaries bei einem

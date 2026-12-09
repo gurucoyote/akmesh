@@ -10387,6 +10387,19 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Was strace im Binary kostet (09.12.2026)
+
+Gegenprobe mit und ohne den einzigen u-root-Befehl, den wir zusaetzlich holen
+(`UROOT_EXTRA` in scripts/build-bb.sh), gleiches Profil tools, Linux:
+
+    mit strace:  14.450.812 Bytes
+    ohne strace: 14.086.268 Bytes
+    Delta:          364.544 Bytes (0,36 MB)
+
+Ohne strace meldet das Binary "command is not present in akmesh: strace", der
+Befehl ist also wirklich weg und nicht nur still. scripts/build-bb.sh ist danach
+unveraendert (git diff leer).
+
 ## strace in akmesh: was es ist, was es nicht ist (09.12.2026)
 
 Das `strace` in akmesh ist u-roots `cmds/core/strace` (67 Zeilen) ueber

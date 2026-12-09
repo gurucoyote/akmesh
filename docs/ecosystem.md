@@ -113,12 +113,31 @@ Ausgabe von `strace_u echo hallo`, gekuerzt:
     [pid 1653184] X arch_prctl(0x1002, 0x7778f9ae9b28) = 0x0 (103.5us)
     [pid 1653184] E mmap(0x62b5ab4ab000, 0x1000, 0x0, 0x32, ...)
 
-Also Ein- und Austritt je Syscall mit Dauer, PID davor. Aber: Argumente
-bleiben Zahlen, keine Namen, keine Dateipfade, keine Deskriptoren - das ist
-kein strace-Format, sondern ein Rohdump. Optionen: nur `-o` (Ausgabedatei).
+Also Ein- und Austritt je Syscall mit Dauer, PID davor. Am 09.12.2026 nachgemessen
+und gegen diesen Absatz korrigiert: Zeichenketten und Flags werden inzwischen
+gelesen, ein `open` zeigt den Pfad und `O_RDONLY` statt nur Zahlen -
 
-Grenzen gegen echtes strace: kein `-e`-Filter, kein `-p` an einen laufenden
-Prozess, keine symbolische Ausgabe.
+    [pid 1263651] E open(0x7fffd244af24 /etc/hostname, O_RDONLY|0x8000, ----------)
+
+Ein Rohdump ist es damit nicht mehr, ein strace-Format auch nicht: zwei Zeilen je
+Aufruf statt einer, und der Exit-Code des Programms geht verloren (`strace false`
+endet mit 0). Optionen: weiterhin nur `-o` (Ausgabedatei).
+
+Grenzen gegen echtes strace (6.9 hat 74 Optionszeilen): kein `-e`-Filter, kein
+`-p` an einen laufenden Prozess, kein `-c`, kein `-t`/`-s`/`-y`/`-k`, kein
+Exit-Code.
+
+Preis im Binary, am selben Tag gemessen: mit strace 14450812 Bytes, ohne
+14086268 Bytes, also 364544 Bytes (0,36 MB) in jedem Linux-Bau. strace ist der
+einzige u-root-Befehl, den wir zusaetzlich holen (`UROOT_EXTRA` in
+scripts/build-bb.sh).
+
+Was das fuer uns heisst: als Grundlage fuer den Sammler ist strace nicht mehr
+noetig, internal/tracedeps bringt seinen eigenen Verfolger mit (rund 200 Zeilen
+ueber x/sys/unix) und bindet u-root absichtlich nicht ein. Nachziehen einer
+eigenen Fassung waere Arbeit an unserem Code, nicht an u-roots (Regel im
+AGENTS.md: abweichende Flags eines u-root-Befehls sind ein Fund). Solange
+tracedeps nur linux/amd64 kann, ist strace auf arm64 der einzige Verfolger.
 
 Andere Go-Herkunft: gvisors pkg/sentry/strace (nur innerhalb einer gvisor-
 Sandbox), robertmin1/strace (Demo mit seccomp, ausdruecklich unfertig).

@@ -1,0 +1,247 @@
+From 11628ef0789754a3c73576545d05bde02c74407c Mon Sep 17 00:00:00 2001
+From: herrnhut <herrnhut@example.invalid>
+Date: Wed, 9 Dec 2026 02:06:12 +0100
+Subject: [PATCH 1/2] tracedeps: -closure adds the interpreter and symlink
+ targets
+
+---
+ internal/tracedeps/closure_linux.go      | 94 ++++++++++++++++++++++++
+ internal/tracedeps/closure_linux_test.go | 87 ++++++++++++++++++++++
+ internal/tracedeps/tracedeps_linux.go    |  9 +++
+ 3 files changed, 190 insertions(+)
+ create mode 100644 internal/tracedeps/closure_linux.go
+ create mode 100644 internal/tracedeps/closure_linux_test.go
+
+diff --git a/internal/tracedeps/closure_linux.go b/internal/tracedeps/closure_linux.go
+new file mode 100644
+index 0000000..fbe42c5
+--- /dev/null
++++ b/internal/tracedeps/closure_linux.go
+@@ -0,0 +1,94 @@
++//go:build linux && amd64
++
++package tracedeps
++
++import (
++	"debug/elf"
++	"io"
++	"os"
++	"path/filepath"
++	"sort"
++	"strings"
++)
++
++// closure returns list plus the files that no syscall of the traced program
++// names, although the program cannot start without them:
++//
++//   - the ELF interpreter (PT_INTERP): the kernel opens it during execve, so it
++//     is never an argument of an open call
++//   - the target of a symlink: open("libfoo.so.1") is traced with that name, and
++//     the file behind the link (libfoo.so.1.2.3) never appears
++//
++// Both gaps cost a hull build each in the dogfood run of 09.12.2026: a hull
++// built from a bare trace starts with "cannot open shared object file".
++func closure(list []string) []string {
++	seen := make(map[string]struct{}, len(list))
++	queue := make([]string, 0, len(list))
++	for _, p := range list {
++		if _, ok := seen[p]; ok {
++			continue
++		}
++		seen[p] = struct{}{}
++		queue = append(queue, p)
++	}
++	for len(queue) > 0 {
++		p := queue[0]
++		queue = queue[1:]
++		for _, extra := range expand(p) {
++			if _, ok := seen[extra]; ok {
++				continue
++			}
++			seen[extra] = struct{}{}
++			queue = append(queue, extra)
++		}
++	}
++	out := make([]string, 0, len(seen))
++	for p := range seen {
++		out = append(out, p)
++	}
++	sort.Strings(out)
++	return out
++}
++
++// expand returns the files that p implies but does not name.
++func expand(p string) []string {
++	var out []string
++	fi, err := os.Lstat(p)
++	if err != nil {
++		return out
++	}
++	if fi.Mode()&os.ModeSymlink != 0 {
++		if t, err := filepath.EvalSymlinks(p); err == nil && t != p {
++			out = append(out, t)
++		}
++	}
++	if !fi.Mode().IsRegular() {
++		return out
++	}
++	if interp, ok := interpreter(p); ok {
++		out = append(out, interp)
++	}
++	return out
++}
++
++// interpreter reads PT_INTERP from a dynamically linked ELF file. It returns
++// false for anything that is not an ELF file with an interpreter, which
++// includes every statically linked program.
++func interpreter(p string) (string, bool) {
++	f, err := elf.Open(p)
++	if err != nil {
++		return "", false
++	}
++	defer f.Close()
++	for _, prog := range f.Progs {
++		if prog.Type != elf.PT_INTERP {
++			continue
++		}
++		b, err := io.ReadAll(io.LimitReader(prog.Open(), 4096))
++		if err != nil {
++			return "", false
++		}
++		return strings.TrimRight(string(b), "\x00"), true
++	}
++	return "", false
++}
+diff --git a/internal/tracedeps/closure_linux_test.go b/internal/tracedeps/closure_linux_test.go
+new file mode 100644
+index 0000000..ccb9f72
+--- /dev/null
++++ b/internal/tracedeps/closure_linux_test.go
+@@ -0,0 +1,87 @@
++//go:build linux && amd64
++
++package tracedeps
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++// A soname link is traced with its own name; the file behind it is what the
++// loader actually maps. The hull build of 09.12.2026 failed on exactly this.
++func TestClosureFollowsSymlink(t *testing.T) {
++	dir := t.TempDir()
++	real := filepath.Join(dir, "libfoo.so.1.2.3")
++	if err := os.WriteFile(real, []byte("not an elf"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	link := filepath.Join(dir, "libfoo.so.1")
++	if err := os.Symlink("libfoo.so.1.2.3", link); err != nil {
++		t.Fatal(err)
++	}
++
++	got := closure([]string{link})
++	want := map[string]bool{link: true, real: true}
++	if len(got) != len(want) {
++		t.Fatalf("closure returned %v, want the link and its target", got)
++	}
++	for _, p := range got {
++		if !want[p] {
++			t.Fatalf("closure returned %q, which is not the link or its target", p)
++		}
++	}
++}
++
++// A symlink chain has to be followed to its end, not one step.
++func TestClosureFollowsChain(t *testing.T) {
++	dir := t.TempDir()
++	real := filepath.Join(dir, "libbar.so.2.0.0")
++	if err := os.WriteFile(real, nil, 0o644); err != nil {
++		t.Fatal(err)
++	}
++	mid := filepath.Join(dir, "libbar.so.2.0")
++	top := filepath.Join(dir, "libbar.so.2")
++	if err := os.Symlink("libbar.so.2.0.0", mid); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink("libbar.so.2.0", top); err != nil {
++		t.Fatal(err)
++	}
++
++	got := closure([]string{top})
++	found := false
++	for _, p := range got {
++		if p == real {
++			found = true
++		}
++		if p == mid {
++			t.Fatalf("closure kept the intermediate link %q instead of the file behind it", p)
++		}
++	}
++	if !found {
++		t.Fatalf("closure returned %v, want %q in it", got, real)
++	}
++}
++
++// A missing path must not stop the walk: a trace lists directories and files
++// that can be gone by the time the report is written.
++func TestClosureKeepsMissingPaths(t *testing.T) {
++	got := closure([]string{"/nonexistent/tracedeps/closure"})
++	if len(got) != 1 || got[0] != "/nonexistent/tracedeps/closure" {
++		t.Fatalf("closure dropped or changed a missing path: %v", got)
++	}
++}
++
++// A static program has no interpreter; a text file is not an ELF at all.
++// Neither may make expand fail or invent a path.
++func TestInterpreterOnNonELF(t *testing.T) {
++	dir := t.TempDir()
++	p := filepath.Join(dir, "script.sh")
++	if err := os.WriteFile(p, []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if _, ok := interpreter(p); ok {
++		t.Fatalf("interpreter(%q) reported one for a shell script", p)
++	}
++}
+diff --git a/internal/tracedeps/tracedeps_linux.go b/internal/tracedeps/tracedeps_linux.go
+index 1f55ec0..b819047 100644
+--- a/internal/tracedeps/tracedeps_linux.go
++++ b/internal/tracedeps/tracedeps_linux.go
+@@ -89,16 +89,22 @@ working directory of the process that used them.
+ 
+   -probes   also print the paths that were only asked about (stat, access),
+             which is what a PATH search does on the way to the real binary
++  -closure  also print the files no syscall names although nothing starts
++            without them: the ELF interpreter and the target of a symlink
++            (libfoo.so.1 -> libfoo.so.1.2.3)
+ `
+ 
+ // Run traces argv and prints the paths it touched. The program's own output
+ // goes through unchanged, so a script can see both.
+ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
+ 	showProbes := false
++	doClosure := false
+ 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+ 		switch args[0] {
+ 		case "-probes", "--probes":
+ 			showProbes = true
++		case "-closure", "--closure":
++			doClosure = true
+ 		case "-h", "--help":
+ 			fmt.Fprint(stderr, usage)
+ 			return 0
+@@ -150,6 +156,9 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
+ 		list = append(list, p)
+ 	}
+ 	sort.Strings(list)
++	if doClosure {
++		list = closure(list)
++	}
+ 	for _, p := range list {
+ 		fmt.Fprintln(stdout, p)
+ 	}
+-- 
+2.56.1
+

@@ -1,0 +1,131 @@
+From f11f101d23c5809a335796847e9e6771660934ea Mon Sep 17 00:00:00 2001
+From: herrnhut <herrnhut@example.invalid>
+Date: Wed, 9 Dec 2026 02:24:59 +0100
+Subject: [PATCH 2/2] tracedeps: -o FILE writes the report as the run goes
+ (acmesh-vt19)
+
+---
+ internal/tracedeps/tracedeps_linux.go | 51 ++++++++++++++++++++++++---
+ 1 file changed, 46 insertions(+), 5 deletions(-)
+
+diff --git a/internal/tracedeps/tracedeps_linux.go b/internal/tracedeps/tracedeps_linux.go
+index b819047..cfa8d92 100644
+--- a/internal/tracedeps/tracedeps_linux.go
++++ b/internal/tracedeps/tracedeps_linux.go
+@@ -92,6 +92,9 @@ working directory of the process that used them.
+   -closure  also print the files no syscall names although nothing starts
+             without them: the ELF interpreter and the target of a symlink
+             (libfoo.so.1 -> libfoo.so.1.2.3)
++  -o FILE   also write the report to FILE: every path as it is first seen, so a
++            killed run keeps what it had, and at the end the sorted list under
++            a line that says the run finished
+ `
+ 
+ // Run traces argv and prints the paths it touched. The program's own output
+@@ -99,7 +102,17 @@ working directory of the process that used them.
+ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
+ 	showProbes := false
+ 	doClosure := false
++	reportPath := ""
+ 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
++		if args[0] == "-o" || args[0] == "--report" {
++			if len(args) < 2 {
++				fmt.Fprintf(stderr, "tracedeps: %s needs a file\n%s", args[0], usage)
++				return 2
++			}
++			reportPath = args[1]
++			args = args[2:]
++			continue
++		}
+ 		switch args[0] {
+ 		case "-probes", "--probes":
+ 			showProbes = true
+@@ -134,6 +147,17 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
+ 		found[abs] = true
+ 	}
+ 
++	var report *os.File
++	if reportPath != "" {
++		f, err := os.OpenFile(reportPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
++		if err != nil {
++			fmt.Fprintf(stderr, "tracedeps: %v\n", err)
++			return 1
++		}
++		defer f.Close()
++		report = f
++	}
++
+ 	cmd := exec.Command(args[0], args[1:]...)
+ 	cmd.Stdin = stdin
+ 	cmd.Stdout = stdout
+@@ -141,7 +165,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
+ 	cmd.Env = os.Environ()
+ 	cmd.SysProcAttr = &unix.SysProcAttr{Ptrace: true}
+ 
+-	if err := trace(cmd, paths, found); err != nil {
++	if err := trace(cmd, paths, found, report); err != nil {
+ 		fmt.Fprintf(stderr, "tracedeps: %v\n", err)
+ 	}
+ 
+@@ -162,13 +186,21 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
+ 	for _, p := range list {
+ 		fmt.Fprintln(stdout, p)
+ 	}
++	if report != nil {
++		// The line above the list is the reader's only way to tell a complete
++		// report from a run that was killed before it could write this part.
++		fmt.Fprintf(report, "# tracedeps: run finished, %d paths\n", len(list))
++		for _, p := range list {
++			fmt.Fprintln(report, p)
++		}
++	}
+ 	return 0
+ }
+ 
+ // trace runs cmd under ptrace and collects the paths of its syscalls, including
+ // those of every child it forks. A path counts as found when at least one
+ // syscall used it; syscalls that only look at it leave it out of found.
+-func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool) error {
++func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, report *os.File) error {
+ 	// ptrace events belong to the thread that started the child.
+ 	runtime.LockOSThread()
+ 	defer runtime.UnlockOSThread()
+@@ -218,7 +250,7 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool) erro
+ 			// the exit stop repeats them in the same registers, and reading
+ 			// both keeps this right when a stop is missing, which is what
+ 			// fork and exec do. Duplicates land in the same map entry.
+-			collect(pid, dirs, paths, found)
++			collect(pid, dirs, paths, found, report)
+ 		case sig == unix.SIGTRAP && (cause == unix.PTRACE_EVENT_FORK ||
+ 			cause == unix.PTRACE_EVENT_VFORK ||
+ 			cause == unix.PTRACE_EVENT_CLONE):
+@@ -234,7 +266,7 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool) erro
+ 
+ // collect reads the arguments of the syscall the process is stopped in and
+ // keeps the ones that name a file.
+-func collect(pid int, dirs map[int]string, paths map[string]struct{}, found map[string]bool) {
++func collect(pid int, dirs map[int]string, paths map[string]struct{}, found map[string]bool, report *os.File) {
+ 	var regs unix.PtraceRegs
+ 	if err := unix.PtraceGetRegs(pid, &regs); err != nil {
+ 		return
+@@ -254,7 +286,16 @@ func collect(pid int, dirs map[int]string, paths map[string]struct{}, found map[
+ 			continue
+ 		}
+ 		p := resolve(pid, name, dirs)
+-		paths[p] = struct{}{}
++		if _, seen := paths[p]; !seen {
++			paths[p] = struct{}{}
++			// A report file is written as the paths come in, one unbuffered
++			// write per line, so that a killed or crashed run still leaves what
++			// it had seen (acmesh-vt19). The filters apply as they do at the
++			// end, or a run would fill the file with /proc noise.
++			if report != nil && !skip(p) {
++				fmt.Fprintln(report, p)
++			}
++		}
+ 		if arg.kind == use {
+ 			found[p] = true
+ 		}
+-- 
+2.56.1
+

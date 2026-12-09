@@ -10375,6 +10375,18 @@ sidecar mit kuhl gerechnet: **36175996 Bytes, 15380480 Bytes (15,4 MB, 14,7 MiB)
 sidecar-base** und damit ueber dem Hardlimit von 30000000. kuhl und kpm zusammen
 kosten also fast eine zweite Sidecar-Basis.
 
+harness-remote = harness + Capability remote, gemessen: **20562044 Bytes (20,6 MB),
+757760 Bytes (0,76 MB) mehr** als harness, 106 Namen statt 101. Enthalten dann
+ssh, scp, sshd, httpd, netcat und sendmail; belegt mit `--help` auf allen sechs
+im gebauten Binary.
+
+Welche Capability welches Netzwerk-Werkzeug traegt (aus `internal/cmdlist/caps.go`):
+
+| Capability | Namen | im harness? |
+|---|---|---|
+| fetch | curl, wget, ping | ja |
+| remote | ssh, scp, sshd, httpd, netcat, sendmail | nein |
+
 ## Sidecar-base mit und ohne rg (09.12.2026, acmesh-c28s)
 
 Zwei neue Profile, gebaut mit `./scripts/build-bb.sh linux <profil>`:

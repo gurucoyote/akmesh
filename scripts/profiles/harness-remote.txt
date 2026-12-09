@@ -1,0 +1,12 @@
+# harness-remote: the harness cut plus the remote capability (ssh, scp, sshd,
+# search files, run names through a shell, look at the process table, and fetch
+# from the network without logging in.
+#
+# This is a capability cut, not a hand-written list: the names come from the one
+# table in internal/cmdlist, so a new file or fetch command lands here without a
+# second list to maintain. It cannot drift, and a typo fails the build.
+#
+# Deliberately out: install (apk), remote (ssh, scp, sshd, sendmail), accounts
+# (passwd, adduser), privileged (mount, mknod), docs (converters), containers
+# (narwal), scripts (kuhl, gosh) and daemons (init, crond, getty, syslogd).
+keep-cap files shell inspect fetch remote

@@ -10357,9 +10357,9 @@ nur noch ssh, scp, httpd und sendmail. Nach dem Umbau gemessen:
 
 | Profil | Bytes | Groesse | Namen | apk | ssh/httpd |
 |---|---|---|---|---|---|
-| harness | 20303996 | 20,3 MB (19,4 MiB) | 103 | nein | nein |
-| net (gleiche Capabilities) | 20303996 | 20,3 MB (19,4 MiB) | 103 | nein | nein |
-| distro | 19591292 | 19,6 MB (18,7 MiB) | 126 | ja | sshd ja, httpd nein |
+| harness | 20303996 | 20,3 MB (19,4 MiB) | 102 | nein | nein |
+| net (gleiche Capabilities) | 20303996 | 20,3 MB (19,4 MiB) | 102 | nein | nein |
+| distro | 19591292 | 19,6 MB (18,7 MiB) | 125 | ja | sshd ja, httpd nein |
 
 Am harness-Binary geprueft: `netcat --help` antwortet, `ssh`, `httpd`, `scp`,
 `sendmail`, `apk`, `init` und `crond` sagen alle "command is not present".
@@ -10382,8 +10382,10 @@ brauchen:
 - gosh liegt unter shell. harness und distro tragen es also mit, obwohl die
   JavaScript-Laufzeit kuhl unter scripts liegt.
 
-Die Namen kommen aus der Liste, die das Binary bei einem unbekannten Aufruf
-selbst druckt; gezaehlt sind 103 Zeilen bei harness und 126 bei distro.
+Die Zahlen in der Spalte Namen sind das, was der Bau selbst meldet ("keeping
+capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste,
+die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
+126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
 ## Drei Grundpakete: harness, sidecar, full (09.12.2026, acmesh-c28s)
 

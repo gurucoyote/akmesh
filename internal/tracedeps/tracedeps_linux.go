@@ -50,16 +50,22 @@ working directory of the process that used them.
 
   -probes   also print the paths that were only asked about (stat, access),
             which is what a PATH search does on the way to the real binary
+  -closure  also print the files no syscall names although nothing starts
+            without them: the ELF interpreter and the target of a symlink
+            (libfoo.so.1 -> libfoo.so.1.2.3)
 `
 
 // Run traces argv and prints the paths it touched. The program's own output
 // goes through unchanged, so a script can see both.
 func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	showProbes := false
+	doClosure := false
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		switch args[0] {
 		case "-probes", "--probes":
 			showProbes = true
+		case "-closure", "--closure":
+			doClosure = true
 		case "-h", "--help":
 			fmt.Fprint(stderr, usage)
 			return 0
@@ -111,6 +117,9 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		list = append(list, p)
 	}
 	sort.Strings(list)
+	if doClosure {
+		list = closure(list)
+	}
 	for _, p := range list {
 		fmt.Fprintln(stdout, p)
 	}

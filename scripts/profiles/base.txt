@@ -1,0 +1,12 @@
+# base: the one system package. A busybox+apk replacement that is also a
+# sidecar, and the only akmesh that installs things.
+#
+# Everything a machine needs to run and be looked at: files and text tools, a
+# shell, the process and system view, fetch (curl, wget, ping, netcat, netstat),
+# the certificate readers, apk, accounts, mount, ssh and sshd, and the daemons.
+#
+# Deliberately out: docs (the 14 converters), db (sqlite3), containers (narwal)
+# and scripts (kuhl, kpm). Those parse foreign data or run foreign runtimes; they
+# belong in akmesh-tools or in their own project package, and apk brings them in
+# without touching this binary.
+keep-cap files shell inspect fetch keys install accounts privileged remote daemons

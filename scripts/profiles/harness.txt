@@ -9,4 +9,4 @@
 # Deliberately out: install (apk), remote (ssh, scp, sshd, sendmail), accounts
 # (passwd, adduser), privileged (mount, mknod), docs (converters), containers
 # (narwal), scripts (kuhl, gosh) and daemons (init, crond, getty, syslogd).
-keep-cap files shell inspect fetch
+keep-cap files shell inspect fetch keys

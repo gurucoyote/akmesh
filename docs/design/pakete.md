@@ -1,0 +1,77 @@
+# Pakete: vier Schnitte statt sechs
+
+Entschieden am 09.12.2026 (acmesh-c28s). Die Zahlen sind am gebauten Binary
+gemessen, statisch verlinkt und gestrippt; die Profile liegen in
+`scripts/profiles/`, gebaut mit `./scripts/build-bb.sh linux <profil>`, die
+Messungen in `docs/measurements.md`.
+
+## Das Ziel
+
+Wenige Pakete, jedes mit einem eigenen Versprechen. Kein Paket nur wegen zwei
+Werkzeugen, kein zweites Paket, das fast dasselbe ist. Wer etwas anderes will,
+schnuert sich sein eigenes: die Profile und `keep-cap` sind die Werkbank, ein
+eigenes Binary ist ein Befehl.
+
+## Die vier
+
+| Paket | Capabilities | Bytes | Verspricht |
+|---|---|---|---|
+| akmesh-harness | files shell inspect fetch keys | 20467836 (20,5 MB) | ein Sandkasten: lesen, schreiben, suchen, holen, nachsehen. Kein Installieren, kein Login, kein Lauschen, kein Dienst |
+| akmesh-base | files shell inspect fetch keys install accounts privileged remote daemons | 22323324 (22,3 MB) | ein System: busybox plus apk, mit ssh und sshd, mount und den Daemons. Auch der Beiwagen |
+| akmesh-tools | docs db | 14450812 (14,5 MB) | fremde Formate: die 14 Konverter und sqlite3. Wird neben ein System gelegt, nicht statt eines |
+| akmesh-full | alles | 28536956 (28,5 MB) | ein einziges Binary, das nichts vermissen laesst. Das Bild und der Bequemlichkeitsfall |
+
+Warum genau diese vier und nicht weniger:
+
+- harness und base unterscheiden sich in der **Vertrauensgrenze**, nicht in der
+  Groesse. 1,8 MB Abstand, aber base kann installieren und lauschen, harness
+  nicht. Der Satz aus AGENTS.md, dass das Binary die Grenze ist und nicht eine
+  Datei daneben, gilt nur, solange es ein Binary gibt, das nicht kann.
+- tools ist ein eigenes Versprechen (fremde Daten), kein Rest. Es traegt
+  bewusst keine Shell und kein ls: es liegt neben base oder harness.
+- full bleibt, weil es zwei Faelle gibt, in denen es billiger ist als die
+  Summe: wer Konverter **und** eine Shell will, zahlt mit base plus tools
+  36774136 Bytes (36,8 MB) und mit full 28536956 Bytes (28,5 MB). Zwei
+  Go-Binaries teilen keinen Code; jede Teilung kostet Platz.
+
+## Was wegfaellt
+
+| alt | Bytes | warum nicht mehr |
+|---|---|---|
+| core | 15966332 | harness ist derselbe Gedanke mit fetch und keys; die 4,5 MB Ersparnis tragen kein eigenes Paket |
+| net | 18923644 | liegt zwischen core und harness und deckt keinen eigenen Fall |
+| docs | 10420348 | geht in tools auf |
+| db | 7807100 | geht in tools auf, zusammen 3,8 MB kleiner als zwei Binaries |
+| remote | 21205116 | ssh und sshd sind in base; wer ssh ohne System will, baut es sich |
+
+Summe der Release-Binaries heute: 102859496 Bytes (102,9 MB) in sechs Dateien.
+Nach dem Schnitt: 85778928 Bytes (85,8 MB) in vier, also 17080568 Bytes (17,1 MB)
+weniger Material - und dabei ein Paket weniger, das kaum etwas anderes kann.
+
+## Befehlsnamen
+
+Ein Schnitt ist ein eigenes Programm (`akmesh-base`, `akmesh-tools`), also heisst
+der Aufruf `akmesh-tools sqlite3 ...`. Wer den blanken Namen will, legt einen
+Symlink: `ln -s akmesh-tools /usr/bin/sqlite3`, dann antwortet `sqlite3`. Das ist
+am gebauten Binary geprueft - der Verteiler nimmt den Namen aus argv[0], wenn er
+einen bekannten Befehl nennt, und faellt sonst auf das erste Argument zurueck.
+Ein Paket, das seine Symlinks mitbringt, macht daraus einen normalen Befehl
+(acmesh-ea6a).
+
+## Uebergang
+
+Eine Version lang liegen die alten Namen (`akmesh-core`, `-net`, `-docs`, `-db`,
+`-remote`) und die neuen nebeneinander im Index; danach fallen die alten weg.
+`akmesh` ohne Zusatz ist heute der volle Bau und wird zu `akmesh-base`, `akmesh-full`
+uebernimmt den vollen Bau. Wer `apk add akmesh` schreibt, bekommt damit ein
+System statt des grossen Gemischtwarenladens - das ist die Absicht, aber es ist
+eine Aenderung, die in die Release-Notes gehoert.
+
+## Offen
+
+- `ip` steckt in privileged und fehlt deshalb im harness, obwohl Lesen Diagnose
+  ist (acmesh-1jix).
+- certinfo und verify sind Leser in der Schreib-Gruppe keys; im harness sind sie
+  jetzt dabei, weil keys ganz drin ist - damit ist auch mkcert drin
+  (acmesh-28we).
+- Ein Paket mit Symlinks fehlt (acmesh-ea6a).

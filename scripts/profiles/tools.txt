@@ -1,0 +1,8 @@
+# tools: everything that parses or writes a foreign format - the 14 converters
+# (docx, pdf, epub, html, rtf, markdown) and sqlite3.
+#
+# Installed next to a base system, not instead of one: it carries no shell, no
+# ls, no editor. Invoked as "akmesh-tools" with the command as the first word, or
+# through a symlink named after the command (sqlite3 -> akmesh-tools), which the
+# dispatcher honours.
+keep-cap docs db

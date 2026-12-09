@@ -10387,6 +10387,33 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Paketplan: vier Schnitte (09.12.2026, acmesh-c28s)
+
+Der Plan steht in `docs/design/pakete.md`. Drei Kandidaten neu gebaut, dazu sshd
+aus privileged nach remote verschoben und keys in harness aufgenommen:
+
+| Profil | Capabilities | Bytes | Groesse |
+|---|---|---|---|
+| harness | files shell inspect fetch keys | 20467836 | 20,5 MB |
+| base | files shell inspect fetch keys install accounts privileged remote daemons | 22323324 | 22,3 MB |
+| tools | docs db | 14450812 | 14,5 MB |
+| full | alles | 28536956 | 28,5 MB |
+
+Alte Pakete: core 15966332, net 18923644, remote 21205116, docs 10420348,
+db 7807100. Summe heute 102859496 Bytes in sechs Dateien, nach dem Schnitt
+85778928 Bytes in vier, also 17080568 Bytes weniger Material.
+
+Am gebauten Binary geprueft:
+
+    base:    apk ja, ssh ja, sshd ja, init ja, crond ja, mount ja, certinfo ja,
+             mkcert ja; sqlite3 nein, kuhl nein, md2pdf nein
+    harness: certinfo ja, mkcert ja, verify ja; ip nein, apk nein, ssh nein,
+             sshd nein, init nein
+    tools:   sqlite3 ja, md2pdf ja, docx2md ja; ls nein, sh nein, cat nein
+
+base plus tools waeren 36774136 Bytes und damit teurer als full mit 28536956
+Bytes - der Grund, full zu behalten.
+
 ## Die Crypto-Gruppe (09.12.2026, acmesh-c28s)
 
 `keys` traegt genau drei Namen: `certinfo`, `mkcert`, `verify`

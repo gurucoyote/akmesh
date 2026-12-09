@@ -170,7 +170,7 @@ var caps = map[string]string{
 	"mkpasswd": CapAccounts,
 	"passwd":   CapAccounts,
 	"su":       CapAccounts,
-	// privileged (10).
+	// privileged (9).
 	"blkid":    CapPrivileged,
 	"dhclient": CapPrivileged,
 	"ip":       CapPrivileged,
@@ -178,7 +178,6 @@ var caps = map[string]string{
 	"mknod":    CapPrivileged,
 	"mount":    CapPrivileged,
 	"mountwin": CapPrivileged,
-	"sshd":     CapPrivileged,
 	"setsid":   CapPrivileged,
 	"umount":   CapPrivileged,
 	// host (5).
@@ -188,8 +187,9 @@ var caps = map[string]string{
 	"netcat":  CapFetch,
 	"ping":    CapFetch,
 	"wget":    CapFetch,
-	// remote (4).
+	// remote (5).
 	"httpd":    CapRemote,
+	"sshd":     CapRemote,
 	"scp":      CapRemote,
 	"sendmail": CapRemote,
 	"ssh":      CapRemote,

@@ -10351,6 +10351,47 @@ Screenreader oder in ein Log geht); zstd loescht die Quelle wie das Original,
 ausser bei -k oder -c; ss liest /proc/net (kein netlink), ohne -l zeigt es
 verbundene Sockets wie iproute2.
 
+## Sidecar-base mit und ohne rg (09.12.2026, acmesh-c28s)
+
+Zwei neue Profile, gebaut mit `./scripts/build-bb.sh linux <profil>`:
+`sidecar-base` (Diagnose plus apk, mit rg) und `sidecar-base-norg` (dasselbe
+ohne rg). Beide enthalten kein kuhl, kpm, sqlite3 und keinen Konverter - die
+kommen per `apk add` aus unserem Repo.
+
+| Profil | Bytes | Anzeige |
+|---|---|---|
+| sidecar-base (mit rg) | 20795516 | 20,8 MiB statisch, gestrippt |
+| sidecar-base-norg | 19660924 | 18,8 MiB statisch, gestrippt |
+
+rg kostet **1134592 Bytes (1,1 MB)**, das sind 5,46 Prozent des groesseren
+Baus. Beide bleiben weit unter dem Hardlimit von 30000000 Bytes. rg arbeitet,
+belegt mit `./akmesh-profile-sidecar-base rg -n "root" /etc/passwd` (Treffer in
+Zeile 1 und 12).
+
+Inhalt in beiden: sh, echo, pwd, true, false, env, printenv, which, cat, ls, rm,
+mkdir, mv, cp, chmod, touch, tee, cmp, stat, file, df, du, free, uname,
+hostname, date, sleep, ps, kill, killall, pgrep, pkill, timeout, tracedeps,
+grep, head, tail, wc, sort, tr, cut, sed, awk, diff, patch, sha256sum, base64,
+find, xargs, nl, jq, yq, envsubst, tar, gzip, zstd, unzip, od, hexdump,
+strings, tree, curl, wget, netcat, ping, certinfo, ip, ss, netstat, apk.
+Dazu kommt strace, das der Verteiler ohne eigenes Zutun mitbringt.
+
+Proben am gebauten Binary:
+
+    $ printf 'a: 1\n' | ./akmesh-profile-sidecar-base yq '.a'
+    1
+    $ printf 'x=$HOME\n' | ./akmesh-profile-sidecar-base envsubst
+    x=/root
+    $ ./akmesh-profile-sidecar-base apk --help
+    Usage: apk update | add PKG... | del PKG... | upgrade | info [PKG...] | ...
+    $ ./akmesh-profile-sidecar-base rg --version
+    rg: unrecognized flag --version          (der u-root-Wrapper kennt das Flag nicht)
+    $ ./akmesh-profile-sidecar-base-norg rg --version
+    Failed to run command: command is not present in akmesh: rg
+
+Gegen sidecar-2 (35663996 Bytes) ist die Basis **14868480 Bytes (14,9 MB)
+kleiner** und bringt apk mit.
+
 ## Sidecar-Profile gebaut und gemessen (09.12.2026, acmesh-c28s)
 
 Drei Profile in `scripts/profiles/`, gebaut mit `./scripts/build-bb.sh linux <name>`,

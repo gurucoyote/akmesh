@@ -10387,6 +10387,43 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## tracedeps auf arm64 (09.12.2026)
+
+Die Arch-Trennung: tracedeps_linux.go haelt die gemeinsame Schleife (Linux und
+amd64 oder arm64), die Register und die Syscall-Tafel liegen daneben.
+
+- tracedeps_linux_amd64.go: 36 Eintraege, inklusive der Aufrufe ohne dirfd (open,
+  stat, lstat, access, mkdir, unlink, rmdir, rename, link, symlink, chmod, chown,
+  lchown, utimes). Syscall-Nummer aus orig_rax, Argumente aus rdi, rsi, rdx, r10,
+  r8, r9.
+- tracedeps_linux_arm64.go: 22 Eintraege, nur die *at-Formen, dazu openat2 und
+  utimensat. Die Namen ohne dirfd gibt es dort gar nicht, geprueft gegen
+  zsysnum_linux_arm64.go (SYS_OPEN, SYS_STAT, SYS_UTIMES und zwoelf weitere: 0
+  Treffer). Syscall-Nummer aus x8, Argumente aus x0 bis x5.
+- tracedeps_other.go sagt jetzt "linux/amd64 and linux/arm64 only".
+
+Die arm64-Register sind unabhaengig bestaetigt: u-roots arm64-Tracer liest
+dieselben Stellen (pkg/strace/syscall_linux_arm64.go:305 fuer die Nummer,
+:298-303 fuer die Argumente).
+
+Geprueft:
+
+    $ go test ./internal/tracedeps/            -> ok  (Registertest amd64)
+    $ GOOS=linux GOARCH=arm64 go build ./internal/tracedeps/ ./cmd/tracedeps/   -> baut
+    $ /tmp/td-arm64.test -test.run Register    -> PASS (unter qemu-user)
+    $ AKMESH_ARCH=arm64 ./scripts/build-bb.sh linux harness
+      report: akmesh-profile-harness is 18.3 MiB (19202172 bytes), stripped
+    $ ./akmesh-profile-harness tracedeps --help  -> usage ...
+
+Was hier NICHT geht: der echte Lauf unter qemu-user. Bis qemu ist ptrace nicht
+durchgereicht, das Kind endet mit
+
+    tracedeps: fork/exec /tmp/tdk.sh: function not implemented
+
+(ENOSYS). Fuer den Beweis am Ziel braucht es arm64-Hardware. Die
+binfmt-Registrierung fuer arm64 kam auf dieser WSL von
+docker.io/multiarch/qemu-user-static und verschwindet mit dem Neustart.
+
 ## Was strace im Binary kostet (09.12.2026)
 
 Gegenprobe mit und ohne den einzigen u-root-Befehl, den wir zusaetzlich holen

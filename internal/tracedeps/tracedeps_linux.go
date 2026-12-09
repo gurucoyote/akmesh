@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 // Command tracedeps lists the files a program needs while it runs, by tracing
 // its syscalls. It answers "what has to go into a distroless image" directly
@@ -6,7 +6,8 @@
 //
 // The tracer is our own, about two hundred lines over x/sys/unix. u-root ships
 // one, but importing it would pull the whole module into our dependency graph
-// for one command.
+// for one command. The register layout and the syscall table differ per
+// architecture and live in tracedeps_linux_amd64.go and tracedeps_linux_arm64.go.
 package tracedeps
 
 import (
@@ -35,46 +36,6 @@ const (
 type pathArg struct {
 	idx  []int
 	kind kind
-}
-
-// pathArgs maps the syscall numbers this command knows. The numbers come from
-// unix.SYS_*, so there is one table per architecture, not one per kernel.
-var pathArgs = map[int]pathArg{
-	unix.SYS_OPEN:              {[]int{0}, use},
-	unix.SYS_OPENAT:            {[]int{1}, use},
-	unix.SYS_EXECVE:            {[]int{0}, use},
-	unix.SYS_EXECVEAT:          {[]int{1}, use},
-	unix.SYS_READLINK:          {[]int{0}, use},
-	unix.SYS_READLINKAT:        {[]int{1}, use},
-	unix.SYS_STAT:              {[]int{0}, probe},
-	unix.SYS_LSTAT:             {[]int{0}, probe},
-	unix.SYS_NEWFSTATAT:        {[]int{1}, probe},
-	unix.SYS_STATX:             {[]int{1}, probe},
-	unix.SYS_ACCESS:            {[]int{0}, probe},
-	unix.SYS_FACCESSAT:         {[]int{1}, probe},
-	unix.SYS_FACCESSAT2:        {[]int{1}, probe},
-	unix.SYS_CHDIR:             {[]int{0}, probe},
-	unix.SYS_MKDIR:             {[]int{0}, probe},
-	unix.SYS_MKDIRAT:           {[]int{1}, probe},
-	unix.SYS_UNLINK:            {[]int{0}, probe},
-	unix.SYS_UNLINKAT:          {[]int{1}, probe},
-	unix.SYS_RMDIR:             {[]int{0}, probe},
-	unix.SYS_RENAME:            {[]int{0, 1}, probe},
-	unix.SYS_RENAMEAT:          {[]int{1, 3}, probe},
-	unix.SYS_RENAMEAT2:         {[]int{1, 3}, probe},
-	unix.SYS_LINK:              {[]int{0, 1}, probe},
-	unix.SYS_LINKAT:            {[]int{1, 3}, probe},
-	unix.SYS_SYMLINK:           {[]int{0, 1}, probe},
-	unix.SYS_SYMLINKAT:         {[]int{0, 2}, probe},
-	unix.SYS_CHMOD:             {[]int{0}, probe},
-	unix.SYS_FCHMODAT:          {[]int{1}, probe},
-	unix.SYS_CHOWN:             {[]int{0}, probe},
-	unix.SYS_LCHOWN:            {[]int{0}, probe},
-	unix.SYS_FCHOWNAT:          {[]int{1}, probe},
-	unix.SYS_TRUNCATE:          {[]int{0}, probe},
-	unix.SYS_UTIMES:            {[]int{0}, probe},
-	unix.SYS_STATFS:            {[]int{0}, probe},
-	unix.SYS_INOTIFY_ADD_WATCH: {[]int{1}, probe},
 }
 
 // skipPrefixes are the paths that say nothing about what has to be copied: the
@@ -230,13 +191,13 @@ func collect(pid int, dirs map[int]string, paths map[string]struct{}, found map[
 	if err := unix.PtraceGetRegs(pid, &regs); err != nil {
 		return
 	}
-	arg, ok := pathArgs[int(regs.Orig_rax)]
+	arg, ok := pathArgs[syscallNo(&regs)]
 	if !ok {
 		return
 	}
-	regs4 := [4]uint64{regs.Rdi, regs.Rsi, regs.Rdx, regs.R10}
+	args := syscallArgs(&regs)
 	for _, i := range arg.idx {
-		addr := uintptr(regs4[i])
+		addr := uintptr(args[i])
 		if addr == 0 {
 			continue
 		}

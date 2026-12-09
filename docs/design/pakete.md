@@ -84,7 +84,7 @@ Drei Punkte, die man trotzdem wissen sollte:
   Angriffsflaeche im ganzen Satz (docx, pdf, epub, rtf). In einem Sandkasten mit
   AKMESH_POLICY sind die Pfade beschraenkt, die Rechenzeit nicht.
 
-Zwei praktische Folgen: harness plus tools sind 34818648 Bytes (34,8 MB) und
+Zwei praktische Folgen: harness plus tools sind 34918648 Bytes (34,9 MB) und
 damit teurer als full mit 28536956 Bytes (28,5 MB) - wer Konverter im Sandkasten
 will, nimmt full. Und: es sind zwei Programme, also zwei Einstiegspunkte. Beide
 rufen `policy.Enter()` auf, damit gilt AKMESH_POLICY fuer beide gleich; wer aber

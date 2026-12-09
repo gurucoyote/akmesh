@@ -10387,6 +10387,44 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Der arm64-Beweis auf dem Pi 400 (09.12.2026, acmesh-3j48)
+
+Ziel erreicht, echte Hardware statt qemu: raspi400, 192.168.178.137, aarch64,
+Debian 13 (trixie), Kernel 6.18.34+rpt-rpi-v8, 4 Kerne.
+
+    $ ssh root@raspi400 "uname -m"
+    aarch64
+
+    $ /root/td-arm64 /root/tdk2.sh        # nur cmd/tracedeps, statisch
+    raspi400
+    /etc/hostname
+    /etc/ld.so.cache
+    /etc/os-release
+    /lib/aarch64-linux-gnu/libc.so.6
+    /root/tdk2.sh
+    /usr/bin/cat
+    /usr/lib/locale/locale-archive
+
+Das Skript (cat /etc/hostname, cat /etc/os-release), cat selbst, dazu libc,
+ld.so.cache und locale-archive: dieselbe Schliessung, die amd64 liefert.
+
+    $ ./akmesh-profile-harness tracedeps /root/tdk2.sh   # Mehraufruf-Binary aarch64
+    (dieselben acht Zeilen)
+
+    $ bash test-tiers.sh --profile harness ./akmesh-profile-harness
+    66 checks, 0 failures (harness)
+
+Und das base-Paket, ebenfalls aarch64, 20381820 Bytes:
+
+    $ bash test-tiers.sh --profile base ./akmesh-profile-base
+    25 checks, 0 failures (base)
+    $ ./akmesh-profile-base apk --help
+    Usage: apk update | add PKG... | del PKG... | upgrade | info ...
+
+Damit ist der Beweis am Ziel erbracht: ptrace, Register (x8 als Nummer, x0-x5 als
+Argumente), Syscall-Tafel und der Verteiler laufen auf arm64. Die
+qemu-Einschraenkung von unten gilt nur noch fuer den Bequemlichkeitslauf hier.
+
 ## tracedeps auf arm64 (09.12.2026)
 
 Die Arch-Trennung: tracedeps_linux.go haelt die gemeinsame Schleife (Linux und
@@ -10486,6 +10524,12 @@ Wirkung am Binary:
 | base linux | 22323324 | 22323324 | 0 (ip war ueber privileged schon drin) |
 
 `./scripts/test-tiers.sh .` meldet danach `119 checks, 0 failures`.
+
+Die absoluten Zahlen schwanken um wenige Kilobyte je Bau, weil Go die
+VCS-Angabe einbettet und der Baum waehrend der Zwischenbauten nicht committet
+war (21.061.756, 21.065.852 und 21.074.044 fuer dieselbe Quelle gemessen). Der
+Unterschied durch `ip` bleibt bei gut 0,59 MB; fuer Verbraucher zaehlt die Zahl
+aus dem Release-Bau.
 
 ## Befehlsnamen als Symlinks im Paket (09.12.2026, acmesh-ea6a)
 

@@ -10387,6 +10387,52 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Vier Pakete im apk-Repo (09.12.2026, acmesh-c28s)
+
+Release v0.3.0 ist veroeffentlicht und das apk-Repo darauf umgestellt. Der Index
+von `https://gurucoyote.github.io/akmesh-apk/linux` traegt jetzt:
+
+    akmesh-0.3.0-r0          (das ist base)
+    akmesh-full-0.3.0-r0
+    akmesh-harness-0.3.0-r0
+    akmesh-tools-0.3.0-r0
+    kuhl, narwal, remu, suntoad wie bisher
+
+core, net, remote, docs und db sind aus Baum und Index verschwunden; die alten
+Dateien `akmesh-0.2.0-r0` und `akmesh-0.2.2-r0` bleiben als Historie liegen.
+
+Echte Installation gegen Pages, in einen leeren Baum:
+
+    $ ./akmesh apk -p /tmp/live -X https://gurucoyote.github.io/akmesh-apk/linux add akmesh-tools akmesh-harness
+    (1/2) Installing akmesh-tools (0.3.0-r0)
+    (2/2) Installing akmesh-harness (0.3.0-r0)
+    OK: 66.7 MiB in 2 packages
+    $ /tmp/live/usr/bin/akmesh-tools sqlite3 :memory: "select 6*7;"
+    42
+    $ /tmp/live/usr/bin/akmesh-harness rg -c "root" /etc/passwd
+    2
+    $ /tmp/live/usr/bin/akmesh-harness apk --help
+    Failed to run command: command is not present in akmesh: apk
+
+    $ ./akmesh apk -p /tmp/live ... add akmesh
+    OK: 42.6 MiB in 1 package
+    $ /tmp/live/usr/bin/akmesh apk --help
+    Usage: apk update | add PKG... | del PKG... | upgrade | info [PKG...] | ...
+    $ /tmp/live/usr/bin/akmesh ssh --help
+    usage: ssh [options] [user@]host[:port] [command...]
+    $ /tmp/live/usr/bin/akmesh init --help
+    usage: init [-c INITTAB] [command...]
+
+Damit sind die Groessen im Paket: akmesh 22323324 (base), akmesh-harness
+20467836, akmesh-tools 14450812, alle 0.3.0-r0.
+
+Eine Falle beim Aufraeumen: `apkbuild index` liest einen vorhandenen Index neben
+dem Ziel und erweitert ihn, statt ihn neu zu bauen (internal/apkbuild/cli.go,
+"extend a repository instead of wiping it"). Ein geloeschtes Paket bleibt damit
+im Index stehen und zeigt auf eine Datei, die es nicht mehr gibt. Behoben in
+scripts/merge-site.sh des apk-Repos: der alte Index wird vor dem Bau geloescht.
+Der Zustand nach dem Fix ist der oben gepruefte.
+
 ## Paketplan veroeffentlicht als v0.3.0 (09.12.2026, acmesh-c28s)
 
 Der Schnitt ist umgesetzt: release.yaml baut harness, base, tools und full je

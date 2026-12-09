@@ -453,3 +453,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 09.12.2026 acmesh-c28s: distro um fetch erweitert (curl, wget, ping, netcat, netstat), 22003836 B; sidecar und distro teilen 71 von 72 bzw. 131 Namen, nur certinfo ist sidecar-eigen
 09.12.2026 acmesh-c28s: crypto-Gruppe geklaert, keys sind certinfo, mkcert, verify; distro mit keys 22126716 B, die drei kosten zusammen 122880 B (123 KB)
 09.12.2026 acmesh-c28s: Paketplan festgehalten (docs/design/pakete.md), vier Schnitte statt sechs: harness 20467836, base 22323324, tools 14450812, full 28536956; sshd von privileged nach remote, keys im harness
+09.12.2026 acmesh-c28s: Nachlauf bestaetigt base 22323324 B (137 Namen), harness 20467836 B (105), tools 14450812 B (15, also 14 Konverter und sqlite3)

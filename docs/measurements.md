@@ -10392,12 +10392,15 @@ die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 Der Plan steht in `docs/design/pakete.md`. Drei Kandidaten neu gebaut, dazu sshd
 aus privileged nach remote verschoben und keys in harness aufgenommen:
 
-| Profil | Capabilities | Bytes | Groesse |
-|---|---|---|---|
-| harness | files shell inspect fetch keys | 20467836 | 20,5 MB |
-| base | files shell inspect fetch keys install accounts privileged remote daemons | 22323324 | 22,3 MB |
-| tools | docs db | 14450812 | 14,5 MB |
-| full | alles | 28536956 | 28,5 MB |
+| Profil | Capabilities | Namen laut Bau | Bytes | Groesse |
+|---|---|---|---|---|
+| harness | files shell inspect fetch keys | 105 | 20467836 | 20,5 MB |
+| base | files shell inspect fetch keys install accounts privileged remote daemons | 137 | 22323324 | 22,3 MB |
+| tools | docs db | 15 | 14450812 | 14,5 MB |
+| full | alles | - | 28536956 | 28,5 MB |
+
+tools traegt 15 Namen: die 14 Konverter und sqlite3. Das ist die Gegenprobe, dass
+docs und db vollstaendig in einem Binary aufgehen.
 
 Alte Pakete: core 15966332, net 18923644, remote 21205116, docs 10420348,
 db 7807100. Summe heute 102859496 Bytes in sechs Dateien, nach dem Schnitt

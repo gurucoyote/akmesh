@@ -1,0 +1,8 @@
+# Everything, including the script runtime. This profile exists only as the
+# measuring stick for docs/design/sidecar.md (acmesh-c28s): "all-inclusive"
+# means this binary, and any sidecar stage that stays close to it is not worth
+# its own artifact.
+#
+# No keep and no exclude on purpose: without a directive every command in
+# scripts/cmds.txt is built, kuhl and kpm included. The default profile "full"
+# differs by one line - it excludes the scripts group (full.txt, acmesh-duda).

@@ -1,0 +1,21 @@
+# The container sidecar: a JavaScript runtime plus the tools an agent needs to
+# look around, read, check and reach into a container it does not own.
+#
+# Base is scripts/profiles/kuhl.txt (runtime, package manager, the working
+# tools). This profile adds what that one leaves out on purpose - rg, jq,
+# archives, binary readers, process control - and nothing that installs,
+# serves, logs in or parses foreign document formats. The reasoning, the
+# contents per stage and the point where this becomes "everything" are in
+# docs/design/sidecar.md (acmesh-c28s).
+#
+# Linux only: it is meant for --pid=/--net=container:<app>. The two kernel
+# readers (ip, netstat) build for Linux alone anyway.
+keep kuhl kpm
+keep sh echo pwd true false env printenv which
+keep cat ls rm mkdir mv cp chmod touch tee cmp
+keep stat file df du free uname hostname date sleep
+keep ps kill killall pgrep pkill timeout tracedeps
+keep grep rg head tail wc sort tr cut sed awk diff patch
+keep sha256sum base64 find xargs nl
+keep jq
+keep tar gzip unzip od hexdump strings

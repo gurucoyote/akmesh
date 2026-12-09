@@ -10305,6 +10305,41 @@ absichtlich nicht enthaelt; die stderr-Zeilen aus fehlenden Fixtures (apk,
 guard, rep) sind dieselbe Ursache und keine Fehler.
 
 
+## Sidecar-Profile gebaut und gemessen (09.12.2026, acmesh-c28s)
+
+Drei Profile in `scripts/profiles/`, gebaut mit `./scripts/build-bb.sh linux <name>`,
+Groessen aus der report-Zeile:
+
+    kuhl            29098108 Bytes  (27,8 MiB)
+    sidecar-1       32157820 Bytes  (30,7 MiB)
+    sidecar-2       35663996 Bytes  (34,0 MiB)
+    sidecar-all     43769980 Bytes  (41,7 MiB)   <- alles inklusive Runtime
+
+Inhalt von sidecar-1 (Basis scripts/profiles/kuhl.txt plus): rg, jq, tee, cmp,
+printenv, which, date, sleep, killall, pgrep, pkill, tar, gzip, unzip, od,
+hexdump, strings. sidecar-2 zusaetzlich: curl, wget, netcat, ping, certinfo, ip,
+netstat.
+
+Probe an sidecar-2 (jedes Kommando einmal mit einem unbekannten Schalter
+aufgerufen, "not present" gilt als fehlend):
+
+    vorhanden: rg jq kuhl kpm sh sed awk tracedeps curl netcat ping certinfo
+               netstat ip od strings tar unzip pgrep
+    verweigert (richtig): apk sshd md2pdf pdf2md mount passwd docx2md
+    $ ./akmesh-profile-sidecar-2 jq -n '{a:1}'      -> { "a": 1 }
+    $ ./akmesh-profile-sidecar-2 kuhl -e 'console.log(1+1)'  -> 2
+    $ ./akmesh-profile-sidecar-2 netstat -tln       -> LISTEN-Zeilen, u.a.
+                                                       10.255.255.254:53
+
+Abstand zur All-inclusive-Zeile: sidecar-1 26,5 Prozent, sidecar-2 18,5
+Prozent, kuhl 33,5 Prozent. Der frueher notierte All-Wert 34472163 ist
+veraltet (06.12.), heute sind es 43769980 Bytes.
+
+Bauhinweis: alle drei Profile liegen ueber der harten Grenze von 30000000
+Bytes, der Bau meldet das als Zeile `size: ... over the hard limit
+(acmesh-94e.15)`, bricht aber nicht ab. Fuer sidecar ist die Grenze bewusst
+nicht massgeblich (Entscheidung Martin, 09.12.2026).
+
 ## tes32.exe läuft auf Windows (09.12.2026, acmesh-eqng)
 
 Der Startnachweis, der gestern fehlte. Die WSL-Interop war ausgefallen - die

@@ -1,0 +1,20 @@
+# The container sidecar with the network view: sidecar-1 plus the tools that
+# answer "which port is open, who listens, is the certificate the one I expect".
+#
+# For a sidecar sharing the app's network namespace this is the whole point of
+# a second look: netstat and ip read the kernel tables, netcat proves a port
+# answers, certinfo reads the TLS certificate the app serves, curl and wget
+# fetch what the app fetches. No ssh, no sshd, no apk: a sidecar observes, it
+# does not log in or install. See docs/design/sidecar.md (acmesh-c28s).
+keep kuhl kpm
+keep sh echo pwd true false env printenv which
+keep cat ls rm mkdir mv cp chmod touch tee cmp
+keep stat file df du free uname hostname date sleep
+keep ps kill killall pgrep pkill timeout tracedeps
+keep grep rg head tail wc sort tr cut sed awk diff patch
+keep sha256sum base64 find xargs nl
+keep jq
+keep tar gzip unzip od hexdump strings
+
+# Network
+keep curl wget netcat ping certinfo ip netstat

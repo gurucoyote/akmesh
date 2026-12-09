@@ -44,40 +44,42 @@ Es fehlen für den Beiwagen: `rg`, `jq`, `tar`, `gzip`, `unzip`, `od`,
 ## Der Plan: eine Messleiter statt einer Meinung
 
 Jede Stufe ist ein eigenes Profil, gebaut mit `./scripts/build-bb.sh linux <name>`,
-Größe aus der `report:`-Zeile, Dauer je Bau rund drei Minuten. Die Stufen sind
-so geschnitten, dass jede einzeln beantwortet, was sie kostet.
+Größe aus der `report:`-Zeile. Gemessen am 09.12.2026:
 
-| Stufe | Inhalt | Frage, die sie beantwortet |
-|---|---|---|
-| `sidecar-1` | kuhl + rg + jq + Text- und Archivwerkzeuge | Was kostet das Nachsehen und Lesen? |
-| `sidecar-2` | + Netz (curl, wget, netcat, ping, ip, netstat, certinfo) | Was kostet der Blick auf Ports und TLS? |
-| `sidecar-3` | + sqlite3 + gosh | Was kostet Daten und zweite Skriptsprache? |
-| `sidecar-4` | + Fremdformate (any2md, pdf2md, docx2md, md2pdf ...) | Ab hier wird es all-inclusive |
-| `all` | alles inklusive Runtime | Der Vergleichspunkt |
+| Stufe | Inhalt | Bytes | gepackt |
+|---|---|---|---|
+| `kuhl` | der Ausgangspunkt (Runtime plus Grundwerkzeuge) | 29.098.108 | 27,8 MiB |
+| `sidecar-1` | + rg, jq, Archive, Binärleser, Prozesskontrolle | 32.157.820 | 30,7 MiB |
+| `sidecar-2` | + Netz (curl, wget, netcat, ping, certinfo, ip, netstat) | 35.663.996 | 34,0 MiB |
+| `sidecar-all` | alles inklusive Runtime (der Vergleichspunkt) | 43.769.980 | 41,7 MiB |
+
+`sidecar-3` (sqlite3, gosh) und `sidecar-4` (Fremdformate) sind nicht gebaut: die
+Entscheidung war, bis `sidecar-2` zu gehen.
 
 ## Ab wann es all-inclusive ist
 
-Alles inklusive Runtime ist heute 34.472.163 Bytes (gemessen 06.12.2026, in
-`full.txt` festgehalten; `full` allein sind 28.229.756, `kuhl` allein
-29.098.108). Sobald eine Sidecar-Stufe diese 34.472.163 erreicht oder nur noch
-um Rundungsbeträge darunter liegt, ist der Schnitt sinnlos: dann ist das Binary
-"alles" das richtige Artefakt, und ein eigenes Profil wäre eine zweite Wahrheit
-über denselben Inhalt.
+Alles inklusive Runtime ist heute **43.769.980 Bytes** (41,7 MiB) - gemessen am
+09.12.2026 mit `scripts/profiles/sidecar-all.txt`. Der früher notierte Wert
+34.472.163 stammt vom 06.12. und ist veraltet; die Fremdformat-Konverter sind
+seither um rund 9 MB gewachsen.
+
+Abstand zur All-inclusive-Zeile:
+
+| Stufe | Abstand | in Prozent |
+|---|---|---|
+| `kuhl` | 14.671.872 | 33,5 % |
+| `sidecar-1` | 11.612.160 | 26,5 % |
+| `sidecar-2` | 8.105.984 | 18,5 % |
 
 Die Regel, die ich vorschlage: **eine Stufe, die weniger als 5 Prozent unter
-"alles" liegt, wird nicht ausgeliefert** - sie wird zur Zeile "nimm `full` mit
-`kuhl`" im README. Das sind hier alles unter rund 1,7 MB Abstand.
+"alles" liegt, wird nicht ausgeliefert** - sie wird zur Zeile "nimm `sidecar-all`"
+im README, weil ein zweites Artefakt über fast denselben Inhalt eine zweite
+Wahrheit wäre. 5 Prozent sind hier 2.188.499 Bytes. Keine der drei Stufen liegt
+darunter; jeder Schnitt trägt seinen eigenen Namen zu Recht.
 
-## Voraussicht nach den bisherigen Zahlen
-
-- Fremdformate sind der schwere Block: `docs` allein kostet 10.420.348 Bytes
-  über dem Kern, `net` 18.923.644 und `remote` 21.205.116.
-- `kuhl` (29,1) plus Netz (rund 4) plus Daten (rund 3) landet bei etwa 36 MB,
-  also **über** "alles" (34,5). Damit ist `sidecar-3` schon der Punkt, an dem
-  all-inclusive billiger ist.
-- Die spannende Frage ist deshalb nur noch `sidecar-1`: bleibt sie deutlich
-  unter 30 MB, ist sie der eigentliche Beiwagen und die Netz- und Datenstufen
-  gehören in ein eigenes Paket (`akmesh-sidecar-net`, `-db`), das man dazulegt.
+Erwartung für die nächsten Stufen, noch nicht gemessen: `sidecar-3` (sqlite3,
+gosh) landet bei rund 40 bis 41 MB und damit schon im 5-Prozent-Band;
+`sidecar-4` (Fremdformate) ist praktisch `sidecar-all` und wird nicht gebaut.
 
 ## Offene Entscheidungen
 
@@ -85,6 +87,8 @@ Die Regel, die ich vorschlage: **eine Stufe, die weniger als 5 Prozent unter
    Index kann beides, das Profil ist die Voraussetzung.
 2. Gehören `apk` und `sshd` hinein? Ein Beiwagen soll nichts installieren und
    nichts anbieten - meine Empfehlung: nein.
-3. Fehlende Werkzeuge, die kein Profil nachliefert und die wir bauen müssten:
-   YAML (`yq`-Entsprechung), `zstd`, `xz`, `ss`, `lsof`, `socat`, `envsubst`,
-   `tree`. Jedes davon ist ein eigenes Ticket, keines blockiert den Beiwagen.
+3. Fehlende Werkzeuge, die kein Profil nachliefert und die wir bauen müssten -
+   als Tickets angelegt: `yq` (acmesh-a5yw), `zstd` (acmesh-bwx1), `xz`
+   (acmesh-a2d7), `ss` (acmesh-3kr2), `lsof` (acmesh-e9r8), `socat`
+   (acmesh-93m4), `envsubst` (acmesh-7dm9), `tree` (acmesh-dd6t). Keines davon
+   blockiert den Beiwagen.

@@ -450,3 +450,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 09.12.2026 acmesh-c28s: harness-remote gemessen, 20562044 B gegen harness 19804284 B, ssh/scp/sshd/httpd/netcat/sendmail kosten zusammen 757760 B (0,76 MB)
 09.12.2026 acmesh-c28s: netcat unter fetch gezogen (Diagnose statt Login), harness/net nun 20303996 B, distro-Schnitt 19591292 B mit apk und Daemons gebaut; sshd haengt unter privileged und kommt damit in distro mit, gosh unter shell
 09.12.2026 acmesh-c28s: Nachlauf bestaetigt harness und net mit je 20303996 B und 102 Namen laut Bau (die Namensliste im Binary druckt eine Zeile mehr, ungeklaert)
+09.12.2026 acmesh-c28s: distro um fetch erweitert (curl, wget, ping, netcat, netstat), 22003836 B; sidecar und distro teilen 71 von 72 bzw. 131 Namen, nur certinfo ist sidecar-eigen

@@ -10387,6 +10387,28 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Wie nah sind sich distro und sidecar (09.12.2026, acmesh-c28s)
+
+Verglichen ueber die Namenslisten, die die gebauten Binaries bei einem
+unbekannten Aufruf selbst drucken:
+
+| | Namen | davon gemeinsam | Bytes |
+|---|---|---|---|
+| sidecar-base | 72 | 71 | 20795516 (20,8 MB) |
+| distro (mit fetch) | 131 | 71 | 22003836 (22,0 MB) |
+
+sidecar enthaelt also 71 der 131 Namen von distro; der einzige Name, den nur
+sidecar hat, ist **certinfo** (Capability keys). Die 60 Namen, die nur distro
+hat, sind: accounts (passwd, adduser, addgroup, del*), privileged (mount,
+umount, mknod, losetup, blkid, setsid, dhclient, sshd), Daemons (init, crond,
+syslogd, logger, logread, getty, login), die apk-Werkzeuge selbst (apkbuild,
+apkguard, apkreport), gosh, und kleinere Dateiwerkzeuge (chown, cpio, dd,
+readlink, realpath, truncate, split, seq, yes, tac, time, clear, more,
+basename, dirname, md5sum, sha1sum, sha512sum, shasum, sum, uniq ...).
+
+distro ohne fetch war 19591292 Bytes; mit fetch sind es 22003836, also
+**2412544 Bytes (2,4 MB) teurer** - das ist der TLS-Anteil von curl und wget.
+
 ## Drei Grundpakete: harness, sidecar, full (09.12.2026, acmesh-c28s)
 
 Gebaut mit `./scripts/build-bb.sh linux <profil>`, alle statisch verlinkt und

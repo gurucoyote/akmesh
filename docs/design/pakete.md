@@ -67,6 +67,29 @@ uebernimmt den vollen Bau. Wer `apk add akmesh` schreibt, bekommt damit ein
 System statt des grossen Gemischtwarenladens - das ist die Absicht, aber es ist
 eine Aenderung, die in die Release-Notes gehoert.
 
+## harness plus tools: oeffnet das eine Tuer?
+
+Nein. tools traegt nach der Namensliste des gebauten Binaries 16 Namen: die 14
+Konverter, sqlite3 und strace (strace kommt in jedem Bau mit, auch im harness).
+Es fehlt darin alles, was das harness bewusst zumacht: kein apk, kein ssh, kein
+sshd, kein init, kein mount, kein passwd, kein narwal, kein kuhl.
+
+Drei Punkte, die man trotzdem wissen sollte:
+
+- Konverter holen nichts aus dem Netz. Im Code der Konverter gibt es kein
+  `http.Get` und kein `net.Dial`; was geladen wird, kommt aus Dateien.
+- sqlite3 kann keine Programme starten. Es gibt `.read FILE` und `.import FILE
+  TABLE`, beides liest Dateien; ein `.shell` oder `os/exec` gibt es nicht.
+- Was tools wirklich hinzufuegt, ist das Parsen fremder Formate - die groesste
+  Angriffsflaeche im ganzen Satz (docx, pdf, epub, rtf). In einem Sandkasten mit
+  AKMESH_POLICY sind die Pfade beschraenkt, die Rechenzeit nicht.
+
+Zwei praktische Folgen: harness plus tools sind 34818648 Bytes (34,8 MB) und
+damit teurer als full mit 28536956 Bytes (28,5 MB) - wer Konverter im Sandkasten
+will, nimmt full. Und: es sind zwei Programme, also zwei Einstiegspunkte. Beide
+rufen `policy.Enter()` auf, damit gilt AKMESH_POLICY fuer beide gleich; wer aber
+nur eines davon mit gesetzter Variable startet, hat das andere ungebunden.
+
 ## Offen
 
 - `ip` steckt in privileged und fehlt deshalb im harness, obwohl Lesen Diagnose

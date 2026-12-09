@@ -454,3 +454,4 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 09.12.2026 acmesh-c28s: crypto-Gruppe geklaert, keys sind certinfo, mkcert, verify; distro mit keys 22126716 B, die drei kosten zusammen 122880 B (123 KB)
 09.12.2026 acmesh-c28s: Paketplan festgehalten (docs/design/pakete.md), vier Schnitte statt sechs: harness 20467836, base 22323324, tools 14450812, full 28536956; sshd von privileged nach remote, keys im harness
 09.12.2026 acmesh-c28s: Nachlauf bestaetigt base 22323324 B (137 Namen), harness 20467836 B (105), tools 14450812 B (15, also 14 Konverter und sqlite3)
+09.12.2026 acmesh-c28s: Frage harness plus tools beantwortet, capabilities bleiben gleich (16 Namen, kein apk/ssh/Daemon, Konverter ohne Netz, sqlite3 ohne exec), aber 34,8 MB gegen 28,5 MB full

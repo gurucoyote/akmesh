@@ -29,10 +29,11 @@ Warum genau diese vier und nicht weniger:
   Datei daneben, gilt nur, solange es ein Binary gibt, das nicht kann.
 - tools ist ein eigenes Versprechen (fremde Daten), kein Rest. Es traegt
   bewusst keine Shell und kein ls: es liegt neben base oder harness.
-- full bleibt, weil es zwei Faelle gibt, in denen es billiger ist als die
-  Summe: wer Konverter **und** eine Shell will, zahlt mit base plus tools
-  36774136 Bytes (36,8 MB) und mit full 28536956 Bytes (28,5 MB). Zwei
-  Go-Binaries teilen keinen Code; jede Teilung kostet Platz.
+- full bleibt als ein einziges Binary fuer Rechner, die alles koennen sollen,
+  Konverter eingeschlossen: mit base plus tools waeren das 36774136 Bytes
+  (36,8 MB), mit full 28536956 Bytes (28,5 MB). Zwei Go-Binaries teilen keinen
+  Code; jede Teilung kostet Platz. Fuer einen Sandkasten ist full aber die
+  falsche Wahl, weil es apk, sshd, init, passwd und mount mitbringt.
 
 ## Was wegfaellt
 
@@ -84,11 +85,22 @@ Drei Punkte, die man trotzdem wissen sollte:
   Angriffsflaeche im ganzen Satz (docx, pdf, epub, rtf). In einem Sandkasten mit
   AKMESH_POLICY sind die Pfade beschraenkt, die Rechenzeit nicht.
 
-Zwei praktische Folgen: harness plus tools sind 34918648 Bytes (34,9 MB) und
-damit teurer als full mit 28536956 Bytes (28,5 MB) - wer Konverter im Sandkasten
-will, nimmt full. Und: es sind zwei Programme, also zwei Einstiegspunkte. Beide
-rufen `policy.Enter()` auf, damit gilt AKMESH_POLICY fuer beide gleich; wer aber
-nur eines davon mit gesetzter Variable startet, hat das andere ungebunden.
+full ist fuer diesen Fall **keine** Antwort: es enthaelt apk, ssh, sshd, init,
+crond, passwd und mount, also genau das, was ein Sandkasten nicht koennen soll
+(am gebauten Binary geprueft). Wer Konverter im Sandkasten braucht, schreibt
+stattdessen eine Zeile und baut sich den Schnitt selbst:
+
+    keep-cap files shell inspect fetch keys docs db
+
+Das ist `scripts/profiles/harness-tools.txt` und misst **26685564 Bytes (26,7 MB)
+mit 120 Namen** - kleiner als full (28,5 MB), kleiner als die zwei Binaries
+zusammen (34,9 MB) und ohne jede Systemtuer. Als eigenes Download-Paket ist es
+trotzdem nicht gedacht: ein Profil mehr in der Release-Matrix ist ein Paket mehr,
+das getestet, signiert und im Index gepflegt werden muss (acmesh-c28s).
+
+Und: es sind zwei Programme, also zwei Einstiegspunkte. Beide rufen
+`policy.Enter()` auf, damit gilt AKMESH_POLICY fuer beide gleich; wer aber nur
+eines davon mit gesetzter Variable startet, hat das andere ungebunden.
 
 ## Offen
 

@@ -10417,6 +10417,14 @@ Am gebauten Binary geprueft:
 base plus tools waeren 36774136 Bytes und damit teurer als full mit 28536956
 Bytes - der Grund, full zu behalten.
 
+Gegenprobe fuer den Sandkasten mit Konvertern: `harness-tools` (keep-cap files
+shell inspect fetch keys docs db) misst 26685564 Bytes (26,7 MB) mit 120 Namen.
+Das ist kleiner als full (28,5 MB) und kleiner als harness plus tools als zwei
+Binaries (34918648 Bytes, 34,9 MB), und es enthaelt kein apk, kein ssh, kein
+sshd, kein init. full selbst traegt apk, ssh, sshd, init, crond, passwd, mount
+und narwal - am gebauten Binary geprueft - und ist deshalb fuer einen Sandkasten
+die falsche Wahl.
+
 ## Die Crypto-Gruppe (09.12.2026, acmesh-c28s)
 
 `keys` traegt genau drei Namen: `certinfo`, `mkcert`, `verify`

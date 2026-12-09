@@ -1,0 +1,4 @@
+# harness-tools: the sandbox with the parsers, as one binary instead of two.
+# Built to measure what the combination costs (acmesh-c28s); it is not a
+# download, because whoever wants it can write this four-word line himself.
+keep-cap files shell inspect fetch keys docs db

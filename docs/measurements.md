@@ -10387,6 +10387,41 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## strace in akmesh: was es ist, was es nicht ist (09.12.2026)
+
+Das `strace` in akmesh ist u-roots `cmds/core/strace` (67 Zeilen) ueber
+`pkg/strace` (rund 3.100 Zeilen). Es startet ein Programm, traced es mit
+`PTRACE_SYSCALL` und druckt Ein- und Austritt jedes Systemaufrufs, mit Thread-Kennung
+und Dauer. Argumente liest es aus dem Speicher des Tracee, deshalb erscheinen
+Strings und Strukturen lesbar (sockaddr als IP:Port, iovec, msghdr, uname).
+Kinder folgen automatisch: `PTRACE_O_TRACEFORK|TRACEVFORK|TRACECLONE|TRACEEXEC`.
+
+    $ ./akmesh strace cat /etc/hostname
+    [pid 1263651] E open(0x7fffd244af24 /etc/hostname, O_RDONLY|0x8000, ----------)
+    [pid 1263651] X open(0x7fffd244af24 /etc/hostname, O_RDONLY|0x8000, ----------) = 0x3 (330.611µs)
+
+Flags: nur `-o DATEI`. Alles andere wird abgelehnt, nicht still ignoriert:
+
+    $ ./akmesh strace -e trace=openat cat /etc/hostname
+    flag provided but not defined: -e
+    Usage of strace:
+      -o string
+
+Was gegen das bekannte strace (6.9 im Referenzcontainer, 74 Optionszeilen) fehlt:
+- `-e` Filter, damit ist die Ausgabe der ganze Strom (ein Go-Programm erzeugt
+  Tausende Zeilen beim Start)
+- `-p PID`, `-c` Zusammenfassung, `-t`/`-tt` Zeitstempel, `-s` Strgroesse,
+  `-y` Pfade neben Deskriptoren, `-k` Stacks, `-E VAR=VAL`, `-u USER`
+- einzeiliges Format: akmesh druckt E und X getrennt, mit Adressen in Hex;
+  strace druckt `name(args) = ret` in einer Zeile
+- die Schlusszeile `+++ exited with 0 +++`
+- der Exit-Code des Programms geht verloren: `./akmesh strace false` endet mit 0,
+  `./akmesh strace sh -c 'exit 7'` ebenfalls mit 0
+
+Aufruf und Erkennung stimmen also (`strace PROGRAM args`, unbekannte Flags = Exit 2),
+das Format und alles Geskriptete nicht. Fuer den Blick eines Menschen brauchbar,
+als Ersatz fuer strace in Werkzeugketten nicht.
+
 ## Capabilities nachgezogen (09.12.2026, acmesh-1jix, acmesh-28we)
 
 `ip` liegt jetzt unter inspect (Lesen von Adresse und Route ist Diagnose wie `ss`),

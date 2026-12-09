@@ -120,10 +120,10 @@ harness_checks() {
 	expect_present "$1" ls cat cp mv rm mkdir grep rg sed awk find tar gzip jq yq \
 		tree ss zstd wc sh ps df du date kill uname which \
 		curl wget netcat certinfo verify
-	# netstat and strace are Linux only, the Windows build cannot carry them.
+	# netstat, strace and ip are Linux only, the Windows build cannot carry them.
 	case "$1" in
-	*.exe) expect_absent "$1" netstat strace ;;
-	*) expect_present "$1" netstat strace ;;
+	*.exe) expect_absent "$1" netstat strace ip ;;
+	*) expect_present "$1" netstat strace ip ;;
 	esac
 	# Nothing that installs, logs in or listens, changes accounts or mounts,
 	# parses foreign formats, runs containers or starts a system.

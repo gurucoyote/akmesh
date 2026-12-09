@@ -201,11 +201,11 @@ func TestTheDownloadCutsHold(t *testing.T) {
 
 	harness := set(CapFiles, CapShell, CapInspect, CapFetch, CapKeys)
 	mustHave("harness", harness, "ls", "cat", "grep", "rg", "sed", "sh", "ps",
-		"find", "tar", "curl", "netcat", "certinfo", "verify", "yq", "ss")
+		"find", "tar", "curl", "netcat", "certinfo", "verify", "yq", "ss", "ip")
 	mustNotHave("harness", harness,
 		"apk", "apkbuild", "apkguard", "apkreport", // install
 		"passwd", "su", "adduser", "deluser", "mkpasswd", // accounts
-		"mount", "mountwin", "sshd", "umount", "mknod", "losetup", "blkid", "ip", "dhclient", // privileged
+		"mount", "mountwin", "sshd", "umount", "mknod", "losetup", "blkid", "dhclient", // privileged
 		"ssh", "scp", "httpd", "sendmail", // remote, once sshd is out of privileged
 		"any2md", "pdf2md", "md2pdf", "docx2md", "sqlite3", // docs, db
 		"narwal", "kuhl", "kpm", // containers, scripts

@@ -56,6 +56,16 @@ DEST=akmesh
 [ "$BIN" = "$DEST" ] || mv "$DIR/$BIN" "$DIR/$DEST"
 cp LICENSE "$DIR/"
 cp README.md "$DIR/"
+# The names this build carries, so a package can also offer them under their own
+# names (acmesh-ea6a). The binary answers; nothing here keeps a second list that
+# could drift. A binary this host cannot start (foreign architecture without
+# qemu, or a Windows build) simply leaves the file out, and the package then has
+# no aliases.
+if [ "$GOOS" != windows ]; then
+	# The list goes to stderr; stdout of that call is empty.
+	"$DIR/$DEST" __akmesh_no_such_name__ 2>&1 >/dev/null | sed -n 's/^ - //p' > "$DIR/commands.txt" || true
+	[ -s "$DIR/commands.txt" ] || rm -f "$DIR/commands.txt"
+fi
 if [ "$GOOS" = linux ]; then
 	cp Dockerfile "$DIR/"
 fi

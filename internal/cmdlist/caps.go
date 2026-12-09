@@ -26,8 +26,8 @@ const (
 	CapFiles      = "files"      // read, write, text
 	CapDB         = "db"         // open and write databases
 	CapShell      = "shell"      // a shell to run other names in
-	CapInspect    = "inspect"    // look at processes, disks, time
-	CapKeys       = "keys"       // create and read certificates and keys
+	CapInspect    = "inspect"    // look at processes, disks, time, addresses, certificates
+	CapKeys       = "keys"       // mint a certificate and its key
 	CapInstall    = "install"    // put foreign code into the system
 	CapAccounts   = "accounts"   // change users, passwords, identity
 	CapPrivileged = "privileged" // devices, mounts, addresses
@@ -125,7 +125,9 @@ var caps = map[string]string{
 	// shell (2).
 	"gosh": CapShell,
 	"sh":   CapShell,
-	// inspect (27).
+	// inspect (30). ip is here because reading the address and route table is
+	// diagnosis, the same as ss; dhclient stays privileged, it changes them
+	// (acmesh-1jix). certinfo and verify read a certificate, nothing else.
 	"date":      CapInspect,
 	"df":        CapInspect,
 	"du":        CapInspect,
@@ -153,10 +155,12 @@ var caps = map[string]string{
 	"uname":     CapInspect,
 	"uptime":    CapInspect,
 	"which":     CapInspect,
-	// keys (3).
-	"certinfo": CapKeys,
-	"mkcert":   CapKeys,
-	"verify":   CapKeys,
+	"certinfo":  CapInspect,
+	"verify":    CapInspect,
+	"ip":        CapInspect,
+	// keys (1). The readers sit under inspect: certinfo and verify open a file
+	// and print, mkcert is the only one that writes (acmesh-28we).
+	"mkcert": CapKeys,
 	// install (4).
 	"apk":       CapInstall,
 	"apkbuild":  CapInstall,
@@ -170,10 +174,9 @@ var caps = map[string]string{
 	"mkpasswd": CapAccounts,
 	"passwd":   CapAccounts,
 	"su":       CapAccounts,
-	// privileged (9).
+	// privileged (8).
 	"blkid":    CapPrivileged,
 	"dhclient": CapPrivileged,
-	"ip":       CapPrivileged,
 	"losetup":  CapPrivileged,
 	"mknod":    CapPrivileged,
 	"mount":    CapPrivileged,

@@ -17,11 +17,17 @@
 #
 # Executability is taken from the file mode when the platform has one; a file
 # named *.exe counts as a program too, because a Windows archive carries no mode.
+#
+# ALIAS=all (5th argument) turns every name of commands.txt into a symlink beside
+# the program, so a package answers under its own command names too (acmesh-ea6a).
+# Only a package whose names cannot shadow a system tool may ask for it - the
+# tools cut (sqlite3 and the converters); a cut that carries ls and cat must not,
+# or installing it would replace the system's own names.
 
 set -eu
 
 NAME=${1:?package name} SRC=${2:?source directory} OUT=${3:?output directory}
-AS=${4:-}
+AS=${4:-} ALIAS=${5:-}
 
 [ -d "$SRC" ] || { echo "tree-from-release: no such directory: $SRC" >&2; exit 1; }
 rm -rf "$OUT"
@@ -40,7 +46,9 @@ for f in "$SRC"/*; do
 	[ -e "$f" ] || continue
 	base=$(basename "$f")
 	case "$base" in
-	SHA256SUMS* | *.sha256 | *.sig | *.asc)
+	SHA256SUMS* | *.sha256 | *.sig | *.asc | commands.txt)
+		# commands.txt is the name list of the release, not documentation;
+		# ALIAS below reads it straight from the archive.
 		continue
 		;;
 	esac
@@ -92,6 +100,20 @@ if [ -n "$AS" ]; then
 	*) mv "$1" "$OUT/usr/bin/$AS" ;;
 	esac
 	echo "tree-from-release: program renamed to $AS"
+fi
+
+# The aliases: one symlink per name the release says it carries. The dispatcher
+# honours argv[0], so "sqlite3" reaches the same program (measured 09.12.2026).
+if [ "$ALIAS" = all ] && [ -n "$AS" ] && [ -s "$SRC/commands.txt" ]; then
+	linked=0
+	while read -r n; do
+		[ -n "$n" ] || continue
+		[ "$n" = "$AS" ] && continue
+		[ -e "$OUT/usr/bin/$n" ] && continue
+		ln -s "$AS" "$OUT/usr/bin/$n"
+		linked=$((linked + 1))
+	done < "$SRC/commands.txt"
+	echo "tree-from-release: $linked command names linked to $AS"
 fi
 
 find "$OUT" -mindepth 1 -maxdepth 3 | sed "s|$OUT|  |"

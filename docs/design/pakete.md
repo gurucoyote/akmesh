@@ -119,11 +119,23 @@ Die alten Pakete akmesh-core, akmesh-net, akmesh-remote, akmesh-docs und
 akmesh-db fallen aus dem Index. Wer sie noch braucht, kann die alte Version
 pinnen; die Schnitte selbst bleiben als Werkbank (`keep-cap`) erhalten.
 
+## Nachgezogen am 09.12.2026
+
+- `ip` sitzt unter inspect, nicht mehr unter privileged: Adresse und Route lesen
+  ist Diagnose wie `ss`; `dhclient` bleibt privileged, weil es sie aendert
+  (acmesh-1jix). Preis im harness: 20467836 auf 21061756 Bytes, also 593920
+  Bytes (0,59 MB) fuer 106 statt 105 Namen.
+- keys ist getrennt: `certinfo` und `verify` oeffnen eine Datei und drucken, sie
+  stehen unter inspect; `mkcert` ist der einzige Schreiber und bleibt unter keys
+  (acmesh-28we).
+- Das tools-Paket bringt seine Befehle unter eigenem Namen mit: `sqlite3`,
+  `pdf2md` und die anderen liegen als Symlinks neben `akmesh-tools`, erzeugt aus
+  `commands.txt`, das der Bau aus dem Binary selbst schreibt. Ein Bau, der das
+  Binary nicht starten kann (fremde Architektur ohne qemu, Windows), laesst die
+  Datei weg und damit die Symlinks (acmesh-ea6a). Nur tools bekommt sie: ein
+  Symlink `ls` auf ein Harness-Binary wuerde das System ueberschreiben.
+
 ## Offen
 
-- `ip` steckt in privileged und fehlt deshalb im harness, obwohl Lesen Diagnose
-  ist (acmesh-1jix).
-- certinfo und verify sind Leser in der Schreib-Gruppe keys; im harness sind sie
-  jetzt dabei, weil keys ganz drin ist - damit ist auch mkcert drin
-  (acmesh-28we).
-- Ein Paket mit Symlinks fehlt (acmesh-ea6a).
+- Ein Paket, das einen einzelnen Befehl in einen *fremden* akmesh-Baum legt, gibt
+  es weiterhin nicht; die Symlinks reisen mit dem Paket, in dem der Befehl lebt.

@@ -10387,6 +10387,49 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Capabilities nachgezogen (09.12.2026, acmesh-1jix, acmesh-28we)
+
+`ip` liegt jetzt unter inspect (Lesen von Adresse und Route ist Diagnose wie `ss`),
+`certinfo` und `verify` auch; `mkcert` bleibt der einzige unter keys.
+
+Wirkung am Binary:
+
+| Baute | vorher | nachher | Delta |
+|---|---|---|---|
+| harness linux | 20467836 (105 Namen) | 21061756 (106 Namen) | 593920 B (0,59 MB) |
+| harness windows | 18404864 | 18404864 | 0 (ip baut nur Linux) |
+| base linux | 22323324 | 22323324 | 0 (ip war ueber privileged schon drin) |
+
+`./scripts/test-tiers.sh .` meldet danach `119 checks, 0 failures`.
+
+## Befehlsnamen als Symlinks im Paket (09.12.2026, acmesh-ea6a)
+
+`package-release.sh` schreibt `commands.txt` in das Archiv: die Liste kommt aus
+dem Binary selbst (Aufruf mit einem unbekannten Namen, Liste auf stderr), damit
+kein zweiter Katalog gepflegt wird. Fuer tools sind das 16 Namen (any2md, docx2md,
+epub2html, epub2md, html2docx, html2epub, html2md, md2docx, md2epub, md2pdf,
+md2txt-l, pdf2html, pdf2md, rtf2md, sqlite3, strace).
+
+`tree-from-release.sh ... akmesh-tools all` legt daraus Symlinks neben das
+Programm; nur das tools-Paket fragt danach an (der Workflow im apk-Repo setzt
+`aliasall=all` fuer akmesh-tools), weil ein Symlink `ls` auf ein Harness-Binary
+das System ueberschreiben wuerde.
+
+Gemessen am gebauten Paket:
+
+    $ ./scripts/make-apk.sh akmesh-tools 0.3.1 x86_64 - /tmp/apkout --tree /tmp/stage
+    /tmp/apkout/akmesh-tools-0.3.1-r0.apk (6402894 bytes, 14467203 installed)
+    $ tar tzvf ... | grep -c '^l'
+    16
+
+Und installiert in einen leeren Baum:
+
+    $ ./akmesh apk -p /tmp/live2 -X /tmp/repo --allow-untrusted add akmesh-tools
+    (1/1) Installing akmesh-tools (0.3.1-r0)
+    OK: 27.6 MiB in 1 package
+    $ /tmp/live2/usr/bin/sqlite3 :memory: "select 6*7;"
+    42
+
 ## Vier Pakete im apk-Repo (09.12.2026, acmesh-c28s)
 
 Release v0.3.0 ist veroeffentlicht und das apk-Repo darauf umgestellt. Der Index

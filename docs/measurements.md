@@ -10305,6 +10305,52 @@ absichtlich nicht enthaelt; die stderr-Zeilen aus fehlenden Fixtures (apk,
 guard, rep) sind dieselbe Ursache und keine Fehler.
 
 
+## Fuenf fehlende Werkzeuge nachgeliefert (09.12.2026, acmesh-dd6t, -7dm9, -bwx1, -a5yw, -3kr2)
+
+tree, envsubst, zstd, yq und ss liegen jetzt im Binary. Groesse des vollen
+Linux-Baus vorher/nachher: 28229756 -> 28536956 Bytes, also **+307200 Bytes
+(300,0 KB)** fuer alle fuenf zusammen, statisch verlinkt, gestrippt.
+
+Entscheidung zu yq (die Frage war, ob es eine Go-Fassung gibt): mikefarah/yq ist
+zwar in Go geschrieben, seine Abfrage-Maschine liegt aber in internen Paketen
+und ist nicht importierbar. Deshalb ist yq hier kein nachgebauter Dialekt,
+sondern gojq (schon im Modul, weil jq darauf laeuft) plus gopkg.in/yaml.v3:
+YAML rein, jq-Filter, YAML oder JSON raus. Ein Agent, der jq kennt, muss nichts
+lernen; die Filter sind jq, nicht mikefarah-Dialekt.
+
+Proben am gebauten Binary:
+
+    $ ./akmesh tree -L 1 scripts/profiles
+    profiles
+    |-- core.txt
+    |-- db.txt
+    ...
+    $ printf 'a=$HOST b=${PORT} c=$NOPE\n' | HOST=db PORT=5432 ./akmesh envsubst
+    a=db b=5432 c=
+    $ ./akmesh yq '.services.web.image' /tmp/c.yaml
+    nginx:1.27
+    $ ./akmesh yq -o json '.' /tmp/c.yaml
+    {"services":{"web":{"image":"nginx:1.27"}}}
+    $ ./akmesh zstd /tmp/z.txt && ./akmesh zstd -d -c /tmp/z.txt.zst
+    /tmp/z.txt -> /tmp/z.txt.zst
+    hallo
+    $ ./akmesh ss -tln | head -2
+    Netid State  Recv-Q Send-Q Local Address:Port   Peer Address:Port   Process
+    tcp   LISTEN      0      0 0.0.0.0:22             0.0.0.0:0
+
+Tests: `go test ./internal/tools/ ./internal/cmdlist/` gruen (elf neue Faelle:
+Substitution mit und ohne Namensauswahl, Variablenliste, yq-Pfad, -o json,
+schlechter Filter mit Exit 2, -e mit leerem Ergebnis, tree-Ausgabe und -L,
+zstd-Rundlauf, zstd -k, ss-Adresszerlegung). `scripts/help-audit.sh --check
+./akmesh` gruen: jede der fuenf neuen Antworten auf --help ist eine Usage-Zeile
+mit Exit 0.
+
+Eigenheiten, die absichtlich so sind: tree druckt ASCII statt Kastenzeichnung
+(--charset utf-8 fuer die Originalglyphen, weil die Ausgabe oft durch einen
+Screenreader oder in ein Log geht); zstd loescht die Quelle wie das Original,
+ausser bei -k oder -c; ss liest /proc/net (kein netlink), ohne -l zeigt es
+verbundene Sockets wie iproute2.
+
 ## Sidecar-Profile gebaut und gemessen (09.12.2026, acmesh-c28s)
 
 Drei Profile in `scripts/profiles/`, gebaut mit `./scripts/build-bb.sh linux <name>`,

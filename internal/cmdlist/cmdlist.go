@@ -142,6 +142,10 @@ var groups = map[string]string{
 	"unzip":     Files,
 	"wc":        Files,
 	"xargs":     Files,
+	"tree":      Files,
+	"envsubst":  Files,
+	"zstd":      Files,
+	"yq":        Files,
 	"yes":       Files,
 
 	// System.
@@ -189,6 +193,7 @@ var groups = map[string]string{
 	"policy":    System,
 	"printenv":  System,
 	"ps":        System,
+	"ss":        System,
 	"pwd":       System,
 	"sleep":     System,
 	"sync":      System,

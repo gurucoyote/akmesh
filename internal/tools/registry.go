@@ -95,6 +95,11 @@ var Commands = map[string]Func{
 	"unzip":     runUnzip,
 	"wc":        runWc,
 	"xargs":     runXargs,
+	"tree":      runTree,
+	"envsubst":  runEnvsubst,
+	"zstd":      runZstd,
+	"yq":        runYq,
+	"ss":        runSS,
 }
 
 // policyOnce makes sure the policy is applied exactly once per process, before

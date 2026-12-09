@@ -115,10 +115,14 @@ var caps = map[string]string{
 	"wc":        CapFiles,
 	"xargs":     CapFiles,
 	"yes":       CapFiles,
+	"tree":      CapFiles,
+	"envsubst":  CapFiles,
+	"zstd":      CapFiles,
+	"yq":        CapFiles,
 	// shell (2).
 	"gosh": CapShell,
 	"sh":   CapShell,
-	// inspect (26).
+	// inspect (27).
 	"date":      CapInspect,
 	"df":        CapInspect,
 	"du":        CapInspect,
@@ -135,6 +139,7 @@ var caps = map[string]string{
 	"policy":    CapInspect,
 	"printenv":  CapInspect,
 	"ps":        CapInspect,
+	"ss":        CapInspect,
 	"pwd":       CapInspect,
 	"sleep":     CapInspect,
 	"sync":      CapInspect,

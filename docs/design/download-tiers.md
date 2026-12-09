@@ -1,5 +1,10 @@
 # Downloads nach Fähigkeit, nicht nach Größe
 
+Stand 09.12.2026: Der Paketschnitt ist entschieden, vier Pakete, siehe
+`docs/design/pakete.md` (acmesh-c28s). Dieses Dokument bleibt die Begründung des
+Mechanismus - Capabilities, `keep-cap`, ein Befehl mit genau einer Klasse - und
+die alten sechs Profile sind darin nur noch Geschichte.
+
 Stand 06.12.2026, Plan. Bisher gibt es einen Download: das volle Binary mit
 152 Befehlen. Die Messung (docs/measurements.md, Abschnitt "Download-Profile")
 zeigt, dass die Größe die Staffelung nicht begründet: voll liegt 4 MB über
@@ -144,15 +149,16 @@ dort die Auswahl eine Frage des Abbilds ist und nicht des Downloads.
    vereinigt Gruppen und Klassen. Ein Schreibfehler bricht den Bau (Exit 2),
    keep-cap zusammen mit exclude oder keep auch - eine Allowlist und eine
    Verbotsliste nebeneinander wären zweideutig.
-3. Profile: scripts/profiles/core.txt, net.txt, remote.txt, docs.txt, db.txt. Jedes ist
+3. Profile: scripts/profiles/harness.txt, base.txt, tools.txt, full.txt. Jedes ist
    eine Allowlist, ein neuer Befehl kommt also nur mit ausdrücklicher Klasse
    hinein.
-4. Release: .github/workflows/release.yaml baut sechs Profile mal drei
-   Plattformen (core, net, remote, docs, db, full auf linux/amd64, linux/arm64,
-   windows/amd64), dazu einen Lauf, der die fünf Schnitte baut und die Grenzen
+4. Release: .github/workflows/release.yaml baut vier Profile mal drei
+   Plattformen (harness, base, tools, full auf linux/amd64, linux/arm64,
+   windows/amd64), dazu einen Lauf, der die Schnitte baut und die Grenzen
    am Binary prüft. Gepackt wird von scripts/package-release.sh, damit Workflow
    und lokaler Lauf dieselben Schritte gehen; die Pakete heißen
-   akmesh-<version>-<os>-<arch>[-profil], das Binary darin immer akmesh.
+   akmesh-<version>-<os>-<arch>[-profil], wobei der Download ohne Zusatz base
+   ist, und das Binary darin immer akmesh.
 5. Messung: siehe docs/measurements.md, Abschnitt "Download-Profile".
    Lokal heissen die Profil-Binaries akmesh-profile-<profil>, damit sie nicht
    mit den Split-Binaries akmesh-docs/-net/-shell/-write kollidieren; im Paket

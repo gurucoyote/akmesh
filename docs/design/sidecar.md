@@ -1,5 +1,12 @@
 # Sidecar-Profil: akmesh als Beiwagen im Container
 
+Stand 09.12.2026: Der Plan ist im Paketschnitt aufgegangen. Was hier als Leiter
+sidecar-1 bis sidecar-4 gedacht war, ist jetzt `akmesh-base`
+(`docs/design/pakete.md`, acmesh-c28s): ein System mit apk, in das man weitere
+Werkzeuge nachlaedt. Dieses Dokument bleibt als Begruendung, warum ein Beiwagen
+beobachtet und nicht installiert; die Profile sidecar-1 und sidecar-2 gibt es
+nicht mehr, ihre Messungen stehen in docs/measurements.md.
+
 Stand 09.12.2026, Entwurf. Martin: Nützlichkeit geht vor Größe; die Grenze von
 30.000.000 Bytes aus `kuhl.txt` gilt hier nicht.
 

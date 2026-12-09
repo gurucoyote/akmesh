@@ -1,14 +1,15 @@
 #!/bin/sh
-# Check the download cut on the binaries themselves, not on the profiles: a
+# Check the download cuts on the binaries themselves, not on the profiles: a
 # capability a package must not know has to be absent from the built artifact.
 #
-#	./scripts/test-tiers.sh                      # all six, from the repo root
-#	./scripts/test-tiers.sh DIR                  # all six, from DIR
-#	./scripts/test-tiers.sh --profile core ./akmesh
+#	./scripts/test-tiers.sh                      # all four, from the repo root
+#	./scripts/test-tiers.sh DIR                  # all four, from DIR
+#	./scripts/test-tiers.sh --profile base ./akmesh
 #
-# DIR holds akmesh-core, akmesh-net, akmesh-remote, akmesh-docs, akmesh-db and
-# akmesh for the full build (with .exe on Windows). A missing binary is a failure, not a skip:
-# the point of the run is the promise in docs/design/download-tiers.md.
+# DIR holds akmesh-profile-harness, akmesh-profile-base, akmesh-profile-tools and
+# akmesh for the full build (with .exe on Windows). A missing binary is a
+# failure, not a skip: the point of the run is the promise in
+# docs/design/pakete.md.
 #
 # Why on the binary: a profile can be right while the build still links a command,
 # for instance when a name came in through a u-root extra or a package
@@ -114,56 +115,45 @@ static_check() {
 	fail=$((fail + 1))
 }
 
-# core: files, text, shell and a look at the system.
-core_checks() {
-	expect_present "$1" ls cat cp mv rm mkdir grep sed awk find tar gzip jq wc sh ps df du date kill uname which
-	# Nothing that installs, logs in, mounts, touches the host, parses foreign
-	# formats, runs containers or starts a system.
+# harness: the sandbox. Read, write, search, fetch, look, read certificates.
+harness_checks() {
+	expect_present "$1" ls cat cp mv rm mkdir grep rg sed awk find tar gzip jq yq \
+		tree ss zstd wc sh ps df du date kill uname which \
+		curl wget netcat certinfo verify
+	# netstat and strace are Linux only, the Windows build cannot carry them.
+	case "$1" in
+	*.exe) expect_absent "$1" netstat strace ;;
+	*) expect_present "$1" netstat strace ;;
+	esac
+	# Nothing that installs, logs in or listens, changes accounts or mounts,
+	# parses foreign formats, runs containers or starts a system.
 	expect_absent "$1" apk apkbuild apkguard apkreport passwd su adduser deluser mkpasswd \
-		mount umount mknod losetup blkid setsid ip dhclient \
-		curl wget ping netstat ssh scp httpd netcat sendmail \
-		any2md pdf2md docx2md epub2md md2pdf md2docx narwal sqlite3 init login crond syslogd
+		ssh scp sshd httpd sendmail mount umount mknod losetup blkid setsid \
+		any2md pdf2md docx2md md2pdf sqlite3 narwal kuhl init crond syslogd
 }
 
-# net: the fetch commands, and still no login and no installer.
-net_checks() {
-	expect_present "$1" curl wget ping netcat ls sh
-	# netstat is a Linux command: the Windows build does not carry it, and the
-	# cut is checked against what the platform can have.
+# base: the system. Busybox plus apk, with ssh, sshd, mount and the daemons.
+base_checks() {
+	expect_present "$1" apk ls cat sh ps grep rg curl wget tree yq ss certinfo mkcert
+	# The parsers and the runtimes are not part of a system; apk brings them.
+	expect_absent "$1" sqlite3 pdf2md docx2md narwal kuhl kpm
+	# mount, umount, netstat and sshd build for Linux only; the daemons come on
+	# both platforms, so they are not asserted either way here.
 	case "$1" in
-	*.exe) expect_absent "$1" netstat ;;
-	*) expect_present "$1" netstat ;;
+	*.exe) expect_absent "$1" mount umount netstat sshd ;;
+	*) expect_present "$1" mount umount netstat sshd ;;
 	esac
-	expect_absent "$1" ssh scp httpd sendmail apk mount passwd pdf2md narwal sqlite3 init
 }
 
-# remote: the deliberate second step.
-remote_checks() {
-	expect_present "$1" ssh scp httpd netcat sendmail curl ls
-	# mount, umount and ip are Linux commands; the Windows build has no drvfs
-	# and no netlink, so the remote cut cannot carry them there.
-	case "$1" in
-	*.exe) expect_absent "$1" mount umount ip ;;
-	*) expect_present "$1" mount umount ip ;;
-	esac
-	expect_absent "$1" apk apkbuild passwd su any2md pdf2md narwal sqlite3 init kuhl
+# tools: the parsers alone - no userland, no installer, no network.
+tools_checks() {
+	expect_present "$1" sqlite3 any2md pdf2md docx2md md2pdf epub2md rtf2md
+	expect_absent "$1" ls cat sh grep curl apk mount ssh ps
 }
 
-# docs: the converters alone, not a userland.
-docs_checks() {
-	expect_present "$1" any2md pdf2md docx2md md2pdf
-	expect_absent "$1" ls cat sh curl apk mount sqlite3
-}
-
-# db: the database engine alone - no userland, no installer, no network.
-db_checks() {
-	expect_present "$1" sqlite3
-	expect_absent "$1" ls cat sh grep curl apk mount passwd pdf2md narwal kuhl init
-}
-
-# full: the bootstrap package - apk and the daemons live here, and nowhere else.
+# full: everything in one binary, for a machine that wants it all.
 full_checks() {
-	expect_present "$1" apk apkbuild ssh curl ls pdf2md sqlite3 init crond
+	expect_present "$1" apk apkbuild ssh curl ls pdf2md sqlite3 certinfo
 	expect_absent "$1" kuhl kpm
 }
 
@@ -176,8 +166,8 @@ if [ "${1:-}" = "--profile" ]; then
 	profile=${2:-}
 	bin=${3:-}
 	case "$profile" in
-	core|net|remote|docs|db|full) ;;
-	*) echo "usage: $0 --profile core|net|remote|docs|db|full BINARY" >&2; exit 2 ;;
+	harness|base|tools|full) ;;
+	*) echo "usage: $0 --profile harness|base|tools|full BINARY" >&2; exit 2 ;;
 	esac
 	if [ ! -x "$bin" ]; then
 		echo "FAIL $bin not found"
@@ -191,10 +181,13 @@ fi
 
 DIR=${1:-.}
 suffix=""
-if [ -x "$DIR/akmesh-profile-core.exe" ]; then suffix=".exe"; fi
+# A directory can hold both builds (a local tree does). The Linux binaries win,
+# because this host starts them directly; the CI job for Windows gets a
+# directory that only holds .exe files.
+if [ ! -x "$DIR/akmesh-profile-harness" ] && [ -x "$DIR/akmesh-profile-harness.exe" ]; then suffix=".exe"; fi
 
 missing=0
-for name in "akmesh-profile-core$suffix" "akmesh-profile-net$suffix" "akmesh-profile-remote$suffix" "akmesh-profile-docs$suffix" "akmesh-profile-db$suffix" "akmesh$suffix"; do
+for name in "akmesh-profile-harness$suffix" "akmesh-profile-base$suffix" "akmesh-profile-tools$suffix" "akmesh$suffix"; do
 	if [ ! -x "$DIR/$name" ]; then
 		echo "FAIL $name not found in $DIR"
 		missing=$((missing + 1))
@@ -205,15 +198,13 @@ if [ "$missing" -gt 0 ]; then
 	exit 1
 fi
 
-core_checks "$DIR/akmesh-profile-core$suffix"
-net_checks "$DIR/akmesh-profile-net$suffix"
-remote_checks "$DIR/akmesh-profile-remote$suffix"
-docs_checks "$DIR/akmesh-profile-docs$suffix"
-db_checks "$DIR/akmesh-profile-db$suffix"
+harness_checks "$DIR/akmesh-profile-harness$suffix"
+base_checks "$DIR/akmesh-profile-base$suffix"
+tools_checks "$DIR/akmesh-profile-tools$suffix"
 full_checks "$DIR/akmesh$suffix"
 
 if [ -z "$suffix" ]; then
-	for bin in akmesh-profile-core akmesh-profile-net akmesh-profile-remote akmesh-profile-docs akmesh-profile-db akmesh; do
+	for bin in akmesh-profile-harness akmesh-profile-base akmesh-profile-tools akmesh; do
 		static_check "$DIR/$bin"
 	done
 fi

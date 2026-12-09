@@ -102,6 +102,23 @@ Und: es sind zwei Programme, also zwei Einstiegspunkte. Beide rufen
 `policy.Enter()` auf, damit gilt AKMESH_POLICY fuer beide gleich; wer aber nur
 eines davon mit gesetzter Variable startet, hat das andere ungebunden.
 
+## Veröffentlicht als v0.3.0
+
+Entschieden mit Martin am 09.12.2026. Die Release-Matrix baut vier Profile je
+Plattform; der Download ohne Zusatz ist base, weil "akmesh installieren" ein
+System heissen soll.
+
+| Release-Asset | Paket im apk-Repo | Binary darin |
+|---|---|---|
+| akmesh-<tag>-<os>-<arch> | akmesh | akmesh (base) |
+| akmesh-<tag>-<os>-<arch>-harness | akmesh-harness | akmesh |
+| akmesh-<tag>-<os>-<arch>-tools | akmesh-tools | akmesh |
+| akmesh-<tag>-<os>-<arch>-full | akmesh-full | akmesh |
+
+Die alten Pakete akmesh-core, akmesh-net, akmesh-remote, akmesh-docs und
+akmesh-db fallen aus dem Index. Wer sie noch braucht, kann die alte Version
+pinnen; die Schnitte selbst bleiben als Werkbank (`keep-cap`) erhalten.
+
 ## Offen
 
 - `ip` steckt in privileged und fehlt deshalb im harness, obwohl Lesen Diagnose

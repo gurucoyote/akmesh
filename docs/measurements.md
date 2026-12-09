@@ -10387,6 +10387,33 @@ capabilities ... (N names)"): 102 bei harness und net, 125 bei distro. Die Liste
 die das Binary bei einem unbekannten Aufruf druckt, hat eine Zeile mehr (103 und
 126); welche Zeile der Bau nicht mitzaehlt, ist nicht geklaert.
 
+## Paketplan veroeffentlicht als v0.3.0 (09.12.2026, acmesh-c28s)
+
+Der Schnitt ist umgesetzt: release.yaml baut harness, base, tools und full je
+Plattform; der Download ohne Zusatz ist base (scripts/package-release.sh).
+core, net, remote, docs und db sind als Profile geloescht, ihre Messungen bleiben
+hier als Geschichte stehen.
+
+Windows-Groessen derselben Profile (PE, gestrippt):
+
+| Profil | Bytes | Anzeige |
+|---|---|---|
+| base | 19493376 | 18,6 MiB |
+| harness | 18404864 | 17,6 MiB |
+| tools | 14189568 | 13,5 MiB |
+
+scripts/test-tiers.sh prueft jetzt die vier Grenzen und laeuft gruen:
+`118 checks, 0 failures` auf linux/amd64 gegen die gebauten Binaries
+(harness 65, base 25, tools 17 je einzeln geprueft auf Windows).
+
+Zwei Eigenheiten der Plattform, die der Test kennt: netstat und strace baut nur
+Linux, sshd, mount, umount und netstat fehlen im Windows-Bau; init, crond und
+syslogd entstehen auf beiden Zielen.
+
+Wenn ein Verzeichnis beide Bauten haelt, nimmt test-tiers.sh die Linux-Binaries
+(sonst haette ein lokaler Lauf die .exe durch WSL-Interop gestartet und waere an
+der Laufzeit gescheitert).
+
 ## Paketplan: vier Schnitte (09.12.2026, acmesh-c28s)
 
 Der Plan steht in `docs/design/pakete.md`. Drei Kandidaten neu gebaut, dazu sshd

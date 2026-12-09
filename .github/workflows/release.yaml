@@ -1,13 +1,15 @@
-# A tag becomes a release: the four download cuts plus the full package, for
-# three platforms, with one checksum file - so a download is verifiable and
-# nobody has to build to try akmesh.
+# A tag becomes a release: the three cuts plus the full package, for three
+# platforms, with one checksum file - so a download is verifiable and nobody has
+# to build to try akmesh.
 #
-# The cuts are capabilities, not sizes (docs/design/download-tiers.md):
-#   core    files, shell, inspect          no network, no installer, no formats
-#   net     core + curl, wget, ping        fetch, no login, no listening
-#   remote  net + ssh, httpd, mount ...    the deliberate second step
-#   docs    the document converters alone
-#   full    everything, incl. apk and the daemons - the bootstrap package
+# The cuts are capabilities, not sizes (docs/design/pakete.md):
+#   harness  files, shell, inspect, fetch, keys   a sandbox: no apk, no ssh, no daemons
+#   base     harness + apk, accounts, privileged, remote, daemons   the system
+#   tools    docs and db                          the parsers alone
+#   full     everything, in one binary
+#
+# The plain download (no -cut suffix) is base: whoever installs akmesh gets a
+# system, and akmesh-full is the big one.
 #
 # The binaries are stripped and static (the build prints size and linking
 # itself: "report: ..."); a failed test does not become a release, because the
@@ -98,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [core, net, remote, docs, db, full]
+        profile: [harness, base, tools, full]
         # Hyphenated on purpose: an artifact name cannot carry a slash.
         target: [linux-amd64, linux-arm64, windows-amd64]
     runs-on: ubuntu-latest
@@ -198,11 +200,11 @@ jobs:
             kuhl/go.sum
             narwal/go.sum
 
-      - name: build the five cuts and the full binary
+      - name: build the three cuts and the full binary
         working-directory: akmesh
         run: |
           set -eu
-          for profile in core net remote docs db full; do
+          for profile in harness base tools full; do
             AKMESH_ARCH=amd64 ./scripts/build-bb.sh linux "$profile"
           done
 
@@ -226,7 +228,7 @@ jobs:
         with:
           path: akmesh
 
-      - name: the five Windows packages
+      - name: the four Windows packages
         uses: actions/download-artifact@v4
         with:
           path: art

@@ -153,9 +153,11 @@ All five are stripped Go binaries. The reasoning and the measurements behind the
 split are in `docs/design/split.md` and `docs/measurements.md`.
 
 Downloads are cut by capability, not by group: `scripts/profiles/<name>.txt` says
-what a profile keeps (core, docs, net, db, full) and a check runs on the built binary
-for each cut, so a download cannot quietly grow a command it does not name. The
-reasoning is in `docs/design/download-tiers.md`.
+what a profile keeps and a check runs on the built binary for each cut, so a
+download cannot quietly grow a command it does not name. There are four:
+`akmesh-harness` (a sandbox, no apk and no ssh), `akmesh` (the system, with apk),
+`akmesh-tools` (the parsers and sqlite3) and `akmesh-full` (everything in one
+binary). The reasoning is in `docs/design/pakete.md`.
 
 ## Where it lives
 

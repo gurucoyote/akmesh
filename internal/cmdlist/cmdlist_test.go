@@ -169,53 +169,58 @@ func TestEveryCommandHasCapability(t *testing.T) {
 	}
 }
 
-// TestTheDownloadCutHolds pins the promise of docs/design/download-tiers.md: a
-// core build carries the file, shell and inspect commands and nothing that
-// installs, logs in, mounts, touches the host or reads foreign formats.
-func TestTheDownloadCutHolds(t *testing.T) {
-	core, ok := NamesWithCaps([]string{CapFiles, CapShell, CapInspect})
-	if !ok {
-		t.Fatal("files, shell and inspect are not known capabilities")
+// TestTheDownloadCutsHold pins the promise of docs/design/pakete.md: four
+// packages, each with its own boundary. harness is a sandbox, base is the
+// system, tools is the parsers alone, and full is everything.
+func TestTheDownloadCutsHold(t *testing.T) {
+	set := func(ids ...string) map[string]bool {
+		names, ok := NamesWithCaps(ids)
+		if !ok {
+			t.Fatalf("%v are not known capabilities", ids)
+		}
+		out := map[string]bool{}
+		for _, n := range names {
+			out[n] = true
+		}
+		return out
 	}
-	if len(core) < 80 || len(core) > 120 {
-		t.Fatalf("core has %d names, that is not the cut we measured", len(core))
-	}
-	incore := map[string]bool{}
-	for _, n := range core {
-		incore[n] = true
-	}
-	for _, denied := range []string{
-		"apk", "apkbuild", "apkguard", "apkreport", // install
-		"passwd", "su", "adduser", "deluser", "mkpasswd", // accounts
-		"mount", "mountwin", "sshd", "umount", "mknod", "losetup", "blkid", "ip", "dhclient", // privileged
-		"curl", "wget", "ping", "netstat", // fetch
-		"ssh", "scp", "httpd", "netcat", "sendmail", // remote
-		"any2md", "pdf2md", "md2pdf", "docx2md", "epub2md", // docs
-		"sqlite3",               // db (only the full download, decision 06.12.2026)
-		"narwal", "kuhl", "kpm", // containers, scripts
-		"init", "login", "crond", "syslogd", // daemons
-	} {
-		if incore[denied] {
-			t.Errorf("core carries %q, and the plan says it must not", denied)
+	mustHave := func(what string, have map[string]bool, names ...string) {
+		for _, n := range names {
+			if !have[n] {
+				t.Errorf("%s does not carry %q", what, n)
+			}
 		}
 	}
-	for _, allowed := range []string{"ls", "cat", "grep", "sed", "sh", "ps", "find", "tar"} {
-		if !incore[allowed] {
-			t.Errorf("core does not carry %q", allowed)
+	mustNotHave := func(what string, have map[string]bool, names ...string) {
+		for _, n := range names {
+			if have[n] {
+				t.Errorf("%s carries %q, and it must not", what, n)
+			}
 		}
 	}
 
-	net, _ := NamesWithCaps([]string{CapFiles, CapShell, CapInspect, CapFetch})
-	innet := map[string]bool{}
-	for _, n := range net {
-		innet[n] = true
-	}
-	for _, want := range []string{"curl", "wget", "ping", "netstat"} {
-		if !innet[want] {
-			t.Errorf("the net cut does not carry %q", want)
-		}
-	}
-	if innet["ssh"] || innet["apk"] {
-		t.Error("the net cut carries ssh or apk, and it must not")
-	}
+	harness := set(CapFiles, CapShell, CapInspect, CapFetch, CapKeys)
+	mustHave("harness", harness, "ls", "cat", "grep", "rg", "sed", "sh", "ps",
+		"find", "tar", "curl", "netcat", "certinfo", "verify", "yq", "ss")
+	mustNotHave("harness", harness,
+		"apk", "apkbuild", "apkguard", "apkreport", // install
+		"passwd", "su", "adduser", "deluser", "mkpasswd", // accounts
+		"mount", "mountwin", "sshd", "umount", "mknod", "losetup", "blkid", "ip", "dhclient", // privileged
+		"ssh", "scp", "httpd", "sendmail", // remote, once sshd is out of privileged
+		"any2md", "pdf2md", "md2pdf", "docx2md", "sqlite3", // docs, db
+		"narwal", "kuhl", "kpm", // containers, scripts
+		"init", "login", "crond", "syslogd", // daemons
+	)
+
+	// base is the system: it takes everything except the parsers, the runtimes
+	// and the containers, which apk brings in.
+	base := set(CapFiles, CapShell, CapInspect, CapFetch, CapKeys, CapInstall,
+		CapAccounts, CapPrivileged, CapRemote, CapDaemons)
+	mustHave("base", base, "apk", "ssh", "sshd", "mount", "passwd", "init", "crond",
+		"curl", "certinfo", "ls")
+	mustNotHave("base", base, "sqlite3", "pdf2md", "docx2md", "narwal", "kuhl", "kpm")
+
+	tools := set(CapDocs, CapDB)
+	mustHave("tools", tools, "sqlite3", "pdf2md", "md2pdf", "docx2md")
+	mustNotHave("tools", tools, "ls", "cat", "sh", "grep", "curl", "apk", "mount", "ssh")
 }

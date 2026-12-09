@@ -5,7 +5,7 @@
 #	./scripts/package-release.sh VERSION PROFILE TARGET [OUTDIR]
 #
 #	VERSION  the tag, v0.1.0
-#	PROFILE  core, net, remote, docs, db or full (scripts/profiles/<name>.txt)
+#	PROFILE  harness, base, tools or full (scripts/profiles/<name>.txt)
 #	TARGET   linux/amd64, linux/arm64, windows/amd64
 #	OUTDIR   where the archives and SHA256SUMS land, default dist
 #
@@ -37,7 +37,7 @@ windows/*) GOOS=windows; GOARCH=${TARGET#*/} ;;
 esac
 
 NAME="akmesh-${VERSION}-${GOOS}-${GOARCH}"
-[ "$PROFILE" = full ] || NAME="akmesh-${VERSION}-${GOOS}-${GOARCH}-${PROFILE}"
+[ "$PROFILE" = base ] || NAME="akmesh-${VERSION}-${GOOS}-${GOARCH}-${PROFILE}"
 
 # The build names the binary after the profile; the package does not, see above.
 BIN=akmesh

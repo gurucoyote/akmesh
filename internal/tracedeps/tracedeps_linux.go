@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -56,6 +57,10 @@ working directory of the process that used them.
   -o FILE   also write the report to FILE: every path as it is first seen, so a
             killed run keeps what it had, and at the end the sorted list under
             a line that says the run finished
+  -progress print a line every two seconds to stderr: syscall stops so far,
+            paths so far, elapsed time. A traced run of a multi-threaded
+            program is slow, and without this the difference between slow and
+            stuck is a guess.
 `
 
 // Run traces argv and prints the paths it touched. The program's own output
@@ -63,6 +68,7 @@ working directory of the process that used them.
 func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	showProbes := false
 	doClosure := false
+	showProgress := false
 	reportPath := ""
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		if args[0] == "-o" || args[0] == "--report" {
@@ -79,6 +85,8 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			showProbes = true
 		case "-closure", "--closure":
 			doClosure = true
+		case "-progress", "--progress":
+			showProgress = true
 		case "-h", "--help":
 			fmt.Fprint(stderr, usage)
 			return 0
@@ -126,7 +134,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	cmd.Env = os.Environ()
 	cmd.SysProcAttr = &unix.SysProcAttr{Ptrace: true}
 
-	if err := trace(cmd, paths, found, report); err != nil {
+	if err := trace(cmd, paths, found, report, showProgress, stderr); err != nil {
 		fmt.Fprintf(stderr, "tracedeps: %v\n", err)
 	}
 
@@ -161,7 +169,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 // trace runs cmd under ptrace and collects the paths of its syscalls, including
 // those of every child it forks. A path counts as found when at least one
 // syscall used it; syscalls that only look at it leave it out of found.
-func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, report *os.File) error {
+func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, report *os.File, showProgress bool, stderr *os.File) error {
 	// ptrace events belong to the thread that started the child.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -186,6 +194,9 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, repo
 	}
 
 	dirs := map[int]string{}
+	var stops int
+	started := time.Now()
+	lastProgress := started
 
 	for {
 		pid, err := unix.Wait4(-1, &ws, unix.WALL, nil)
@@ -201,6 +212,14 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, repo
 		}
 		if !ws.Stopped() {
 			continue
+		}
+		if showProgress {
+			stops++
+			if now := time.Now(); now.Sub(lastProgress) >= 2*time.Second {
+				lastProgress = now
+				fmt.Fprintf(stderr, "tracedeps: %d syscall stops, %d paths, %s elapsed\n",
+					stops, len(paths), now.Sub(started).Round(time.Second))
+			}
 		}
 
 		sig := ws.StopSignal()

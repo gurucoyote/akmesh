@@ -10351,6 +10351,30 @@ Screenreader oder in ein Log geht); zstd loescht die Quelle wie das Original,
 ausser bei -k oder -c; ss liest /proc/net (kein netlink), ohne -l zeigt es
 verbundene Sockets wie iproute2.
 
+## Drei Grundpakete: harness, sidecar, full (09.12.2026, acmesh-c28s)
+
+Gebaut mit `./scripts/build-bb.sh linux <profil>`, alle statisch verlinkt und
+gestrippt:
+
+| Profil | Bytes | Groesse | apk | ssh/scp |
+|---|---|---|---|---|
+| harness | 19804284 | 19,8 MB (18,9 MiB) | nein | nein |
+| sidecar-base | 20795516 | 20,8 MB (19,8 MiB) | ja | nein |
+| sidecar-kuhl (nur Messung) | 36175996 | 36,2 MB (34,5 MiB) | ja | nein |
+| full | 28536956 | 28,5 MB (27,2 MiB) | ja | ja |
+
+harness ist ein Capability-Schnitt, keine Handliste: `keep-cap files shell
+inspect fetch`, vom Bau bestaetigt mit 101 Namen. Es fehlen apk (install), ssh,
+scp, sshd, sendmail (remote), passwd, adduser (accounts), mount, mknod
+(privileged), die Konverter (docs), narwal (containers), kuhl, gosh (scripts) und
+die Daemons. Enthalten sind die neuen Werkzeuge, weil sie in den Capabilities
+stehen: `yq --help` und `ss --help` und `tree --help` und `rg --help` antworten
+alle, `apk --help` sagt "command is not present in akmesh: apk".
+
+sidecar mit kuhl gerechnet: **36175996 Bytes, 15380480 Bytes (15,4 MB, 14,7 MiB) mehr als
+sidecar-base** und damit ueber dem Hardlimit von 30000000. kuhl und kpm zusammen
+kosten also fast eine zweite Sidecar-Basis.
+
 ## Sidecar-base mit und ohne rg (09.12.2026, acmesh-c28s)
 
 Zwei neue Profile, gebaut mit `./scripts/build-bb.sh linux <profil>`:
@@ -10360,7 +10384,7 @@ kommen per `apk add` aus unserem Repo.
 
 | Profil | Bytes | Anzeige |
 |---|---|---|
-| sidecar-base (mit rg) | 20795516 | 20,8 MiB statisch, gestrippt |
+| sidecar-base (mit rg) | 20795516 | 19,8 MiB statisch, gestrippt |
 | sidecar-base-norg | 19660924 | 18,8 MiB statisch, gestrippt |
 
 rg kostet **1134592 Bytes (1,1 MB)**, das sind 5,46 Prozent des groesseren

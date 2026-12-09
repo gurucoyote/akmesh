@@ -10351,6 +10351,40 @@ Screenreader oder in ein Log geht); zstd loescht die Quelle wie das Original,
 ausser bei -k oder -c; ss liest /proc/net (kein netlink), ohne -l zeigt es
 verbundene Sockets wie iproute2.
 
+netcat liegt seit dem 09.12.2026 unter fetch, nicht mehr unter remote: "nc -z host
+port" ist Diagnose, und ein Harness braucht das. Die Grenze remote traegt jetzt
+nur noch ssh, scp, httpd und sendmail. Nach dem Umbau gemessen:
+
+| Profil | Bytes | Groesse | Namen | apk | ssh/httpd |
+|---|---|---|---|---|---|
+| harness | 20303996 | 20,3 MB (19,4 MiB) | 103 | nein | nein |
+| net (gleiche Capabilities) | 20303996 | 20,3 MB (19,4 MiB) | 103 | nein | nein |
+| distro | 19591292 | 19,6 MB (18,7 MiB) | 126 | ja | sshd ja, httpd nein |
+
+Am harness-Binary geprueft: `netcat --help` antwortet, `ssh`, `httpd`, `scp`,
+`sendmail`, `apk`, `init` und `crond` sagen alle "command is not present".
+
+distro ist der busybox+apk-Ersatz: `keep-cap files shell inspect install
+accounts privileged daemons`. Am gebauten Binary geprueft: apk, init, crond,
+syslogd, passwd, adduser, mount, sh, ls und ps antworten; curl, ssh, httpd,
+sqlite3 und kuhl fehlen. Ohne fetch, weil apk seinen eigenen HTTP-Transport
+mitbringt - fuer eine benutzbare Distro waere curl oder wget trotzdem zu
+erwaegen, das ist nicht gemessen.
+
+scripts/test-tiers.sh prueft die neue Zuordnung: net_checks verlangt netcat im
+net-Schnitt, core_checks verbietet es dort weiter (core hat kein fetch).
+
+Zwei Befunde aus der Namensliste der gebauten Binaries, die eine Entscheidung
+brauchen:
+
+- sshd liegt unter privileged, nicht unter remote. distro zieht privileged mit
+  und traegt damit ein lauschendes sshd, obwohl ssh und scp fehlen.
+- gosh liegt unter shell. harness und distro tragen es also mit, obwohl die
+  JavaScript-Laufzeit kuhl unter scripts liegt.
+
+Die Namen kommen aus der Liste, die das Binary bei einem unbekannten Aufruf
+selbst druckt; gezaehlt sind 103 Zeilen bei harness und 126 bei distro.
+
 ## Drei Grundpakete: harness, sidecar, full (09.12.2026, acmesh-c28s)
 
 Gebaut mit `./scripts/build-bb.sh linux <profil>`, alle statisch verlinkt und

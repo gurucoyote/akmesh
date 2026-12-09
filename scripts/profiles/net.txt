@@ -1,3 +1,4 @@
-# core plus fetch: curl, wget, ping, netstat. Reading from the network, with no
-# login, no listening socket and no mail (docs/design/download-tiers.md).
+# core plus fetch: curl, wget, ping, netcat, netstat. Reading from the network
+# and checking a port, with no login, no server and no mail
+# (docs/design/download-tiers.md).
 keep-cap files shell inspect fetch

@@ -127,7 +127,7 @@ core_checks() {
 
 # net: the fetch commands, and still no login and no installer.
 net_checks() {
-	expect_present "$1" curl wget ping ls sh
+	expect_present "$1" curl wget ping netcat ls sh
 	# netstat is a Linux command: the Windows build does not carry it, and the
 	# cut is checked against what the platform can have.
 	case "$1" in

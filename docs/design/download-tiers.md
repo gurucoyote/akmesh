@@ -26,8 +26,9 @@ Aus der Tabelle in internal/cmdlist, eine Klasse je Befehl:
     install      apk, apkbuild, apkguard, apkreport - installiert fremden Code
     accounts     passwd, su, mkpasswd, adduser, addgroup, deluser, delgroup
     privileged   mount, umount, mknod, losetup, blkid, ip, dhclient, setsid
-    fetch        curl, wget, ping, netstat - holen und messen, ohne Login
-    remote       ssh, scp, httpd, netcat, sendmail - Login, Dienst, Post
+    fetch        curl, wget, ping, netcat, netstat - holen, messen und einen Port
+                 pruefen, ohne Login
+    remote       ssh, scp, httpd, sendmail - Login, Dienst, Post
     docs         die 14 Konverter (fremde Eingabe parsen, fremdes Format schreiben)
     containers   narwal
     scripts      kuhl, kpm

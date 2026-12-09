@@ -32,6 +32,9 @@ const (
 	CapAccounts   = "accounts"   // change users, passwords, identity
 	CapPrivileged = "privileged" // devices, mounts, addresses
 	CapFetch      = "fetch"      // fetch from the network, no login
+	// netcat sits under fetch on purpose: "nc -z host port" is diagnosis, and a
+	// harness needs it (acmesh-c28s). That it can also listen with -l is
+	// accepted; it does not listen unless told to.
 	CapRemote     = "remote"     // log in somewhere, listen, send mail
 	CapDocs       = "docs"       // parse foreign formats, write foreign formats
 	CapContainers = "containers" // pull an image and run it
@@ -179,14 +182,14 @@ var caps = map[string]string{
 	"setsid":   CapPrivileged,
 	"umount":   CapPrivileged,
 	// host (5).
-	// fetch (4).
+	// fetch (5).
 	"curl":    CapFetch,
 	"netstat": CapFetch,
+	"netcat":  CapFetch,
 	"ping":    CapFetch,
 	"wget":    CapFetch,
-	// remote (5).
+	// remote (4).
 	"httpd":    CapRemote,
-	"netcat":   CapRemote,
 	"scp":      CapRemote,
 	"sendmail": CapRemote,
 	"ssh":      CapRemote,

@@ -456,6 +456,22 @@ var Texts = map[string]Entry{
 			"  called pkill when that shell has the pattern in its arguments: run\n" +
 			"  pgrep with the same flags first.",
 	},
+	"keycrypt": {
+		"[-info|-decrypt|-encrypt] [-passphrase-file FILE] [-new-passphrase-file FILE] [-cipher NAME] [-out FILE] FILE",
+		"  -info               say what the key is: type, size, sealed or plain (default)\n" +
+			"  -decrypt            write the key unsealed, to -out or stdout\n" +
+			"  -encrypt            seal the key (PBES2) with -new-passphrase-file\n" +
+			"  -passphrase-file F  passphrase that opens the key as it is\n" +
+			"  -new-passphrase-file F\n" +
+			"                      passphrase to seal it with\n" +
+			"  -cipher NAME        aes-256-cbc (default), aes-128-cbc, aes-192-cbc or\n" +
+			"                      des-ede3-cbc\n" +
+			"  -out FILE           write there instead of stdout; the file is 0600\n" +
+			"  FILE                the key file, - for stdin\n" +
+			"  Reads every PEM private key akmesh writes: PKCS#8 (plain or sealed),\n" +
+			"  PKCS#1, SEC1 and RSA-PSS. A passphrase is only ever read from a file,\n" +
+			"  never from the command line where ps would show it.",
+	},
 	"mkcert": {
 		"-host NAME[,NAME...] [-days N] [-key-type ecdsa|rsa|ed25519] [-out BASE] [-ca BASE] [-ca-domains SUFFIX] [-org NAME]",
 		"  -host NAMES       names to certify, comma separated; an address becomes an IP SAN\n" +

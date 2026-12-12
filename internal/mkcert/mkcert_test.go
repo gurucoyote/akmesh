@@ -1,14 +1,22 @@
 package mkcert
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gurucoyote/akmesh/internal/keypem"
 )
 
 func run(t *testing.T, dir string, args ...string) (string, string, int) {
@@ -152,7 +160,7 @@ func TestCAVerifiesTheLeaf(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := parseKey(keyPEM); err != nil {
+			if _, err := parseKey(keyPEM, ""); err != nil {
 				t.Fatalf("%s key is unreadable: %v", kind, err)
 			}
 			if got := leaf.PublicKeyAlgorithm.String(); !strings.EqualFold(got, kind) {
@@ -194,7 +202,7 @@ func TestCAIsReused(t *testing.T) {
 }
 
 // TestRefusals pins the messages: an unknown key type, a bad day count, a
-// half-existing CA pair, an encrypted key.
+// half-existing CA pair, an encrypted key without a passphrase.
 func TestRefusals(t *testing.T) {
 	dir := t.TempDir()
 	cases := []struct {
@@ -225,8 +233,9 @@ func TestRefusals(t *testing.T) {
 		t.Fatalf("half CA pair: exit %d, stderr %q", code, stderr)
 	}
 
-	// An encrypted key is refused by name, not by a library error. The pair has
-	// to be real, otherwise the certificate check fails first.
+	// An encrypted key without a passphrase says which flag would help, instead
+	// of failing somewhere in a library. The pair has to be real, otherwise the
+	// certificate check fails first.
 	enc := filepath.Join(dir, "enc")
 	if _, stderr, code := run(t, dir, "-host", "enc.test", "-ca", enc, "-out", filepath.Join(dir, "encleaf")); code != 0 {
 		t.Fatalf("setting up the encrypted key: exit %d, %q", code, stderr)
@@ -235,8 +244,17 @@ func TestRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, stderr, code = run(t, dir, "-host", "x", "-ca", enc, "-out", filepath.Join(dir, "leaf2"))
-	if code != 1 || !strings.Contains(stderr, "no passphrase support") {
+	if code != 1 || !strings.Contains(stderr, "no passphrase was given") {
 		t.Fatalf("encrypted CA key: exit %d, stderr %q", code, stderr)
+	}
+	// An empty passphrase file is a mistake, not an empty passphrase.
+	emptyPass := filepath.Join(dir, "empty.pass")
+	if err := os.WriteFile(emptyPass, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code = run(t, dir, "-host", "x", "-ca-passphrase-file", emptyPass, "-out", filepath.Join(dir, "leaf3"))
+	if code != 1 || !strings.Contains(stderr, "passphrase file is empty") {
+		t.Fatalf("empty passphrase file: exit %d, stderr %q", code, stderr)
 	}
 }
 
@@ -403,5 +421,76 @@ func TestInstallNeedsACA(t *testing.T) {
 	ca := readCert(t, fresh+"-cert.pem")
 	if len(ca.PermittedDNSDomains) != 1 || ca.PermittedDNSDomains[0] != ".local" {
 		t.Fatalf("the installed CA permits %v", ca.PermittedDNSDomains)
+	}
+}
+
+// TestEncryptedKeys: a key written with -key-passphrase-file is sealed (PBES2)
+// and opens again with the same passphrase; an encrypted CA key is reused with
+// -ca-passphrase-file. The leaf must still verify against that CA, which is what
+// proves the reopened key is the one the certificate was made from.
+func TestEncryptedKeys(t *testing.T) {
+	dir := t.TempDir()
+	pass := filepath.Join(dir, "pass.txt")
+	if err := os.WriteFile(pass, []byte("geheim\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "leaf")
+	if _, stderr, code := run(t, dir, "-host", "sealed.test", "-key-passphrase-file", pass, "-out", out); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	keyPEM, err := os.ReadFile(out + "-key.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(keyPEM), "BEGIN ENCRYPTED PRIVATE KEY") {
+		t.Fatalf("key is not sealed:\n%s", keyPEM)
+	}
+	if _, err := parseKey(keyPEM, ""); !errors.Is(err, keypem.ErrPassphraseRequired) {
+		t.Fatalf("without passphrase: %v", err)
+	}
+	key, err := parseKey(keyPEM, "geheim")
+	if err != nil {
+		t.Fatalf("with passphrase: %v", err)
+	}
+	// The sealed key is the certificate's key: signing with it must produce a
+	// signature the certificate's public key verifies.
+	leaf := readCert(t, out+"-cert.pem")
+	digest := sha256.Sum256([]byte("knoten"))
+	sig, err := key.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	switch pub := leaf.PublicKey.(type) {
+	case *rsa.PublicKey:
+		if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig); err != nil {
+			t.Fatalf("the sealed key does not belong to the certificate: %v", err)
+		}
+	case *ecdsa.PublicKey:
+		if !ecdsa.VerifyASN1(pub, digest[:], sig) {
+			t.Fatal("the sealed key does not belong to the certificate")
+		}
+	}
+
+	// CA: encrypted, written once with a passphrase, reused with the same file.
+	ca := filepath.Join(dir, "enc-ca")
+	if _, stderr, code := run(t, dir, "-host", "ca.test", "-ca", ca, "-ca-passphrase-file", pass, "-out", filepath.Join(dir, "ca-leaf")); code != 0 {
+		t.Fatalf("sealed CA: exit %d, stderr %q", code, stderr)
+	}
+	caKey, err := os.ReadFile(ca + "-key.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(caKey), "BEGIN ENCRYPTED PRIVATE KEY") {
+		t.Fatalf("CA key is not sealed:\n%s", caKey)
+	}
+	if _, stderr, code := run(t, dir, "-host", "second.test", "-ca", ca, "-ca-passphrase-file", pass, "-out", filepath.Join(dir, "ca-leaf2")); code != 0 {
+		t.Fatalf("reusing the sealed CA: exit %d, stderr %q", code, stderr)
+	}
+	caCert := readCert(t, ca+"-cert.pem")
+	leaf2 := readCert(t, filepath.Join(dir, "ca-leaf2-cert.pem"))
+	pool := x509.NewCertPool()
+	pool.AddCert(caCert)
+	if _, err := leaf2.Verify(x509.VerifyOptions{DNSName: "second.test", Roots: pool}); err != nil {
+		t.Fatalf("leaf from the sealed CA does not verify: %v", err)
 	}
 }

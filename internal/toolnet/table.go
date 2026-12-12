@@ -10,6 +10,7 @@ import "github.com/gurucoyote/akmesh/internal/cmdrun"
 // docs/design/split.md; breaking the block out is acmesh-58me.
 var Commands = map[string]cmdrun.Func{
 	"certinfo": runCertinfo,
+	"keycrypt": runKeycrypt,
 	"mkcert":   runMkcert,
 	"verify":   runVerify,
 }

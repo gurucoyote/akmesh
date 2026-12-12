@@ -13,6 +13,7 @@ import (
 	"github.com/gurucoyote/akmesh/internal/certverify"
 	"github.com/gurucoyote/akmesh/internal/cmdrun"
 	"github.com/gurucoyote/akmesh/internal/httpd"
+	"github.com/gurucoyote/akmesh/internal/keycrypt"
 	"github.com/gurucoyote/akmesh/internal/mkcert"
 	"github.com/gurucoyote/akmesh/internal/multicall"
 	"github.com/gurucoyote/akmesh/internal/net"
@@ -42,6 +43,9 @@ var Prog = multicall.Prog{
 			return usage.Run("scp", args, stdin, stdout, stderr, viaNet("scp"))
 		},
 		"httpd": httpd.Run,
+		"keycrypt": func(args []string, stdin, stdout, stderr *os.File) int {
+			return usage.Run("keycrypt", args, stdin, stdout, stderr, keycrypt.Run)
+		},
 		"mkcert": func(args []string, stdin, stdout, stderr *os.File) int {
 			return usage.Run("mkcert", args, stdin, stdout, stderr, mkcert.Run)
 		},

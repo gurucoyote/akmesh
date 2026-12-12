@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gurucoyote/akmesh/internal/keypem"
 )
 
 // leafLife is how long a signed leaf lasts. 390 days stays under the 825-day cap
@@ -150,22 +152,8 @@ func pkixName(name string) pkix.Name {
 	return pkix.Name{CommonName: name, Organization: []string{"akmesh httpd local CA"}}
 }
 
-// parseSigner reads the PKCS#8, EC or PKCS#1 key a PEM file holds.
+// parseSigner reads the PKCS#8, EC, PKCS#1 or RSA-PSS key a PEM file holds,
+// through the same reader mkcert uses, so the two cannot drift apart.
 func parseSigner(keyPEM []byte) (crypto.Signer, error) {
-	block, _ := pem.Decode(keyPEM)
-	if block == nil {
-		return nil, fmt.Errorf("no PEM private key")
-	}
-	if k, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		if signer, ok := k.(crypto.Signer); ok {
-			return signer, nil
-		}
-	}
-	if k, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return k, nil
-	}
-	if k, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return k, nil
-	}
-	return nil, fmt.Errorf("unreadable private key")
+	return keypem.ParsePrivateKey(keyPEM, "")
 }

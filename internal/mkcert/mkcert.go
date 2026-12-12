@@ -1,9 +1,10 @@
 // Package mkcert issues test certificates: a leaf for the names you give, and on
 // request a small CA of your own that signs it.
 //
-// It writes PEM only, in the clear, and says so in its help: no PKCS#12, no
-// passphrase, no hardware token. What it cannot do it refuses in plain words
-// instead of failing somewhere in a library.
+// It writes PEM, in the clear or - on request - sealed with a passphrase read
+// from a file (PBES2, through internal/keypem); no PKCS#12, no hardware token.
+// What it cannot do it refuses in plain words instead of failing somewhere in a
+// library.
 package mkcert
 
 import (
@@ -26,6 +27,7 @@ import (
 	"time"
 
 	"github.com/gurucoyote/akmesh/internal/appname"
+	"github.com/gurucoyote/akmesh/internal/keypem"
 	"github.com/gurucoyote/akmesh/internal/winmode"
 )
 
@@ -48,6 +50,12 @@ type options struct {
 	// An existing CA keeps the issuer it was made with, because its subject is
 	// part of what everyone already trusts.
 	org string
+	// keyPassphrase and caPassphrase seal the key that is written. They come
+	// from a file because a passphrase on a command line is visible in ps.
+	keyPassphrase string
+	caPassphrase  string
+	// cipher names the PBES2 cipher; empty means aes-256-cbc.
+	cipher string
 	// install puts the CA into the system trust store, uninstall takes it out.
 	install   bool
 	uninstall bool
@@ -153,6 +161,37 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				fmt.Fprintln(stderr, "mkcert: -ca-domains needs at least one suffix, for example .local")
 				return 1
 			}
+		case "-key-passphrase-file", "--key-passphrase-file", "-ca-passphrase-file", "--ca-passphrase-file":
+			v, ok := value()
+			if !ok {
+				return 1
+			}
+			pass, err := keypem.ReadPassphraseFile(v)
+			if err != nil {
+				fmt.Fprintf(stderr, "mkcert: %v\n", err)
+				return 1
+			}
+			if name == "-ca-passphrase-file" || name == "--ca-passphrase-file" {
+				o.caPassphrase = pass
+			} else {
+				o.keyPassphrase = pass
+			}
+		case "-key-cipher", "--key-cipher":
+			v, ok := value()
+			if !ok {
+				return 1
+			}
+			known := false
+			for _, c := range keypem.CipherNames() {
+				if c == v {
+					known = true
+				}
+			}
+			if !known {
+				fmt.Fprintf(stderr, "mkcert: -key-cipher must be one of %s, got '%s'\n", strings.Join(keypem.CipherNames(), ", "), v)
+				return 1
+			}
+			o.cipher = v
 		default:
 			if strings.HasPrefix(a, "-") {
 				fmt.Fprintf(stderr, "mkcert: unrecognized option '%s'\n", a)
@@ -187,7 +226,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		}
 		// -ca-domains applies here too: the certificate that gets installed is
 		// the one that carries the constraint.
-		if _, _, err := loadOrCreateCA(o.ca, o.caDomains, o.org); err != nil {
+		if _, _, err := loadOrCreateCA(o.ca, o.caDomains, o.org, o.cipher, o.caPassphrase); err != nil {
 			fmt.Fprintf(stderr, "mkcert: %v\n", err)
 			return 1
 		}
@@ -226,7 +265,7 @@ func issue(o options, stdout, stderr *os.File) error {
 	var parentKey crypto.Signer
 
 	if o.ca != "" {
-		caCert, caKey, err := loadOrCreateCA(o.ca, o.caDomains, o.org)
+		caCert, caKey, err := loadOrCreateCA(o.ca, o.caDomains, o.org, o.cipher, o.caPassphrase)
 		if err != nil {
 			return err
 		}
@@ -283,7 +322,7 @@ func issue(o options, stdout, stderr *os.File) error {
 	}
 	// 0600 before anything is written: the key must never exist as a readable
 	// file, not even for a moment.
-	if err := writeKey(keyPath, signer); err != nil {
+	if err := writeKey(keyPath, signer, o.cipher, o.keyPassphrase); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "wrote %s\nwrote %s\n", certPath, keyPath)
@@ -296,7 +335,7 @@ func issue(o options, stdout, stderr *os.File) error {
 // loadOrCreateCA reads BASE-cert.pem and BASE-key.pem, or makes both. An existing
 // half pair is an error: guessing which half is meant would issue certificates
 // nobody can verify.
-func loadOrCreateCA(base string, domains []string, org string) (*x509.Certificate, crypto.Signer, error) {
+func loadOrCreateCA(base string, domains []string, org, cipher, passphrase string) (*x509.Certificate, crypto.Signer, error) {
 	certPath, keyPath := base+"-cert.pem", base+"-key.pem"
 	certPEM, certErr := os.ReadFile(certPath)
 	keyPEM, keyErr := os.ReadFile(keyPath)
@@ -306,7 +345,7 @@ func loadOrCreateCA(base string, domains []string, org string) (*x509.Certificat
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %v", certPath, err)
 		}
-		key, err := parseKey(keyPEM)
+		key, err := parseKey(keyPEM, passphrase)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %v", keyPath, err)
 		}
@@ -358,7 +397,7 @@ func loadOrCreateCA(base string, domains []string, org string) (*x509.Certificat
 	if err := writePEM(certPath, "CERTIFICATE", der, 0o644); err != nil {
 		return nil, nil, err
 	}
-	if err := writeKey(keyPath, signer); err != nil {
+	if err := writeKey(keyPath, signer, cipher, passphrase); err != nil {
 		return nil, nil, err
 	}
 	cert, err := x509.ParseCertificate(der)
@@ -392,6 +431,12 @@ func serial() *big.Int {
 }
 
 func writePEM(path, kind string, der []byte, perm os.FileMode) error {
+	return writePEMBytes(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), perm)
+}
+
+// writePEMBytes writes an already encoded PEM block with the mode set before a
+// single byte is on disk.
+func writePEMBytes(path string, data []byte, perm os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return err
@@ -400,7 +445,7 @@ func writePEM(path, kind string, der []byte, perm os.FileMode) error {
 		f.Close()
 		return err
 	}
-	if err := pem.Encode(f, &pem.Block{Type: kind, Bytes: der}); err != nil {
+	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
 	}
@@ -412,17 +457,22 @@ func writePEM(path, kind string, der []byte, perm os.FileMode) error {
 	return winmode.SetQuiet(path, perm)
 }
 
-// writeKey writes the private key as PKCS#8, unencrypted: the standard library
-// cannot encrypt it today, and pretending otherwise would be the dangerous part.
-// The 0600 is real on Windows too, through the same ACL winmode records for
-// chmod (acmesh-m6x); on a filesystem without DACLs nothing can be done, and
-// that is the one case that stays quiet.
-func writeKey(path string, key crypto.Signer) error {
-	der, err := x509.MarshalPKCS8PrivateKey(key)
+// writeKey writes the private key as PKCS#8: in the clear, or sealed with the
+// passphrase when one was given. The 0600 is real on Windows too, through the
+// same ACL winmode records for chmod (acmesh-m6x); on a filesystem without
+// DACLs nothing can be done, and that is the one case that stays quiet.
+func writeKey(path string, key crypto.Signer, cipher, passphrase string) error {
+	if cipher == "" {
+		cipher = "aes-256-cbc"
+	}
+	pemBytes, err := keypem.EncodePrivatePEM(key, "", passphrase)
+	if passphrase != "" {
+		pemBytes, err = keypem.EncodePrivatePEM(key, cipher, passphrase)
+	}
 	if err != nil {
 		return err
 	}
-	if err := writePEM(path, "PRIVATE KEY", der, 0o600); err != nil {
+	if err := writePEMBytes(path, pemBytes, 0o600); err != nil {
 		return err
 	}
 	return winmode.SetQuiet(path, 0o600)
@@ -441,29 +491,14 @@ func parseFirstCert(data []byte) (*x509.Certificate, error) {
 	}
 }
 
-func parseKey(data []byte) (crypto.Signer, error) {
-	block, _ := pem.Decode(data)
-	if block == nil {
-		return nil, fmt.Errorf("no PEM block found")
-	}
-	if block.Type == "ENCRYPTED PRIVATE KEY" {
-		return nil, fmt.Errorf("this key is encrypted, which mkcert cannot read: no passphrase support")
-	}
-	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+// parseKey reads PKCS#8, PKCS#1, SEC1 and RSA-PSS keys, sealed or not. An
+// encrypted key without a passphrase says which flag would help.
+func parseKey(data []byte, passphrase string) (crypto.Signer, error) {
+	key, err := keypem.ParsePrivateKey(data, passphrase)
 	if err != nil {
-		if k, e2 := x509.ParsePKCS1PrivateKey(block.Bytes); e2 == nil {
-			return k, nil
-		}
-		if k, e2 := x509.ParseECPrivateKey(block.Bytes); e2 == nil {
-			return k, nil
-		}
 		return nil, err
 	}
-	signer, ok := key.(crypto.Signer)
-	if !ok {
-		return nil, fmt.Errorf("this key type cannot sign")
-	}
-	return signer, nil
+	return key, nil
 }
 
 func isSelfSigned(c *x509.Certificate) bool {

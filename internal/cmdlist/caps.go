@@ -158,9 +158,11 @@ var caps = map[string]string{
 	"certinfo":  CapInspect,
 	"verify":    CapInspect,
 	"ip":        CapInspect,
-	// keys (1). The readers sit under inspect: certinfo and verify open a file
-	// and print, mkcert is the only one that writes (acmesh-28we).
-	"mkcert": CapKeys,
+	// keys (2). The readers sit under inspect: certinfo and verify open a file
+	// and print. mkcert mints a key, keycrypt rewrites one - it can seal or
+	// unseal, and both write material that did not exist before (acmesh-28we).
+	"mkcert":   CapKeys,
+	"keycrypt": CapKeys,
 	// install (4).
 	"apk":       CapInstall,
 	"apkbuild":  CapInstall,

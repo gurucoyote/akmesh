@@ -5,6 +5,7 @@ import (
 
 	"github.com/gurucoyote/akmesh/internal/certinfo"
 	"github.com/gurucoyote/akmesh/internal/certverify"
+	"github.com/gurucoyote/akmesh/internal/keycrypt"
 	"github.com/gurucoyote/akmesh/internal/mkcert"
 )
 
@@ -16,6 +17,12 @@ func runCertinfo(args []string, stdin *os.File, stdout, stderr *os.File) int {
 
 func runMkcert(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	return mkcert.Run(args, stdin, stdout, stderr)
+}
+
+// runKeycrypt is the fourth key command: it opens, seals and describes a key
+// file, with the reader mkcert uses.
+func runKeycrypt(args []string, stdin *os.File, stdout, stderr *os.File) int {
+	return keycrypt.Run(args, stdin, stdout, stderr)
 }
 
 func runVerify(args []string, stdin *os.File, stdout, stderr *os.File) int {

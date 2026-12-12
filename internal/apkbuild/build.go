@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/gurucoyote/akmesh/internal/apkcore"
+	"github.com/gurucoyote/akmesh/internal/keypem"
 )
 
 // Manifest is what a package says about itself. The file uses "key = value"
@@ -480,18 +481,15 @@ func LoadKey(path string) (*KeyPair, error) {
 	if err != nil {
 		return nil, err
 	}
-	block, _ := pem.Decode(data)
-	if block == nil {
-		return nil, fmt.Errorf("%s: not a PEM key", path)
-	}
-	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	signer, err := keypem.ParsePrivateKey(data, "")
 	if err != nil {
-		if k8, err2 := x509.ParsePKCS8PrivateKey(block.Bytes); err2 == nil {
-			if rk, ok := k8.(*rsa.PrivateKey); ok {
-				return &KeyPair{Private: rk, Name: filepath.Base(path) + ".pub"}, nil
-			}
-		}
-		return nil, fmt.Errorf("%s: not an RSA private key", path)
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
+	key, ok := signer.(*rsa.PrivateKey)
+	if !ok {
+		// An apk index is signed with RSA; anything else is a wrong file, not a
+		// reason to invent another algorithm.
+		return nil, fmt.Errorf("%s: not an RSA private key (it is %s)", path, keypem.Describe(signer))
 	}
 	return &KeyPair{Private: key, Name: filepath.Base(path) + ".pub"}, nil
 }

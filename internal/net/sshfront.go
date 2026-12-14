@@ -236,11 +236,18 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 			}
 			continue
 		}
-		signer, err := ssh.ParsePrivateKey(data)
+		signer, err := keySigner(path, data, os.Stdin, stderr, opts.BatchMode)
 		if err != nil {
-			// A key with a passphrase cannot be used without asking, and asking
-			// is exactly what a non-interactive run must not do.
-			fmt.Fprintf(stderr, "ssh: key %s needs a passphrase and is skipped\n", path)
+			switch {
+			case errors.Is(err, errPassphraseNoTerminal):
+				// ssh's own rule: -o BatchMode=yes never asks, and neither does
+				// a run whose stdin is a pipe. Say which key stayed out and why.
+				fmt.Fprintf(stderr, "ssh: key %s is passphrase-protected and no terminal is attached; skipped\n", path)
+			case errors.Is(err, errWrongPassphrase):
+				fmt.Fprintf(stderr, "ssh: key %s: incorrect passphrase, skipped\n", path)
+			default:
+				fmt.Fprintf(stderr, "ssh: cannot use key %s: %v\n", path, err)
+			}
 			continue
 		}
 		keyPath := path
@@ -251,13 +258,41 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 	}
 
 	password := opts.Password
-	if password == "" && !opts.BatchMode && term.IsTerminal(int(os.Stdin.Fd())) {
-		// Ask once, then try the answer as a password and as keyboard-
-		// interactive, which is what a server with PasswordAuthentication no and
-		// KbdInteractiveAuthentication yes wants.
-		password = askPassword(stderr)
+	// OpenSSH asks for a password only after the keys had their turn, so the
+	// question is deferred to the moment the method is tried. A prompt that
+	// appears although the key worked is noise on a screenreader.
+	lazyPassword := password == "" && !opts.BatchMode && term.IsTerminal(int(os.Stdin.Fd()))
+	asked := false
+	askOnce := func() (string, error) {
+		if !asked {
+			asked = true
+			password = askPassword(stderr)
+		}
+		if password == "" {
+			return "", errors.New("no password given")
+		}
+		return password, nil
 	}
-	if password != "" {
+	if lazyPassword {
+		auths = append(auths,
+			ssh.PasswordCallback(func() (string, error) {
+				trace.use("password")
+				return askOnce()
+			}),
+			ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+				trace.use("keyboard-interactive")
+				pw, err := askOnce()
+				if err != nil {
+					return nil, err
+				}
+				answers := make([]string, len(questions))
+				for i := range answers {
+					answers[i] = pw
+				}
+				return answers, nil
+			}),
+		)
+	} else if password != "" {
 		pw := password
 		auths = append(auths,
 			ssh.PasswordCallback(func() (string, error) {
@@ -274,6 +309,7 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 			}),
 		)
 	}
+
 	if len(auths) == 0 {
 		return nil, fmt.Errorf("no usable key and no password; a non-interactive run cannot ask for one")
 	}
@@ -401,6 +437,48 @@ func dialNext(prev *ssh.Client, hop jumpHop, addr string, cfg *ssh.ClientConfig)
 }
 
 // askPassword reads one password from the terminal.
+var (
+	// errPassphraseNoTerminal says the key needs a passphrase but nobody could
+	// type it: -o BatchMode=yes, or stdin is a pipe.
+	errPassphraseNoTerminal = errors.New("key needs a passphrase and no terminal is attached")
+	// errWrongPassphrase says three attempts were made and none fit.
+	errWrongPassphrase = errors.New("incorrect passphrase")
+)
+
+// keySigner loads one private key. A key that is sealed is opened by asking on
+// the terminal, the way ssh does it: the prompt names the key, the terminal
+// echo stays off, and three attempts are allowed. Without a person to answer
+// (BatchMode, or stdin is not a terminal) it gives up with a plain reason
+// instead of waiting.
+func keySigner(path string, data []byte, stdin, stderr *os.File, batch bool) (ssh.Signer, error) {
+	signer, err := ssh.ParsePrivateKey(data)
+	if err == nil {
+		return signer, nil
+	}
+	var missing *ssh.PassphraseMissingError
+	if !errors.As(err, &missing) {
+		return nil, err
+	}
+	if batch || stdin == nil || !term.IsTerminal(int(stdin.Fd())) {
+		return nil, errPassphraseNoTerminal
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		fmt.Fprintf(stderr, "Enter passphrase for key '%s': ", path)
+		line, rerr := term.ReadPassword(int(stdin.Fd()))
+		fmt.Fprintln(stderr)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if len(line) == 0 {
+			continue
+		}
+		if s, err := ssh.ParsePrivateKeyWithPassphrase(data, line); err == nil {
+			return s, nil
+		}
+	}
+	return nil, errWrongPassphrase
+}
+
 func askPassword(stderr *os.File) string {
 	fmt.Fprint(stderr, "password: ")
 	b, err := term.ReadPassword(int(os.Stdin.Fd()))
@@ -865,8 +943,10 @@ func printSSHHelp(stdout *os.File) {
   -T              no terminal
   -v              verbose
 
-Non-interactive use: with stdin not a terminal there is no pty and no password
-prompt; a missing key is an error, not a question. The remote exit status is
+A key that is passphrase-protected is asked for on the terminal, the way ssh
+does it: the prompt names the key, the echoed text stays off, three tries are
+allowed. With BatchMode or when stdin is not a terminal there is nobody to ask,
+so the key is skipped by name and a missing key is an error, not a question. The remote exit status is
 returned as the exit status of this command.
 `)
 }

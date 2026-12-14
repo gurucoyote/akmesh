@@ -28,6 +28,9 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+
+	"github.com/gurucoyote/akmesh/internal/keypem"
+	"golang.org/x/term"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +46,9 @@ type options struct {
 	keysFile string // AuthorizedKeysFile, %h is replaced by the home directory
 	password bool
 	debug    bool
+	// hostKeyPassFile holds the passphrase of a sealed host key. A service
+	// needs the file; started by hand from a terminal, sshd asks instead.
+	hostKeyPassFile string
 }
 
 func defaultOptions() *options {
@@ -71,7 +77,10 @@ func Run(args []string, stdin, stdout, stderr *os.File) int {
 			fmt.Fprintln(stdout, "  -h HOSTKEY   host key file (default /etc/ssh/ssh_host_ed25519_key);")
 			fmt.Fprintln(stdout, "               a missing key is generated once and named on stderr")
 			fmt.Fprintln(stdout, "  -d           log to stderr")
-			fmt.Fprintln(stdout, "  -o OPTION    AuthorizedKeysFile=PATH, PasswordAuthentication=yes|no")
+			fmt.Fprintln(stdout, "  -o OPTION    AuthorizedKeysFile=PATH, PasswordAuthentication=yes|no,")
+			fmt.Fprintln(stdout, "               Port=N, HostKey=PATH, HostKeyPassphraseFile=PATH")
+			fmt.Fprintln(stdout, "               A sealed host key is opened with HostKeyPassphraseFile; without")
+			fmt.Fprintln(stdout, "               one, sshd asks on the terminal it was started from.")
 			fmt.Fprintln(stdout, "  Public-key logins only; no SFTP, no root special case.")
 			return 0
 		case a == "-d":
@@ -112,7 +121,7 @@ func Run(args []string, stdin, stdout, stderr *os.File) int {
 			return 2
 		}
 	}
-	cfg, err := o.config(stderr)
+	cfg, err := o.config(stdin, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "sshd: %v\n", err)
 		return 1
@@ -154,16 +163,26 @@ func (o *options) setOption(kv string, stderr io.Writer) error {
 		o.port = n
 	case "hostkey":
 		o.hostkey = value
+	case "hostkeypassphrasefile":
+		o.hostKeyPassFile = value
 	default:
-		return fmt.Errorf("option %q is not supported (AuthorizedKeysFile=, PasswordAuthentication=, Port=, HostKey=)", key)
+		return fmt.Errorf("option %q is not supported (AuthorizedKeysFile=, PasswordAuthentication=, Port=, HostKey=, HostKeyPassphraseFile=)", key)
 	}
 	return nil
 }
 
 // config builds the ssh.ServerConfig: host key loaded or generated, and the
 // callbacks for the authentication that was allowed.
-func (o *options) config(stderr io.Writer) (*ssh.ServerConfig, error) {
-	signer, err := hostKey(o.hostkey, stderr)
+func (o *options) config(stdin *os.File, stderr io.Writer) (*ssh.ServerConfig, error) {
+	passphrase := ""
+	if o.hostKeyPassFile != "" {
+		pass, err := keypem.ReadPassphraseFile(o.hostKeyPassFile)
+		if err != nil {
+			return nil, err
+		}
+		passphrase = pass
+	}
+	signer, err := hostKey(o.hostkey, passphrase, stdin, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -198,13 +217,43 @@ func (o *options) config(stderr io.Writer) (*ssh.ServerConfig, error) {
 // hostKey loads the host key, generating it once when the file does not exist.
 // The generated key is announced on stderr, because a new fingerprint breaks
 // every known_hosts entry and the caller has to know.
-func hostKey(path string, stderr io.Writer) (ssh.Signer, error) {
+func hostKey(path, passphrase string, stdin *os.File, stderr io.Writer) (ssh.Signer, error) {
 	if path == "" {
 		path = "/etc/ssh/ssh_host_ed25519_key"
 	}
 	data, err := os.ReadFile(path)
 	if err == nil {
 		signer, err := ssh.ParsePrivateKey(data)
+		if err == nil {
+			return signer, nil
+		}
+		var missing *ssh.PassphraseMissingError
+		if !errors.As(err, &missing) {
+			return nil, fmt.Errorf("host key %s: %v", path, err)
+		}
+		pass := passphrase
+		if pass == "" {
+			// Started by hand, a server may ask; run from a service, it may not,
+			// because nobody would answer and the start would hang.
+			if stdin == nil || !term.IsTerminal(int(stdin.Fd())) {
+				return nil, fmt.Errorf("host key %s is passphrase-protected: give -o HostKeyPassphraseFile=PATH, or start sshd from a terminal to be asked", path)
+			}
+			for attempt := 1; attempt <= 3 && pass == ""; attempt++ {
+				fmt.Fprintf(stderr, "Enter passphrase for host key '%s': ", path)
+				line, rerr := term.ReadPassword(int(stdin.Fd()))
+				fmt.Fprintln(stderr)
+				if rerr != nil {
+					return nil, rerr
+				}
+				if len(line) > 0 {
+					pass = string(line)
+				}
+			}
+			if pass == "" {
+				return nil, fmt.Errorf("host key %s: no passphrase given", path)
+			}
+		}
+		signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(pass))
 		if err != nil {
 			return nil, fmt.Errorf("host key %s: %v", path, err)
 		}

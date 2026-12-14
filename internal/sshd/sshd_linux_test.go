@@ -31,7 +31,7 @@ func startServer(t *testing.T) *server {
 	t.Helper()
 	dir := t.TempDir()
 	hostkey := filepath.Join(dir, "hostkey")
-	if _, err := hostKey(hostkey, os.Stderr); err != nil {
+	if _, err := hostKey(hostkey, "", nil, os.Stderr); err != nil {
 		t.Fatalf("host key: %v", err)
 	}
 	clientSigner := newKey(t)
@@ -48,7 +48,7 @@ func startServer(t *testing.T) *server {
 	o.hostkey = hostkey
 	o.keysFile = authFile
 	o.debug = false
-	cfg, err := o.config(os.Stderr)
+	cfg, err := o.config(nil, os.Stderr)
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestSubsystemRefused(t *testing.T) {
 func TestHostKeyGeneratedOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key")
 	var log bytes.Buffer
-	first, err := hostKey(path, &log)
+	first, err := hostKey(path, "", nil, &log)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestHostKeyGeneratedOnce(t *testing.T) {
 	if block, _ := pem.Decode(data); block == nil {
 		t.Fatalf("host key file is not PEM")
 	}
-	second, err := hostKey(path, ioDiscard{})
+	second, err := hostKey(path, "", nil, ioDiscard{})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -270,5 +270,54 @@ func TestOptionErrors(t *testing.T) {
 	}
 	if err := o.setOption("PasswordAuthentication=yes", ioDiscard{}); err != nil || !o.password {
 		t.Fatalf("password option: %v %v", err, o.password)
+	}
+}
+
+// TestSealedHostKey: a host key with a passphrase is opened by the file the
+// service gets, is refused without one, and never hangs on a pipe.
+func TestSealedHostKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "host_ed25519_key")
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "sealed host key", []byte("geheim"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// No passphrase, no terminal: a plain message, not a wait.
+	_, err = hostKey(path, "", nil, ioDiscard{})
+	if err == nil || !strings.Contains(err.Error(), "HostKeyPassphraseFile") {
+		t.Fatalf("without passphrase: %v", err)
+	}
+	// The passphrase from the file opens it.
+	signer, err := hostKey(path, "geheim", nil, ioDiscard{})
+	if err != nil {
+		t.Fatalf("with passphrase: %v", err)
+	}
+	if signer.PublicKey().Type() != "ssh-ed25519" {
+		t.Fatalf("wrong key type %s", signer.PublicKey().Type())
+	}
+	// A wrong passphrase is refused, and names the file.
+	if _, err := hostKey(path, "falsch", nil, ioDiscard{}); err == nil {
+		t.Fatal("a wrong passphrase was accepted")
+	}
+	// The option is read: -o HostKeyPassphraseFile= passes it on.
+	passFile := filepath.Join(dir, "pass")
+	if err := os.WriteFile(passFile, []byte("geheim\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := defaultOptions()
+	o.hostkey = path
+	if err := o.setOption("HostKeyPassphraseFile="+passFile, ioDiscard{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.config(nil, ioDiscard{}); err != nil {
+		t.Fatalf("config with the passphrase file: %v", err)
 	}
 }

@@ -34,6 +34,8 @@ type options struct {
 	encrypt   bool
 	help      bool
 	seenModes int
+	ask       bool
+	askNew    bool
 }
 
 func usageText() string {
@@ -45,6 +47,8 @@ Read, seal or open a private key file (PEM: PKCS#8, PKCS#1, SEC1, RSA-PSS).
   -decrypt                         write the unsealed key
   -encrypt                         seal the key with -new-passphrase-file
   -passphrase-file FILE            passphrase that opens the key as it is
+  -ask-passphrase                  type it instead; needs a terminal, no echo
+  -ask-new-passphrase              type the new one with -encrypt
   -new-passphrase-file FILE        passphrase to seal it with
   -cipher NAME                     with -encrypt: aes-256-cbc (default),
                                    aes-128-cbc, aes-192-cbc, des-ede3-cbc
@@ -79,6 +83,10 @@ func Run(args []string, stdin, stdout, stderr *os.File) int {
 		case "-h", "--help", "-help":
 			fmt.Fprint(stdout, usageText())
 			return 0
+		case "-ask-passphrase", "--ask-passphrase":
+			o.ask = true
+		case "-ask-new-passphrase", "--ask-new-passphrase":
+			o.askNew = true
 		case "-info", "--info":
 			o.seenModes += 1
 		case "-decrypt", "--decrypt":
@@ -153,14 +161,44 @@ func Run(args []string, stdin, stdout, stderr *os.File) int {
 		fmt.Fprintln(stderr, "Try 'keycrypt --help' for more information.")
 		return 2
 	}
-	if err := run(o, stdin, stdout); err != nil {
+	if o.ask && o.inPass != "" {
+		fmt.Fprintln(stderr, "keycrypt: -ask-passphrase and -passphrase-file say where the passphrase comes from; pick one")
+		return 2
+	}
+	if o.askNew && o.newPass != "" {
+		fmt.Fprintln(stderr, "keycrypt: -ask-new-passphrase and -new-passphrase-file say where the passphrase comes from; pick one")
+		return 2
+	}
+	if o.askNew && !o.encrypt {
+		fmt.Fprintln(stderr, "keycrypt: -ask-new-passphrase only means something with -encrypt")
+		return 2
+	}
+	if (o.ask || o.askNew) && o.file == "-" {
+		fmt.Fprintln(stderr, "keycrypt: -ask-passphrase reads stdin, so FILE cannot be - too")
+		return 2
+	}
+	if err := run(o, stdin, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "keycrypt: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func run(o options, stdin, stdout *os.File) error {
+func run(o options, stdin, stdout, stderr *os.File) error {
+	if o.ask {
+		pass, err := keypem.ReadPassphraseTerminal(stdin, stderr, "passphrase for "+o.file+": ")
+		if err != nil {
+			return err
+		}
+		o.inPass = pass
+	}
+	if o.askNew {
+		pass, err := keypem.ReadPassphraseTerminal(stdin, stderr, "new passphrase: ")
+		if err != nil {
+			return err
+		}
+		o.newPass = pass
+	}
 	data, err := readFile(o.file, stdin)
 	if err != nil {
 		return err

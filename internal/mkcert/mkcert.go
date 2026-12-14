@@ -56,6 +56,9 @@ type options struct {
 	caPassphrase  string
 	// cipher names the PBES2 cipher; empty means aes-256-cbc.
 	cipher string
+	// askKey and askCA read the passphrases from a terminal instead of a file.
+	askKey bool
+	askCA  bool
 	// install puts the CA into the system trust store, uninstall takes it out.
 	install   bool
 	uninstall bool
@@ -176,6 +179,10 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			} else {
 				o.keyPassphrase = pass
 			}
+		case "-ask-key-passphrase", "--ask-key-passphrase":
+			o.askKey = true
+		case "-ask-ca-passphrase", "--ask-ca-passphrase":
+			o.askCA = true
 		case "-key-cipher", "--key-cipher":
 			v, ok := value()
 			if !ok {
@@ -201,6 +208,30 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			fmt.Fprintf(stderr, "mkcert: unexpected operand '%s'\n", a)
 			return 1
 		}
+	}
+	if o.askKey && o.keyPassphrase != "" {
+		fmt.Fprintln(stderr, "mkcert: -ask-key-passphrase and -key-passphrase-file say where the passphrase comes from; pick one")
+		return 1
+	}
+	if o.askCA && o.caPassphrase != "" {
+		fmt.Fprintln(stderr, "mkcert: -ask-ca-passphrase and -ca-passphrase-file say where the passphrase comes from; pick one")
+		return 1
+	}
+	if o.askKey {
+		pass, err := keypem.ReadPassphraseTerminal(stdin, stderr, "passphrase for the new key: ")
+		if err != nil {
+			fmt.Fprintf(stderr, "mkcert: %v\n", err)
+			return 1
+		}
+		o.keyPassphrase = pass
+	}
+	if o.askCA {
+		pass, err := keypem.ReadPassphraseTerminal(stdin, stderr, "passphrase for the CA key: ")
+		if err != nil {
+			fmt.Fprintf(stderr, "mkcert: %v\n", err)
+			return 1
+		}
+		o.caPassphrase = pass
 	}
 	if o.org == "" {
 		// The environment is for a whole session (a build or a test rig that

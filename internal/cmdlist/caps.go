@@ -163,6 +163,7 @@ var caps = map[string]string{
 	// unseal, and both write material that did not exist before (acmesh-28we).
 	"mkcert":   CapKeys,
 	"keycrypt": CapKeys,
+	"sign":     CapKeys, // it opens a private key and writes what only that key can make
 	// install (4).
 	"apk":       CapInstall,
 	"apkbuild":  CapInstall,

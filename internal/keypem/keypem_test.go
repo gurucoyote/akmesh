@@ -243,3 +243,24 @@ func TestOpenSSLCrossCheck(t *testing.T) {
 		t.Fatalf("wrong passphrase on an openssl key: %v, want ErrBadPassphrase", err)
 	}
 }
+
+// TestTerminalPassphraseNeedsATerminal: a pipe is not a person. Without a real
+// terminal the call refuses instead of waiting for a line that never comes.
+func TestTerminalPassphraseNeedsATerminal(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	var prompt strings.Builder
+	if _, err := ReadPassphraseTerminal(r, &prompt, "passphrase: "); !errors.Is(err, ErrNotATerminal) {
+		t.Fatalf("pipe: %v, want ErrNotATerminal", err)
+	}
+	if prompt.String() != "" {
+		t.Fatalf("prompted (%q) before knowing that nobody can answer", prompt.String())
+	}
+	if _, err := ReadPassphraseTerminal(nil, &prompt, "x"); !errors.Is(err, ErrNotATerminal) {
+		t.Fatalf("nil stdin: %v", err)
+	}
+}

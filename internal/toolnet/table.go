@@ -11,6 +11,7 @@ import "github.com/gurucoyote/akmesh/internal/cmdrun"
 var Commands = map[string]cmdrun.Func{
 	"certinfo": runCertinfo,
 	"keycrypt": runKeycrypt,
+	"sign":     runSign,
 	"mkcert":   runMkcert,
 	"verify":   runVerify,
 }

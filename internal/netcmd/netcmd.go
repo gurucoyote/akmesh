@@ -17,6 +17,7 @@ import (
 	"github.com/gurucoyote/akmesh/internal/mkcert"
 	"github.com/gurucoyote/akmesh/internal/multicall"
 	"github.com/gurucoyote/akmesh/internal/net"
+	"github.com/gurucoyote/akmesh/internal/sign"
 	"github.com/gurucoyote/akmesh/internal/usage"
 )
 
@@ -45,6 +46,9 @@ var Prog = multicall.Prog{
 		"httpd": httpd.Run,
 		"keycrypt": func(args []string, stdin, stdout, stderr *os.File) int {
 			return usage.Run("keycrypt", args, stdin, stdout, stderr, keycrypt.Run)
+		},
+		"sign": func(args []string, stdin, stdout, stderr *os.File) int {
+			return usage.Run("sign", args, stdin, stdout, stderr, sign.Run)
 		},
 		"mkcert": func(args []string, stdin, stdout, stderr *os.File) int {
 			return usage.Run("mkcert", args, stdin, stdout, stderr, mkcert.Run)

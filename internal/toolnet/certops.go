@@ -7,6 +7,7 @@ import (
 	"github.com/gurucoyote/akmesh/internal/certverify"
 	"github.com/gurucoyote/akmesh/internal/keycrypt"
 	"github.com/gurucoyote/akmesh/internal/mkcert"
+	"github.com/gurucoyote/akmesh/internal/sign"
 )
 
 // The certificate commands live in their own packages (acmesh-vcl, acmesh-pav,
@@ -23,6 +24,12 @@ func runMkcert(args []string, stdin *os.File, stdout, stderr *os.File) int {
 // file, with the reader mkcert uses.
 func runKeycrypt(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	return keycrypt.Run(args, stdin, stdout, stderr)
+}
+
+// runSign makes and checks a signature over a file, with the keys the other
+// key tools write.
+func runSign(args []string, stdin *os.File, stdout, stderr *os.File) int {
+	return sign.Run(args, stdin, stdout, stderr)
 }
 
 func runVerify(args []string, stdin *os.File, stdout, stderr *os.File) int {

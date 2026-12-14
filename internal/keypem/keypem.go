@@ -16,8 +16,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 // The two ways opening a key can fail for a reason the caller should tell
@@ -132,6 +135,38 @@ func ReadPassphraseFile(path string) (string, error) {
 		return "", fmt.Errorf("%s: the passphrase file is empty", path)
 	}
 	return line, nil
+}
+
+// ErrNotATerminal says a passphrase was to be typed but nobody is typing.
+var ErrNotATerminal = errors.New("no terminal is attached, so a typed passphrase would wait forever; use -passphrase-file")
+
+// ReadPassphraseTerminal reads a passphrase a person types. It insists on a real
+// terminal: without one a prompt would hang whatever called us, which is exactly
+// the failure a harness cannot report. The prompt goes to stderr so stdout stays
+// clean, and the terminal echo is off, because an echoed secret is a secret read
+// aloud by a screenreader and left in the scrollback.
+func ReadPassphraseTerminal(stdin *os.File, stderr io.Writer, prompt string) (string, error) {
+	if stdin == nil {
+		return "", ErrNotATerminal
+	}
+	st, err := stdin.Stat()
+	if err != nil {
+		return "", err
+	}
+	if st.Mode()&os.ModeCharDevice == 0 {
+		return "", ErrNotATerminal
+	}
+	fmt.Fprint(stderr, prompt)
+	line, err := term.ReadPassword(int(stdin.Fd()))
+	fmt.Fprintln(stderr)
+	if err != nil {
+		return "", err
+	}
+	pass := strings.TrimSpace(string(line))
+	if pass == "" {
+		return "", errors.New("empty passphrase")
+	}
+	return pass, nil
 }
 
 // CipherNames lists what EncodePrivateKey accepts, default first.

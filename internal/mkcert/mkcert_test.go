@@ -424,6 +424,24 @@ func TestInstallNeedsACA(t *testing.T) {
 	}
 }
 
+// TestAskPassphraseNeedsATerminal: the interactive flag is honest about needing
+// a person; a harness that calls it gets a message, not a hang.
+func TestAskPassphraseNeedsATerminal(t *testing.T) {
+	dir := t.TempDir()
+	_, stderr, code := run(t, dir, "-host", "x.test", "-ask-key-passphrase", "-out", filepath.Join(dir, "leaf"))
+	if code != 1 || !strings.Contains(stderr, "no terminal is attached") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	pass := filepath.Join(dir, "p")
+	if err := os.WriteFile(pass, []byte("geheim\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code = run(t, dir, "-host", "x.test", "-ask-key-passphrase", "-key-passphrase-file", pass, "-out", filepath.Join(dir, "leaf2"))
+	if code != 1 || !strings.Contains(stderr, "pick one") {
+		t.Fatalf("both sources: exit %d, stderr %q", code, stderr)
+	}
+}
+
 // TestEncryptedKeys: a key written with -key-passphrase-file is sealed (PBES2)
 // and opens again with the same passphrase; an encrypted CA key is reused with
 // -ca-passphrase-file. The leaf must still verify against that CA, which is what

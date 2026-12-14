@@ -186,6 +186,7 @@ var groups = map[string]string{
 	"man":       System,
 	"mkcert":    System,
 	"keycrypt":  System, // writes a key file, like mkcert
+	"sign":      System, // reads a key, writes a signature
 	"mknod":     System,
 	"mount":     System,
 	"mountwin":  System,

@@ -456,12 +456,34 @@ var Texts = map[string]Entry{
 			"  called pkill when that shell has the pattern in its arguments: run\n" +
 			"  pgrep with the same flags first.",
 	},
+	"sign": {
+		"-key KEY [-verify SIG] [-hash NAME] [-pss] [-saltlen N] [-p1363] [-passphrase-file FILE] [-out FILE] [-base64] FILE",
+		"  -key FILE           private key to sign with; for -verify a public key or a\n" +
+			"                      certificate (a private key works too)\n" +
+			"  -verify SIG         check SIG instead of signing; exit 0 only when it fits\n" +
+			"  -hash NAME          sha256 (default), sha384, sha512; Ed25519 hashes itself\n" +
+			"                      and refuses this flag\n" +
+			"  -pss                RSA-PSS instead of PKCS#1 v1.5\n" +
+			"  -saltlen N          PSS salt: 0 is the digest length (default), -1 uses what\n" +
+			"                      fits, any other number is taken literally\n" +
+			"  -p1363              ECDSA as raw r||s instead of the DER SEQUENCE\n" +
+			"  -passphrase-file F  passphrase for a sealed signing key, from a file\n" +
+			"  -ask-passphrase     type it instead; needs a real terminal, read without echo\n" +
+			"  -out FILE           write the signature there instead of stdout\n" +
+			"  -base64             signature as base64 text, in and out\n" +
+			"  FILE                the file to sign, - for stdin; FILE and -verify cannot\n" +
+			"                      both be -\n" +
+			"  A signature is never checked without a key: there is no mode that passes\n" +
+			"  without one.",
+	},
 	"keycrypt": {
 		"[-info|-decrypt|-encrypt] [-passphrase-file FILE] [-new-passphrase-file FILE] [-cipher NAME] [-out FILE] FILE",
 		"  -info               say what the key is: type, size, sealed or plain (default)\n" +
 			"  -decrypt            write the key unsealed, to -out or stdout\n" +
 			"  -encrypt            seal the key (PBES2) with -new-passphrase-file\n" +
 			"  -passphrase-file F  passphrase that opens the key as it is\n" +
+			"  -ask-passphrase     type it instead; needs a real terminal, read without echo\n" +
+			"  -ask-new-passphrase type the new passphrase with -encrypt\n" +
 			"  -new-passphrase-file F\n" +
 			"                      passphrase to seal it with\n" +
 			"  -cipher NAME        aes-256-cbc (default), aes-128-cbc, aes-192-cbc or\n" +

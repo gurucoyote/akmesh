@@ -37,7 +37,7 @@ func helpOf(t *testing.T, name string) string {
 // TestTableIsTheNetworkJob pins what this binary is. A name that appears here by
 // accident costs a library; a name that disappears breaks a caller silently.
 func TestTableIsTheNetworkJob(t *testing.T) {
-	want := "certinfo curl httpd keycrypt mkcert scp ssh verify wget"
+	want := "certinfo curl httpd keycrypt mkcert scp sign ssh verify wget"
 	if got := strings.Join(Names(), " "); got != want {
 		t.Fatalf("Tabelle ist %q,\nerwartet     %q", got, want)
 	}

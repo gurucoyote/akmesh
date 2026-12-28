@@ -83,6 +83,11 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 		{"exit on an earlier line", c("trap 'echo bye' EXIT\nexit 3\necho no"), "bye\n", 3},
 
 		{"ulimit", c(`ulimit -n 100; ulimit -n; sh -c 'ulimit -n'; ulimit -c 0; ulimit -Hc; ulimit -n 40; exec sh -c "ulimit -n"`), "100\n100\n0\n40\n", 0},
+
+		{"empty fields", c(`IFS=:; x=a::c; set -- $x; echo $#; x=:b:; set -- $x; echo $#`), "3\n2\n", 0},
+		{"blanks around a delimiter", c(`IFS=' :'; x=' a : b::c '; set -- $x; printf '<%s>' "$@"`), "<a><b><><c>", 0},
+		{"quotes in an operand", c(`printf '<%s>' ${u:-"a  b" c}; set -- "a b" c; printf '<%s>' ${1+"$@"}`), "<a  b><c><a b><c>", 0},
+		{"quoted nothing after a split", c(`x='a '; set -- $x""; echo $#`), "2\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

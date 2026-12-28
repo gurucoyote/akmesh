@@ -1,0 +1,197 @@
+# akmesh fork of mvdan.cc/sh: unquoted words are split as POSIX says.
+#
+# A character of IFS other than whitespace ends a field even when it is empty:
+# with IFS=: the value a::b is three fields, upstream dropped the middle one and
+# every later one moved to the wrong place. An empty "" next to such a value
+# keeps its own field. And in ${x:-"a  b"} or ${1+"$@"} the quotes of the
+# word count; upstream split it like the unquoted text around it.
+--- a/expand/expand.go
++++ b/expand/expand.go
+@@ -980,6 +980,9 @@ func (e *expander) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
+ 	fields := e.fieldsAlloc[:0]
+ 	curField := e.fieldAlloc[:0]
+ 	allowEmpty := false
++	// afterSpace is set once IFS whitespace has ended a field, so that a
++	// delimiter which follows, as in "a : b", does not end another one.
++	afterSpace := false
+ 	// flush ends the current field, if any,
+ 	// reporting false once there are too many fields.
+ 	flush := func() bool {
+@@ -988,6 +991,7 @@ func (e *expander) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
+ 			curField = nil
+ 			e.fields++
+ 		}
++		afterSpace = false
+ 		return e.fields <= internal.MaxExpandFields
+ 	}
+ 	// splitAdd adds val, split into fields, reporting false like flush.
+@@ -999,9 +1003,17 @@ func (e *expander) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
+ 					curField = append(curField, fieldPart{val: val[fieldStart:i]})
+ 					fieldStart = -1
+ 				}
++				// As per POSIX, whitespace only separates fields, while any
++				// other IFS character ends one, even an empty one: a::b.
++				space, ended := e.ifsWhitespace(r), len(curField) > 0
++				if !space && !ended && !afterSpace {
++					curField = append(curField, fieldPart{})
++				}
++				wasAfterSpace := afterSpace
+ 				if !flush() {
+ 					return false
+ 				}
++				afterSpace = space && (ended || wasAfterSpace)
+ 			} else {
+ 				if fieldStart < 0 { // starting a new field
+ 					fieldStart = i
+@@ -1013,18 +1025,40 @@ func (e *expander) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
+ 		}
+ 		return true
+ 	}
+-	for i, wp := range wps {
+-		switch wp := wp.(type) {
++	// With operand set, the parts are the word of an operator like ${x:-word},
++	// whose unquoted text is split as well, but whose quoted text is not.
++	var addPart func(wps []syntax.WordPart, i int, operand bool) error
++	addPart = func(wps []syntax.WordPart, i int, operand bool) error {
++		switch wp := wps[i].(type) {
+ 		case *syntax.Lit:
+ 			s := wp.Value
+ 			if i == 0 {
+ 				prefix, rest := e.expandUser(s, len(wps) > 1, false)
+-				curField = append(curField, fieldPart{
+-					quote: quoteSingle,
+-					val:   prefix,
+-				})
++				if prefix != "" || !operand {
++					curField = append(curField, fieldPart{
++						quote: quoteSingle,
++						val:   prefix,
++					})
++				}
+ 				s = rest
+ 			}
++			if operand {
++				for {
++					before, escaped, after, ok := internal.CutEscape(s)
++					if !ok {
++						break
++					}
++					if !splitAdd(before) {
++						return errTooManyFields
++					}
++					curField = append(curField, fieldPart{quote: quoteSingle, val: escaped})
++					s = after
++				}
++				if !splitAdd(s) {
++					return errTooManyFields
++				}
++				return nil
++			}
+ 			curField, s = appendUnescaped(curField, s)
+ 			curField = append(curField, fieldPart{val: s})
+ 		case *syntax.SglQuoted:
+@@ -1110,17 +1144,20 @@ func (e *expander) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
+ 				return nil
+ 			}
+ 			if err := appendParts(wp.Parts, false); err != nil {
+-				return nil, err
++				return err
+ 			}
+ 			if list && !listElems && !slices.ContainsFunc(curField[start:], func(part fieldPart) bool { return part.val != "" }) {
+ 				curField = curField[:start] // the empty parts produce no field
+ 			} else {
+ 				allowEmpty = true
++				if len(curField) == 0 {
++					curField = append(curField, fieldPart{quote: quoteDouble}) // $x""
++				}
+ 			}
+ 		case *syntax.ParamExp:
+ 			p, err := e.resolveParam(wp)
+ 			if err != nil {
+-				return nil, err
++				return err
+ 			}
+ 			if elems, ok := e.unquotedElemFields(wp, p); ok {
+ 				// Unquoted "*" or "@" expansions produce one field per
+@@ -1128,43 +1165,58 @@ func (e *expander) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
+ 				// fields when IFS is empty.
+ 				for j, elem := range elems {
+ 					if (j > 0 && !flush()) || !splitAdd(elem) {
+-						return nil, errTooManyFields
++						return errTooManyFields
+ 					}
+ 				}
+-				continue
++				return nil
++			}
++			if word, ok, err := e.operandWord(wp, &p); err != nil {
++				return err
++			} else if ok {
++				if word == nil {
++					return nil
++				}
++				e.depth++
++				defer func() { e.depth-- }()
++				for j := range word.Parts {
++					if err := addPart(word.Parts, j, true); err != nil {
++						return err
++					}
++				}
++				return nil
+ 			}
+ 			val, err := e.paramExpResolved(wp, p, false)
+ 			if err != nil {
+-				return nil, err
++				return err
+ 			}
+ 			if !splitAdd(val) {
+-				return nil, errTooManyFields
++				return errTooManyFields
+ 			}
+ 		case *syntax.CmdSubst:
+ 			val, err := e.cmdSubst(wp)
+ 			if err != nil {
+-				return nil, err
++				return err
+ 			}
+ 			if !splitAdd(val) {
+-				return nil, errTooManyFields
++				return errTooManyFields
+ 			}
+ 		case *syntax.ArithmExp:
+ 			val, err := e.arithmExpansion(wp)
+ 			if err != nil {
+-				return nil, err
++				return err
+ 			}
+ 			curField = append(curField, fieldPart{val: val})
+ 		case *syntax.ProcSubst:
+ 			path, err := e.procSubst(wp)
+ 			if err != nil {
+-				return nil, err
++				return err
+ 			}
+ 			if !splitAdd(path) {
+-				return nil, errTooManyFields
++				return errTooManyFields
+ 			}
+ 		case *syntax.ExtGlob:
+ 			if !e.ExtGlob {
+-				return nil, fmt.Errorf("extended globbing operator used without the \"extglob\" option set")
++				return fmt.Errorf("extended globbing operator used without the \"extglob\" option set")
+ 			}
+ 			// We don't translate or interpret the pattern here in any way;
+ 			// that's done later when globbing takes place via [pattern.Regexp].
+@@ -1177,6 +1229,12 @@ func (e *expander) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
+ 		default:
+ 			panic(fmt.Sprintf("unhandled word part: %T", wp))
+ 		}
++		return nil
++	}
++	for i := range wps {
++		if err := addPart(wps, i, false); err != nil {
++			return nil, err
++		}
+ 	}
+ 	if allowEmpty && len(fields) == 0 {
+ 		curField = append(curField, fieldPart{}) // an empty field

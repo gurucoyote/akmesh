@@ -23,6 +23,16 @@ so a figure stands with its description and no image data.
 
 // RunHTML is the command line of pdf2html.
 func RunHTML(args []string, stdin *os.File, stdout, stderr *os.File) int {
+	w := bufio.NewWriter(stdout)
+	code := runHTML(args, stdin, w, stderr)
+	if err := w.Flush(); err != nil {
+		fmt.Fprintf(stderr, "pdf2html: %v\n", err)
+		return 1
+	}
+	return code
+}
+
+func runHTML(args []string, stdin *os.File, w *bufio.Writer, stderr *os.File) int {
 	var files []string
 	for _, a := range args {
 		switch {
@@ -39,8 +49,6 @@ func RunHTML(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		}
 	}
 
-	w := bufio.NewWriter(stdout)
-	defer w.Flush()
 	if len(files) == 0 {
 		data, err := io.ReadAll(stdin)
 		if err != nil {

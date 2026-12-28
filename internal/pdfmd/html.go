@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 // HTML returns the document as one HTML page.
@@ -40,7 +41,7 @@ func HTML(data []byte) (string, error) {
 		return "", err
 	}
 	var rendered bytes.Buffer
-	if err := goldmark.New().Convert([]byte(md), &rendered); err != nil {
+	if err := goldmark.New(goldmark.WithExtensions(extension.Table)).Convert([]byte(md), &rendered); err != nil {
 		return "", fmt.Errorf("markdown to html: %w", err)
 	}
 	return htmlPage(rendered.String(), ""), nil
@@ -126,13 +127,18 @@ func htmlWrite(e *structElem, b *strings.Builder, text structText, fallbackPage 
 		if txt := e.ownText(text, fallbackPage); txt != "" {
 			b.WriteString("<h" + role[1:] + ">" + escHTML(txt) + "</h" + role[1:] + ">\n")
 		}
-	case role == "P", role == "Caption", role == "Note":
+	case role == "P", role == "Caption":
 		if txt := e.ownText(text, fallbackPage); txt != "" {
 			b.WriteString("<p>" + escHTML(txt) + "</p>\n")
 		}
+		for _, kid := range e.nested() {
+			htmlWrite(kid, b, text, fallbackPage)
+		}
 	case role == "BlockQuote":
-		if txt := e.ownText(text, fallbackPage); txt != "" {
-			b.WriteString("<blockquote><p>" + escHTML(txt) + "</p></blockquote>\n")
+		var inner strings.Builder
+		htmlWriteParts(e, &inner, text, fallbackPage)
+		if inner.Len() > 0 {
+			b.WriteString("<blockquote>" + strings.TrimSpace(inner.String()) + "</blockquote>\n")
 		}
 	case role == "Code":
 		if txt := e.ownText(text, fallbackPage); txt != "" {
@@ -146,6 +152,9 @@ func htmlWrite(e *structElem, b *strings.Builder, text structText, fallbackPage 
 		if txt := e.ownText(text, fallbackPage); txt != "" {
 			b.WriteString("<p>" + escHTML(txt) + "</p>\n")
 		}
+		for _, kid := range e.nested() {
+			htmlWrite(kid, b, text, fallbackPage)
+		}
 	case role == "Table":
 		htmlWriteTable(e, b, text, fallbackPage)
 	case role == "Figure":
@@ -157,24 +166,20 @@ func htmlWrite(e *structElem, b *strings.Builder, text structText, fallbackPage 
 			alt = "Bild"
 		}
 		b.WriteString(`<figure><img alt="` + escHTML(alt) + `"/></figure>` + "\n")
-	case role == "":
-		for _, k := range e.kids {
-			if kid, ok := k.(*structElem); ok {
-				htmlWrite(kid, b, text, fallbackPage)
-			}
-		}
 	default:
-		// Unknown block: its text still belongs to the document.
-		if txt := e.ownText(text, fallbackPage); txt != "" {
-			b.WriteString("<p>" + escHTML(txt) + "</p>\n")
-		}
-		for _, k := range e.kids {
-			kid, ok := k.(*structElem)
-			if !ok || inlineRole(normalizeRole(kid.role)) {
-				continue
-			}
+		// A group or an unknown block: its text still belongs to the document.
+		htmlWriteParts(e, b, text, fallbackPage)
+	}
+}
+
+// htmlWriteParts writes what a grouping element holds, in order.
+func htmlWriteParts(e *structElem, b *strings.Builder, text structText, fallbackPage string) {
+	for _, part := range e.parts(text, fallbackPage) {
+		if kid, ok := part.(*structElem); ok {
 			htmlWrite(kid, b, text, fallbackPage)
+			continue
 		}
+		b.WriteString("<p>" + escHTML(part.(string)) + "</p>\n")
 	}
 }
 
@@ -189,7 +194,7 @@ func htmlWriteList(e *structElem, b *strings.Builder, text structText, fallbackP
 		b.WriteString("<li>" + escHTML(it.text))
 		for _, sub := range it.nested {
 			var inner strings.Builder
-			htmlWriteList(sub, &inner, text, fallbackPage)
+			htmlWrite(sub, &inner, text, fallbackPage)
 			b.WriteString("\n" + inner.String())
 		}
 		b.WriteString("</li>\n")
@@ -197,7 +202,7 @@ func htmlWriteList(e *structElem, b *strings.Builder, text structText, fallbackP
 	b.WriteString("</ul>\n")
 }
 
-// listItem is one entry of a list: its text and the lists inside it.
+// listItem is one entry of a list: its text and the lists and tables inside it.
 type listItem struct {
 	text   string
 	nested []*structElem
@@ -208,16 +213,17 @@ func listItems(e *structElem, text structText, fallbackPage string) []listItem {
 	var items []listItem
 	for _, k := range e.kids {
 		kid, ok := k.(*structElem)
-		if !ok || normalizeRole(kid.role) != "LI" {
+		if !ok {
 			continue
 		}
-		it := listItem{text: kid.ownText(text, fallbackPage)}
-		for _, kk := range kid.kids {
-			sub, ok := kk.(*structElem)
-			if !ok || normalizeRole(sub.role) != "L" {
+		it := listItem{text: kid.ownText(text, fallbackPage), nested: kid.nested()}
+		if ownBlock(normalizeRole(kid.role)) {
+			// A list directly inside a list belongs to the item before it.
+			it = listItem{nested: []*structElem{kid}}
+			if n := len(items); n > 0 {
+				items[n-1].nested = append(items[n-1].nested, kid)
 				continue
 			}
-			it.nested = append(it.nested, sub)
 		}
 		if it.text == "" && len(it.nested) == 0 {
 			continue
@@ -229,37 +235,19 @@ func listItems(e *structElem, text structText, fallbackPage string) []listItem {
 
 // htmlWriteTable renders a table, a head row as a head row.
 func htmlWriteTable(e *structElem, b *strings.Builder, text structText, fallbackPage string) {
+	for _, k := range e.kids {
+		if kid, ok := k.(*structElem); ok && normalizeRole(kid.role) == "Caption" {
+			htmlWrite(kid, b, text, fallbackPage)
+		}
+	}
 	var rows [][]string
 	var head []string
-	for _, k := range e.kids {
-		row, ok := k.(*structElem)
-		if !ok || normalizeRole(row.role) != "TR" {
+	for _, row := range e.tableRows(text) {
+		if row.head && head == nil && len(rows) == 0 {
+			head = row.cells
 			continue
 		}
-		var cells []string
-		header := 0
-		for _, kk := range row.kids {
-			cell, ok := kk.(*structElem)
-			if !ok {
-				continue
-			}
-			role := normalizeRole(cell.role)
-			if role != "TD" && role != "TH" {
-				continue
-			}
-			if role == "TH" {
-				header++
-			}
-			cells = append(cells, cell.ownText(text, fallbackPage))
-		}
-		if len(cells) == 0 || strings.TrimSpace(strings.Join(cells, "")) == "" {
-			continue
-		}
-		if header == len(cells) && head == nil {
-			head = cells
-			continue
-		}
-		rows = append(rows, cells)
+		rows = append(rows, row.cells)
 	}
 	if len(head) == 0 && len(rows) == 0 {
 		return

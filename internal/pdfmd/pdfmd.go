@@ -22,12 +22,17 @@ package pdfmd
 
 import (
 	"bytes"
+	"cmp"
 	"compress/flate"
 	"compress/zlib"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 // Convert returns the text of a PDF, one paragraph per line.
@@ -154,67 +159,69 @@ func parseObjects(data []byte) map[string]*object {
 			obj.dict = raw[:sIdx]
 		}
 		out[h.key] = obj
+		// Right here and not at the end: a file that was edited carries the old
+		// and the new version of an object, and the later one in the file counts,
+		// inside a stream or not.
+		expandObjectStream(out, obj)
 	}
-	expandObjectStreams(out)
 	return out
 }
 
-// expandObjectStreams unpacks the objects that a writer put into an object
+// expandObjectStream unpacks the objects that a writer put into an object
 // stream (/Type /ObjStm) instead of writing them on their own.
 //
 // It matters more than it sounds: a PDF writer that compresses its objects
 // hides the structure tree in there, and a reader that only follows "N G obj"
 // sees a document with no structure at all.
-func expandObjectStreams(out map[string]*object) {
-	for _, obj := range out {
-		if !hasTag(obj.dict, "/Type/ObjStm") || len(obj.stream) == 0 {
+func expandObjectStream(out map[string]*object, obj *object) {
+	if !hasTag(obj.dict, "/Type/ObjStm") {
+		return
+	}
+	stream := decoded(obj)
+	first := 0
+	if raw := strings.TrimSpace(value(obj.dict, "First")); raw != "" {
+		first, _ = strconv.Atoi(strings.Fields(raw)[0])
+	}
+	n := 0
+	if raw := strings.TrimSpace(value(obj.dict, "N")); raw != "" {
+		n, _ = strconv.Atoi(strings.Fields(raw)[0])
+	}
+	if first <= 0 || first > len(stream) {
+		return
+	}
+	// The header is "num offset num offset ...", one pair per object.
+	head := strings.Fields(string(stream[:first]))
+	type entry struct {
+		key  string
+		from int
+	}
+	var entries []entry
+	for i := 0; i+1 < len(head); i += 2 {
+		key := head[i]
+		off, err := strconv.Atoi(head[i+1])
+		if err != nil || key == "" {
 			continue
 		}
-		first := 0
-		if raw := strings.TrimSpace(value(obj.dict, "First")); raw != "" {
-			first, _ = strconv.Atoi(strings.Fields(raw)[0])
+		entries = append(entries, entry{key: key, from: first + off})
+	}
+	if n > 0 && len(entries) > n {
+		entries = entries[:n]
+	}
+	for i, e := range entries {
+		end := len(stream)
+		if i+1 < len(entries) {
+			end = entries[i+1].from
 		}
-		n := 0
-		if raw := strings.TrimSpace(value(obj.dict, "N")); raw != "" {
-			n, _ = strconv.Atoi(strings.Fields(raw)[0])
-		}
-		if first <= 0 || first > len(obj.stream) {
+		if e.from < 0 || e.from >= len(stream) || end > len(stream) || end < e.from {
 			continue
 		}
-		// The header is "num offset num offset ...", one pair per object.
-		head := strings.Fields(string(obj.stream[:first]))
-		type entry struct {
-			key  string
-			from int
+		body := strings.TrimSpace(string(stream[e.from:end]))
+		if body == "" {
+			continue
 		}
-		var entries []entry
-		for i := 0; i+1 < len(head); i += 2 {
-			key := head[i]
-			off, err := strconv.Atoi(head[i+1])
-			if err != nil || key == "" {
-				continue
-			}
-			entries = append(entries, entry{key: key, from: first + off})
-		}
-		if n > 0 && len(entries) > n {
-			entries = entries[:n]
-		}
-		for i, e := range entries {
-			end := len(obj.stream)
-			if i+1 < len(entries) {
-				end = entries[i+1].from
-			}
-			if e.from < 0 || e.from >= len(obj.stream) || end > len(obj.stream) || end < e.from {
-				continue
-			}
-			body := strings.TrimSpace(string(obj.stream[e.from:end]))
-			if body == "" {
-				continue
-			}
-			// An object inside a stream carries no stream of its own. The key
-			// keeps the generation number, the way a header in the file does.
-			out[e.key+" 0"] = &object{dict: body}
-		}
+		// An object inside a stream carries no stream of its own. The key
+		// keeps the generation number, the way a header in the file does.
+		out[e.key+" 0"] = &object{dict: body}
 	}
 }
 
@@ -240,19 +247,30 @@ func decoded(obj *object) []byte {
 	if !hasTag(obj.dict, "/FlateDecode") {
 		return obj.stream
 	}
+	// What can be read of a damaged stream is text the reader wants to see, so an
+	// error at the end does not throw it away.
 	if zr, err := zlib.NewReader(bytes.NewReader(obj.stream)); err == nil {
-		if b, err := io.ReadAll(zr); err == nil {
+		if b, err := io.ReadAll(io.LimitReader(zr, maxStream)); err == nil || len(b) > 0 {
 			return b
 		}
 	}
 	// Some writers store raw deflate data without the zlib wrapper.
-	if fr := flate.NewReader(bytes.NewReader(obj.stream)); fr != nil {
-		if b, err := io.ReadAll(fr); err == nil {
-			return b
-		}
+	b, err := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(obj.stream)), maxStream))
+	if err != nil {
+		return nil
 	}
-	return nil
+	return b
 }
+
+// maxStream is the most one stream may inflate to, and maxFormWork the most the
+// forms of one page may add up to: deflate reaches 1000:1, and a form that draws
+// ten forms that draw ten forms is a handful of objects.
+// shortcut: text behind the limit is missing without a message, raise it when a
+// real document gets there.
+const (
+	maxStream   = 64 << 20
+	maxFormWork = 64 << 20
+)
 
 // value returns the raw value that follows "/key" in a dictionary.
 //
@@ -297,6 +315,13 @@ func value(dict, key string) string {
 			}
 		}
 		return rest
+	case strings.HasPrefix(rest, "("):
+		return rest[:skipString(rest, 0)]
+	case strings.HasPrefix(rest, "<"):
+		if end := strings.IndexByte(rest, '>'); end >= 0 {
+			return rest[:end+1]
+		}
+		return ""
 	case strings.HasPrefix(rest, "/"):
 		// The value is a name, and a name starts with the slash: counting from
 		// zero stopped at the first character and returned nothing at all -
@@ -323,6 +348,34 @@ func value(dict, key string) string {
 		}
 		return ""
 	}
+}
+
+// textString reads a string value that is meant for people: UTF-16 behind a byte
+// order mark, a single byte per character otherwise.
+func textString(raw string) string {
+	var b []byte
+	switch {
+	case strings.HasPrefix(raw, "("):
+		b = unescapeString(stringBody(raw))
+	case strings.HasPrefix(raw, "<"):
+		b = unhex(strings.Trim(raw, "<>"))
+	}
+	if rest, ok := bytes.CutPrefix(b, []byte("\xFE\xFF")); ok {
+		return utf16Text(rest)
+	}
+	if rest, ok := bytes.CutPrefix(b, []byte("\xEF\xBB\xBF")); ok {
+		return string(rest)
+	}
+	return (*font)(nil).decode(b)
+}
+
+// utf16Text decodes UTF-16 in the byte order a PDF uses.
+func utf16Text(b []byte) string {
+	units := make([]uint16, len(b)/2)
+	for i := range units {
+		units[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
+	}
+	return string(utf16.Decode(units))
 }
 
 // nextToken reads one token from s at i, where a token ends at whitespace or at
@@ -383,8 +436,8 @@ func pageRefs(d map[string]*object) []*pageRef {
 	}
 	var pages []*pageRef
 	seen := map[string]bool{}
-	var walk func(key string, depth int)
-	walk = func(key string, depth int) {
+	var walk func(key, resources string, depth int)
+	walk = func(key, resources string, depth int) {
 		if depth > 32 || seen[key] {
 			return
 		}
@@ -393,18 +446,27 @@ func pageRefs(d map[string]*object) []*pageRef {
 		if obj == nil {
 			return
 		}
+		if own := value(obj.dict, "Resources"); own != "" {
+			resources = own
+		}
 		if hasTag(obj.dict, "/Type/Page") && !hasTag(obj.dict, "/Type/Pages") {
-			pages = append(pages, &pageRef{key: key, obj: obj})
+			// A page without resources uses those of the node above it; without
+			// its fonts the text would be read byte by byte.
+			page := *obj
+			if value(obj.dict, "Resources") == "" && resources != "" {
+				page.dict += " /Resources " + resources
+			}
+			pages = append(pages, &pageRef{key: key, obj: &page})
 			return
 		}
 		for _, kid := range refsIn(value(obj.dict, "Kids")) {
-			walk(kid, depth+1)
+			walk(kid, resources, depth+1)
 		}
 	}
 	if rootKey != "" {
 		tree := refsIn(value(d[rootKey].dict, "Pages"))
 		if len(tree) > 0 {
-			walk(tree[0], 0)
+			walk(tree[0], "", 0)
 		} else if raw := value(d[rootKey].dict, "Pages"); raw != "" {
 			// A single page as the root's /Pages is unusual but possible.
 			if obj := d[raw]; obj != nil {
@@ -431,11 +493,9 @@ func sortedKeys(d map[string]*object) []string {
 	for k := range d {
 		keys = append(keys, k)
 	}
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keyNum(keys[j]) < keyNum(keys[j-1]); j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
+	slices.SortFunc(keys, func(a, b string) int {
+		return cmp.Or(cmp.Compare(keyNum(a), keyNum(b)), strings.Compare(a, b))
+	})
 	return keys
 }
 
@@ -451,27 +511,33 @@ func keyNum(k string) int {
 
 // pageText reads the content stream of one page.
 func pageText(d map[string]*object, page *object) string {
+	content, resources := pageContent(d, page)
+	return textOfPage(d, content, readFonts(d, resources), resources)
+}
+
+// pageContent returns the content stream of a page and its resource dictionary.
+func pageContent(d map[string]*object, page *object) ([]byte, string) {
 	contentKey := value(page.dict, "Contents")
+	refs := refsIn(contentKey)
+	if len(refs) == 1 && d[refs[0]] != nil && strings.HasPrefix(strings.TrimSpace(d[refs[0]].dict), "[") {
+		// The array of streams is an object of its own.
+		refs = refsIn(d[refs[0]].dict)
+	}
 	var content []byte
-	if strings.HasPrefix(contentKey, "[") {
-		for _, ref := range refsIn(contentKey) {
-			content = append(content, decoded(d[ref])...)
-			content = append(content, '\n')
-		}
-	} else if refs := refsIn(contentKey); len(refs) > 0 {
-		content = decoded(d[refs[0]])
+	for _, ref := range refs {
+		content = append(content, decoded(d[ref])...)
+		content = append(content, '\n')
 	}
 
-	resRaw := value(page.dict, "Resources")
-	resources := resRaw
-	if !strings.HasPrefix(resRaw, "<<") {
-		if refs := refsIn(resRaw); len(refs) > 0 {
+	resources := value(page.dict, "Resources")
+	if !strings.HasPrefix(resources, "<<") {
+		if refs := refsIn(resources); len(refs) > 0 {
 			if obj := d[refs[0]]; obj != nil {
 				resources = obj.dict
 			}
 		}
 	}
-	return textOfPage(d, content, readFonts(d, resources), resources)
+	return content, resources
 }
 
 // readFonts maps a resource name to its font. The name to object mapping lives
@@ -518,7 +584,7 @@ func nameRefs(dict string) map[string]string {
 // font is what the reader needs from a font object.
 type font struct {
 	twoByte  bool
-	toUni    map[uint32]rune
+	toUni    map[uint32]string
 	widths   map[uint32]float64 // in thousandths of the font size
 	defaultW float64
 	encoding string
@@ -583,28 +649,19 @@ func readWidths(d map[string]*object, obj *object) (map[uint32]float64, float64)
 
 // parseW reads a CID width array: "c [w w w]" or "c1 c2 w".
 func parseW(raw string, out map[uint32]float64) {
-	f := strings.Fields(strings.Trim(raw, "[]"))
+	f := strings.Fields(strings.NewReplacer("[", " [ ", "]", " ] ").Replace(raw))
 	for i := 0; i < len(f); i++ {
-		if strings.HasPrefix(f[i], "[") || f[i] == "[" {
-			continue
-		}
 		c, err := strconv.Atoi(f[i])
 		if err != nil {
 			continue
 		}
-		if i+1 < len(f) && strings.HasPrefix(f[i+1], "[") {
-			list := strings.Trim(f[i+1], "[]")
-			w := 0
-			for tok := range strings.FieldsSeq(list) {
-				if v, e := strconv.ParseFloat(tok, 64); e == nil {
-					out[uint32(c+w)] = v
-					w++
+		if i+1 < len(f) && f[i+1] == "[" {
+			for i += 2; i < len(f) && f[i] != "]"; i++ {
+				if v, e := strconv.ParseFloat(f[i], 64); e == nil {
+					out[uint32(c)] = v
 				}
+				c++
 			}
-			for i+1 < len(f) && !strings.HasSuffix(f[i+1], "]") {
-				i++
-			}
-			i++
 			continue
 		}
 		if i+2 < len(f) {
@@ -653,15 +710,18 @@ func (f *font) width(b []byte, size float64) float64 {
 
 // decode turns the bytes of a string operand into characters.
 func (f *font) decode(b []byte) string {
-	if f == nil {
-		return string(b)
-	}
 	var out strings.Builder
+	if f == nil {
+		for _, c := range b {
+			out.WriteRune(cp1252(c))
+		}
+		return out.String()
+	}
 	if f.twoByte {
 		for i := 0; i+1 < len(b); i += 2 {
 			code := uint32(b[i])<<8 | uint32(b[i+1])
 			if r, ok := f.toUni[code]; ok {
-				out.WriteRune(r)
+				out.WriteString(r)
 			} else if r := rune(code); r >= 32 {
 				out.WriteRune(r)
 			}
@@ -670,7 +730,7 @@ func (f *font) decode(b []byte) string {
 	}
 	for _, c := range b {
 		if r, ok := f.toUni[uint32(c)]; ok {
-			out.WriteRune(r)
+			out.WriteString(r)
 			continue
 		}
 		out.WriteRune(cp1252(c))
@@ -678,71 +738,62 @@ func (f *font) decode(b []byte) string {
 	return out.String()
 }
 
-// parseCMap reads the bfchar and bfrange sections of a ToUnicode map.
-func parseCMap(s string) map[uint32]rune {
-	out := map[uint32]rune{}
-	readHex := func(tok string) (uint32, bool) {
-		tok = strings.Trim(tok, "<>")
-		if tok == "" {
-			return 0, false
+// parseCMap reads the bfchar and bfrange sections of a ToUnicode map. It goes
+// by tokens: some writers put a whole section on one line, or nothing between two
+// codes. A destination is UTF-16 and may be several characters - a ligature is
+// one glyph and the two letters "fi".
+func parseCMap(s string) map[uint32]string {
+	out := map[uint32]string{}
+	code := func(tok string) uint32 {
+		var n uint32
+		for _, b := range unhex(tok[1 : len(tok)-1]) {
+			n = n<<8 | uint32(b)
 		}
-		n, err := strconv.ParseUint(tok, 16, 32)
-		if err != nil {
-			return 0, false
-		}
-		return uint32(n), true
+		return n
 	}
-	lines := strings.Split(s, "\n")
-	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		switch {
-		case strings.Contains(line, "beginbfchar"):
-			for i++; i < len(lines) && !strings.Contains(lines[i], "endbfchar"); i++ {
-				f := strings.Fields(strings.TrimSpace(lines[i]))
-				if len(f) < 2 {
-					continue
-				}
-				src, ok1 := readHex(f[0])
-				dst, ok2 := readHex(f[1])
-				if ok1 && ok2 {
-					out[src] = rune(dst)
-				}
+	dest := func(tok string, add uint32) string {
+		b := unhex(tok[1 : len(tok)-1])
+		if len(b) == 1 {
+			b = []byte{0, b[0]}
+		}
+		units := []rune(utf16Text(b))
+		if len(units) == 0 {
+			return ""
+		}
+		units[len(units)-1] += rune(add)
+		return string(units)
+	}
+	toks := cmapToken.FindAllString(s, -1)
+	for i := 0; i < len(toks); i++ {
+		switch toks[i] {
+		case "beginbfchar":
+			for i++; i+1 < len(toks) && toks[i][0] == '<' && toks[i+1][0] == '<'; i += 2 {
+				out[code(toks[i])] = dest(toks[i+1], 0)
 			}
-		case strings.Contains(line, "beginbfrange"):
-			for i++; i < len(lines) && !strings.Contains(lines[i], "endbfrange"); i++ {
-				f := strings.Fields(strings.TrimSpace(lines[i]))
-				if len(f) < 3 {
-					continue
-				}
-				lo, ok1 := readHex(f[0])
-				hi, ok2 := readHex(f[1])
-				if !ok1 || !ok2 {
-					continue
-				}
-				if strings.HasPrefix(f[2], "[") {
-					// A list of destinations, one per code.
-					code := lo
-					for _, tok := range f[2:] {
-						tok = strings.Trim(tok, "[]")
-						if d, ok := readHex(tok); ok {
-							out[code] = rune(d)
-							code++
-						}
+			i--
+		case "beginbfrange":
+			for i++; i+2 < len(toks) && toks[i][0] == '<' && toks[i+1][0] == '<'; i++ {
+				lo, hi := code(toks[i]), code(toks[i+1])
+				i += 2
+				if toks[i][0] == '<' {
+					for n := uint32(0); n <= hi-lo && lo <= hi && n < 65536; n++ {
+						out[lo+n] = dest(toks[i], n)
 					}
 					continue
 				}
-				dst, ok := readHex(f[2])
-				if !ok {
-					continue
-				}
-				for code := lo; code <= hi && code-lo < 65536; code++ {
-					out[code] = rune(dst + (code - lo))
+				// A list of destinations, one per code.
+				for i++; i < len(toks) && toks[i][0] == '<'; i++ {
+					out[lo] = dest(toks[i], 0)
+					lo++
 				}
 			}
+			i--
 		}
 	}
 	return out
 }
+
+var cmapToken = regexp.MustCompile(`<[^<>]*>|[\[\]]|(?:begin|end)bf(?:char|range)`)
 
 // textOfPage reads one page with the document at hand, so that the text inside
 // a form XObject is read too.
@@ -885,6 +936,9 @@ type contentReader struct {
 	cur          *font
 	size         float64
 	tx, ty       float64
+	lineX        float64 // where the current line starts; Td counts from there
+	leading      float64
+	work         int // bytes the forms of this page have cost so far
 	lastStart    float64
 	lastWidth    float64
 	buf          bytes.Buffer
@@ -927,10 +981,21 @@ func (r *contentReader) newLine() {
 	r.spacePending = false
 }
 
+// nextLine is the T* operator: down by the leading, back to the line start.
+func (r *contentReader) nextLine() {
+	r.newLine()
+	r.ty -= r.leading
+	r.tx = r.lineX
+}
+
 // mcid is the marked content block the reader stands in, or -1 outside one.
 func (r *contentReader) mcid() int {
-	if n := len(r.mcStack); n > 0 {
-		return r.mcStack[n-1]
+	// A span or a replacement text opens a block of its own inside the one that
+	// has the number.
+	for i := len(r.mcStack) - 1; i >= 0; i-- {
+		if r.mcStack[i] >= 0 {
+			return r.mcStack[i]
+		}
 	}
 	return -1
 }
@@ -979,10 +1044,7 @@ func (r *contentReader) emit(b []byte) {
 	if len(b) == 0 {
 		return
 	}
-	text := string(b)
-	if r.cur != nil {
-		text = r.cur.decode(b)
-	}
+	text := r.cur.decode(b)
 	if text == "" {
 		return
 	}
@@ -1070,7 +1132,7 @@ func (r *contentReader) run(content []byte, depth int) {
 			// The text object starts at the origin, but the end of the previous
 			// piece stays known: a writer that places every word with its own
 			// matrix separates its words by nothing but that gap.
-			r.tx, r.ty = 0, 0
+			r.tx, r.ty, r.lineX = 0, 0, 0
 		case "Tf":
 			if len(t.nums) > 0 {
 				r.size = t.nums[0]
@@ -1078,22 +1140,31 @@ func (r *contentReader) run(content []byte, depth int) {
 			r.cur = r.fonts[t.name]
 		case "Td", "TD":
 			if len(t.nums) >= 2 {
-				r.tx += t.nums[0]
+				// From the start of the line, not from where TJ left the pen.
+				r.lineX += t.nums[0]
+				r.tx = r.lineX
 				r.ty += t.nums[1]
+				if t.op == "TD" {
+					r.leading = -t.nums[1]
+				}
 				if t.nums[1] != 0 {
 					_, py := r.m.apply(r.tx, r.ty)
 					r.breakLine(py)
 				}
 			}
+		case "TL":
+			if len(t.nums) > 0 {
+				r.leading = t.nums[0]
+			}
 		case "T*":
-			r.newLine()
+			r.nextLine()
 		case "Tm":
 			if len(t.nums) >= 6 {
 				if t.nums[5] != r.ty && r.lineHasText {
 					_, py := r.m.apply(t.nums[4], t.nums[5])
 					r.breakLine(py)
 				}
-				r.tx, r.ty = t.nums[4], t.nums[5]
+				r.tx, r.ty, r.lineX = t.nums[4], t.nums[5], t.nums[4]
 			}
 		case "Tj":
 			r.emit(t.str)
@@ -1115,15 +1186,12 @@ func (r *contentReader) run(content []byte, depth int) {
 				r.tx += r.advance(item.str)
 			}
 		case "'", `"`:
-			r.newLine()
+			r.nextLine()
 			r.lastStart, r.lastWidth = r.tx, 0
 			r.emit(t.str)
 		}
 	}
 }
-
-// pendingRect is the rectangle drawn last, waiting for the paint operator.
-var _ = 0
 
 func (r *contentReader) doXObject(name string, depth int) {
 	if name == "" || r.doc == nil {
@@ -1134,7 +1202,7 @@ func (r *contentReader) doXObject(name string, depth int) {
 		return
 	}
 	obj := r.doc[ref]
-	if obj == nil || !hasTag(obj.dict, "/Subtype/Form") {
+	if obj == nil || !hasTag(obj.dict, "/Subtype/Form") || r.work > maxFormWork {
 		return
 	}
 	// The form is placed with its own matrix, applied after the current one.
@@ -1176,6 +1244,8 @@ func (r *contentReader) doXObject(name string, depth int) {
 	}
 	body := decoded(obj)
 	inner := &contentReader{
+		work:      r.work,
+		mcStack:   r.mcStack,
 		fonts:     fonts,
 		doc:       r.doc,
 		m:         r.m.mul(fm),
@@ -1188,8 +1258,10 @@ func (r *contentReader) doXObject(name string, depth int) {
 	// The text of a form belongs to the line it sits on, so an open line of the
 	// page is closed first and the form's lines follow.
 	r.newLine()
+	inner.work += len(body) + 4096 // the setup of a form is not free either
 	inner.run(body, depth+1)
 	inner.flushLine()
+	r.work = inner.work
 	r.lines = append(r.lines, inner.lines...)
 	r.rects = append(r.rects, inner.rects...)
 }
@@ -1346,11 +1418,7 @@ func textInRect(c rect, lines []textLine) string {
 }
 
 func sortRects(v []rect, less func(a, b rect) bool) {
-	for i := 1; i < len(v); i++ {
-		for j := i; j > 0 && less(v[j], v[j-1]); j-- {
-			v[j], v[j-1] = v[j-1], v[j]
-		}
-	}
+	sort.SliceStable(v, func(i, j int) bool { return less(v[i], v[j]) })
 }
 
 func sortFloats(v []float64) {
@@ -1725,7 +1793,7 @@ func tokens(s string) []tok {
 		case c == '(':
 			start := i
 			i = skipString(s, i)
-			cur.str = unescapeString(s[start+1 : i-1])
+			cur.str = unescapeString(stringBody(s[start:i]))
 		case c == '<' && i+1 < len(s) && s[i+1] == '<':
 			start := i
 			i = skipDict(s, i)
@@ -1745,7 +1813,7 @@ func tokens(s string) []tok {
 				case s[i] == '(':
 					start := i
 					i = skipString(s, i)
-					str := unescapeString(s[start+1 : i-1])
+					str := unescapeString(stringBody(s[start:i]))
 					cur.pieces = append(cur.pieces, str)
 					cur.items = append(cur.items, tokItem{str: str})
 				case s[i] == '<':
@@ -1764,6 +1832,10 @@ func tokens(s string) []tok {
 					start := i
 					for i < len(s) && !strings.ContainsRune(" \t\r\n[]<>()", rune(s[i])) {
 						i++
+					}
+					if i == start {
+						i++ // a stray bracket, not the start of anything
+						continue
 					}
 					if n, err := strconv.ParseFloat(s[start:i], 64); err == nil {
 						cur.nums = append(cur.nums, n) // kerning inside the array
@@ -1827,6 +1899,12 @@ func skipString(s string, i int) int {
 		}
 	}
 	return len(s)
+}
+
+// stringBody is what stands between the parentheses of a string; at the end of a
+// damaged stream the closing one may be missing.
+func stringBody(s string) string {
+	return s[1:max(1, len(s)-1)]
 }
 
 // skipDict returns the index after the dictionary that starts at i.
@@ -1899,8 +1977,7 @@ func unescapeString(s string) []byte {
 
 // unhex turns "<41 42>" into bytes.
 func unhex(s string) []byte {
-	s = strings.ReplaceAll(s, " ", "")
-	s = strings.ReplaceAll(s, "\n", "")
+	s = strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "").Replace(s)
 	if len(s)%2 == 1 {
 		s += "0"
 	}

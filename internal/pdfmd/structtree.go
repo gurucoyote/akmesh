@@ -52,16 +52,53 @@ func structTreeOf(d map[string]*object) *structElem {
 	if root == nil {
 		return nil
 	}
-	elems := kidsOf(d, value(root.dict, "K"), "", 0)
-	if len(elems) == 0 {
-		return nil
-	}
-	if e, ok := elems[0].(*structElem); ok {
-		return e
+	tr := &treeReader{doc: d, roles: roleMap(d, value(root.dict, "RoleMap")), seen: map[string]bool{}}
+	elems := tr.kidsOf(value(root.dict, "K"), "", 0)
+	for _, k := range elems {
+		if _, ok := k.(*structElem); ok {
+			// The root may hold several elements side by side; all of them are
+			// the document.
+			return &structElem{role: "/Document", kids: elems}
+		}
 	}
 	// The root's kids are bare marked content blocks: there is no element to
 	// speak of, and the page reader does a better job.
 	return nil
+}
+
+// treeReader reads the elements of one tree. An element has one parent, so a
+// reference seen before is a cycle or a tree that multiplies itself at every
+// level; following it would never end.
+type treeReader struct {
+	doc   map[string]*object
+	roles map[string]string
+	seen  map[string]bool
+}
+
+// roleMap reads what a writer's own role names stand for: "/Standard /P".
+func roleMap(d map[string]*object, raw string) map[string]string {
+	if refs := refsIn(raw); !strings.HasPrefix(raw, "<<") && len(refs) > 0 && d[refs[0]] != nil {
+		raw = d[refs[0]].dict
+	}
+	out := map[string]string{}
+	f := strings.Fields(strings.NewReplacer("<<", " ", ">>", " ", "/", " /").Replace(raw))
+	for i := 0; i+1 < len(f); i += 2 {
+		out[f[i]] = f[i+1]
+	}
+	return out
+}
+
+// standard follows the role map to a name this reader knows. The bound is for a
+// map that points in a circle.
+func (t *treeReader) standard(role string) string {
+	for range 8 {
+		mapped, ok := t.roles[role]
+		if !ok || knownRole(normalizeRole(role)) {
+			break
+		}
+		role = mapped
+	}
+	return role
 }
 
 // refKey is the key an object is stored under. The parser keeps the whole
@@ -69,8 +106,8 @@ func structTreeOf(d map[string]*object) *structElem {
 func refKey(ref string) string { return strings.TrimSpace(ref) }
 
 // kidsOf reads a /K value: a dictionary, an array, or a reference to either.
-func kidsOf(d map[string]*object, k string, pg string, depth int) []any {
-	if depth > 24 {
+func (t *treeReader) kidsOf(k string, pg string, depth int) []any {
+	if depth > 200 {
 		return nil
 	}
 	k = strings.TrimSpace(k)
@@ -103,10 +140,11 @@ func kidsOf(d map[string]*object, k string, pg string, depth int) []any {
 			if len(refs) == 0 {
 				continue
 			}
-			obj := d[refKey(refs[0])]
-			if obj == nil {
+			obj := t.doc[refKey(refs[0])]
+			if obj == nil || t.seen[refs[0]] {
 				continue
 			}
+			t.seen[refs[0]] = true
 			item = obj.dict
 		}
 		if mcid := value(item, "MCID"); mcid != "" {
@@ -124,16 +162,16 @@ func kidsOf(d map[string]*object, k string, pg string, depth int) []any {
 		role := value(item, "S")
 		if role == "" {
 			// A grouping dictionary without a role still has children.
-			out = append(out, kidsOf(d, value(item, "K"), pg, depth+1)...)
+			out = append(out, t.kidsOf(value(item, "K"), pg, depth+1)...)
 			continue
 		}
-		e := &structElem{role: role, alt: value(item, "Alt")}
+		e := &structElem{role: t.standard(role), alt: textString(value(item, "Alt"))}
 		// The element's own /Pg is where its bare MCID numbers point.
 		ownPg := pg
 		if refs := refsIn(value(item, "Pg")); len(refs) > 0 {
 			ownPg = refKey(refs[0])
 		}
-		e.kids = kidsOf(d, value(item, "K"), ownPg, depth+1)
+		e.kids = t.kidsOf(value(item, "K"), ownPg, depth+1)
 		out = append(out, e)
 	}
 	return out
@@ -183,6 +221,10 @@ func arrayItems(s string) []string {
 		start := i
 		for i < len(s) && !strings.ContainsRune(" \t\r\n]<>", rune(s[i])) {
 			i++
+		}
+		if i == start {
+			i++ // a stray bracket, not the start of anything
+			continue
 		}
 		word := s[start:i]
 		if isNumber(word) {
@@ -242,28 +284,7 @@ func (t structText) get(page string, mcid int) string {
 func textOfStructPages(d map[string]*object, pages []*pageRef) structText {
 	out := structText{byPage: map[string]map[int]string{}}
 	for _, p := range pages {
-		res := value(p.obj.dict, "Resources")
-		if !strings.HasPrefix(res, "<<") {
-			if refs := refsIn(res); len(refs) > 0 {
-				if obj := d[refs[0]]; obj != nil {
-					res = obj.dict
-				}
-			}
-		}
-		var content []byte
-		key := value(p.obj.dict, "Contents")
-		if strings.HasPrefix(key, "[") {
-			for _, ref := range refsIn(key) {
-				if obj := d[ref]; obj != nil {
-					content = append(content, decoded(obj)...)
-					content = append(content, '\n')
-				}
-			}
-		} else if refs := refsIn(key); len(refs) > 0 {
-			if obj := d[refs[0]]; obj != nil {
-				content = decoded(obj)
-			}
-		}
+		content, res := pageContent(d, p.obj)
 		r := &contentReader{
 			fonts:     readFonts(d, res),
 			doc:       d,
@@ -332,15 +353,15 @@ func (e *structElem) write(b *strings.Builder, text structText, fallbackPage str
 			addBlock(b, strings.Repeat("#", level)+" "+txt)
 		}
 		return
-	case role == "P", role == "Caption", role == "BlockQuote", role == "Note", role == "Code":
+	case role == "P", role == "Caption", role == "Code":
 		body := e.ownText(text, fallbackPage)
-		if role == "Code" {
-			addBlock(b, "```\n"+body+"\n```")
-			return
+		if role == "Code" && body != "" {
+			body = "```\n" + body + "\n```"
 		}
 		addBlock(b, body)
+		e.writeNested(b, text, fallbackPage)
 		return
-	case role == "L", role == "LI", role == "Lbl", role == "LBody":
+	case role == "L", role == "LI":
 		// Lists are rendered from their items below; a list item carries its
 		// own text plus whatever is nested inside it.
 		if role == "LI" {
@@ -348,16 +369,7 @@ func (e *structElem) write(b *strings.Builder, text structText, fallbackPage str
 			// nested (a list inside a list) goes underneath.
 			body := e.ownText(text, fallbackPage)
 			var inner strings.Builder
-			for _, k := range e.kids {
-				kid, ok := k.(*structElem)
-				if !ok {
-					continue
-				}
-				if inlineRole(normalizeRole(kid.role)) {
-					continue // already in body
-				}
-				kid.write(&inner, text, fallbackPage)
-			}
+			e.writeNested(&inner, text, fallbackPage)
 			if body == "" && strings.TrimSpace(inner.String()) == "" {
 				return
 			}
@@ -389,6 +401,11 @@ func (e *structElem) write(b *strings.Builder, text structText, fallbackPage str
 		}
 		return
 	case role == "Table":
+		for _, k := range e.kids {
+			if kid, ok := k.(*structElem); ok && normalizeRole(kid.role) == "Caption" {
+				kid.write(b, text, fallbackPage)
+			}
+		}
 		if t := e.asTable(text, fallbackPage); t != "" {
 			addBlock(b, t)
 			return
@@ -413,21 +430,79 @@ func (e *structElem) write(b *strings.Builder, text structText, fallbackPage str
 	}
 	// Document, Part, Sect, Div, Article, Span, Link and everything unknown:
 	// their content belongs to the document, in order.
-	own := e.ownText(text, fallbackPage)
-	if own != "" {
-		addBlock(b, own)
-	}
-	for _, k := range e.kids {
-		if kid, ok := k.(*structElem); ok {
+	for _, part := range e.parts(text, fallbackPage) {
+		if kid, ok := part.(*structElem); ok {
 			kid.write(b, text, fallbackPage)
+			continue
 		}
+		addBlock(b, part.(string))
 	}
 }
 
+// parts returns what a grouping element holds, in order: its block children as
+// elements and the text that stands between them as strings.
+func (e *structElem) parts(text structText, fallbackPage string) []any {
+	var out []any
+	run := &structElem{}
+	flush := func() {
+		if txt := run.ownText(text, fallbackPage); txt != "" {
+			out = append(out, txt)
+		}
+		run.kids = nil
+	}
+	for _, k := range e.kids {
+		if kid, ok := k.(*structElem); ok && !inlineRole(normalizeRole(kid.role)) {
+			flush()
+			out = append(out, kid)
+			continue
+		}
+		run.kids = append(run.kids, k)
+	}
+	flush()
+	return out
+}
+
+// nested returns the lists and tables inside an element, which ownText leaves
+// out: they are written below it.
+func (e *structElem) nested() []*structElem {
+	var out []*structElem
+	for _, k := range e.kids {
+		kid, ok := k.(*structElem)
+		if !ok {
+			continue
+		}
+		if ownBlock(normalizeRole(kid.role)) {
+			out = append(out, kid)
+			continue
+		}
+		out = append(out, kid.nested()...)
+	}
+	return out
+}
+
+func (e *structElem) writeNested(b *strings.Builder, text structText, fallbackPage string) {
+	for _, kid := range e.nested() {
+		kid.write(b, text, fallbackPage)
+	}
+}
+
+// ownBlock says whether an element keeps a shape of its own inside a paragraph
+// or a list item.
+func ownBlock(role string) bool { return role == "L" || role == "Table" }
+
 // ownText is the text an element carries: its own marked content blocks and
-// whatever sits inside an inline child - a link, a span, a label. A block child
-// is a block and is written on its own, so it is not swallowed here.
+// whatever sits inside its children, except for a list or a table. Writers wrap
+// the text of a cell or a list item in a paragraph of its own, so a child that is
+// a block is part of it here.
 func (e *structElem) ownText(text structText, fallbackPage string) string {
+	return e.joinText(text, false)
+}
+
+// cellText is ownText with the lists and tables: a cell has no room for them as
+// blocks, but their words belong to it.
+func (e *structElem) cellText(text structText) string { return e.joinText(text, true) }
+
+func (e *structElem) joinText(text structText, all bool) string {
 	var parts []string
 	var collect func(n *structElem)
 	collect = func(n *structElem) {
@@ -438,7 +513,10 @@ func (e *structElem) ownText(text structText, fallbackPage string) string {
 					parts = append(parts, s)
 				}
 			case *structElem:
-				if inlineRole(normalizeRole(v.role)) {
+				role := normalizeRole(v.role)
+				if role == "Figure" && v.alt != "" {
+					parts = append(parts, "["+v.alt+"]")
+				} else if all || !ownBlock(role) {
 					collect(v)
 				}
 			}
@@ -461,58 +539,83 @@ func (e *structElem) ownText(text structText, fallbackPage string) string {
 }
 
 // inlineRole says whether an element lives inside a paragraph rather than next
-// to one. Everything unknown counts as inline: dropping an element's text
-// because its role is unfamiliar would lose text for no reason.
+// to one. An unknown element is a block: its text is kept either way, but as
+// inline text the paragraphs of a whole document would run into one.
 func inlineRole(role string) bool {
 	switch role {
-	case "P", "H1", "H2", "H3", "H4", "H5", "H6", "L", "LI",
-		"Table", "TR", "TD", "TH", "THead", "TBody", "TFoot",
-		"Figure", "Document", "Part", "Sect", "Div", "Article", "TOC", "TOCI":
-		return false
+	case "Span", "Link", "Reference", "Quote", "Em", "Strong", "Sub", "Annot", "BibEntry",
+		"Lbl", "Ruby", "RB", "RT", "RP", "Warichu", "WT", "WP":
+		return true
 	}
-	return true
+	return false
+}
+
+// knownRole says whether a role means something here by itself.
+func knownRole(role string) bool {
+	switch role {
+	case "P", "H1", "H2", "H3", "H4", "H5", "H6", "L", "LI", "LBody", "Caption", "Code", "BlockQuote", "Note",
+		"Table", "TR", "TD", "TH", "THead", "TBody", "TFoot",
+		"Figure", "Formula", "Form", "Document", "Part", "Sect", "Div", "Article", "Art", "TOC", "TOCI":
+		return true
+	}
+	return inlineRole(role)
+}
+
+// tableRow is one row of a table; head says that every cell is a header cell.
+type tableRow struct {
+	cells []string
+	head  bool
+}
+
+// tableRows reads the rows of a Table element, through its sections.
+func (e *structElem) tableRows(text structText) []tableRow {
+	var rows []tableRow
+	for _, k := range e.kids {
+		kid, ok := k.(*structElem)
+		if !ok {
+			continue
+		}
+		switch normalizeRole(kid.role) {
+		case "TR":
+			row := tableRow{head: true}
+			for _, c := range kid.kids {
+				cell, ok := c.(*structElem)
+				if !ok {
+					continue
+				}
+				switch normalizeRole(cell.role) {
+				case "TD":
+					row.head = false
+					row.cells = append(row.cells, cell.cellText(text))
+				case "TH":
+					row.cells = append(row.cells, cell.cellText(text))
+				}
+			}
+			if strings.TrimSpace(strings.Join(row.cells, "")) != "" {
+				rows = append(rows, row)
+			}
+		case "THead", "TBody", "TFoot":
+			rows = append(rows, kid.tableRows(text)...)
+		}
+	}
+	return rows
 }
 
 // asTable builds a pipe table from the rows of a Table element.
 func (e *structElem) asTable(text structText, fallbackPage string) string {
-	var rows [][]string
-	var walk func(n *structElem)
-	walk = func(n *structElem) {
-		for _, k := range n.kids {
-			kid, ok := k.(*structElem)
-			if !ok {
-				continue
-			}
-			switch normalizeRole(kid.role) {
-			case "TR":
-				var cells []string
-				for _, c := range kid.kids {
-					cell, ok := c.(*structElem)
-					if !ok {
-						continue
-					}
-					switch normalizeRole(cell.role) {
-					case "TD", "TH":
-						cells = append(cells, strings.ReplaceAll(cell.ownText(text, fallbackPage), "|", "\\|"))
-					}
-				}
-				if len(cells) > 0 && strings.TrimSpace(strings.Join(cells, "")) != "" {
-					rows = append(rows, cells)
-				}
-			case "THead", "TBody", "TFoot":
-				walk(kid)
-			}
-		}
-	}
-	walk(e)
+	rows := e.tableRows(text)
 	if len(rows) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	for i, rw := range rows {
-		b.WriteString("| " + strings.Join(rw, " | ") + " |\n")
+		b.WriteString("|")
+		for _, c := range rw.cells {
+			b.WriteString(" " + strings.ReplaceAll(c, "|", "\\|") + " |")
+		}
+		b.WriteString("\n")
 		if i == 0 {
-			b.WriteString("|" + strings.Repeat(" --- |", len(rw)) + "\n")
+			b.WriteString("|" + strings.Repeat(" --- |", len(rw.cells)) + "\n")
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")

@@ -73,6 +73,9 @@ func NewGroups(file string) (g *Groups, e error) {
 	var groupInfo []string
 
 	groupScanner := bufio.NewScanner(groupFile)
+	defer groupFile.Close()
+	// Local change: a group with thousands of members is longer than 64 KiB.
+	groupScanner.Buffer(nil, 16<<20)
 
 	for groupScanner.Scan() {
 		txt := groupScanner.Text()
@@ -80,12 +83,18 @@ func NewGroups(file string) (g *Groups, e error) {
 			continue
 		}
 		groupInfo = strings.Split(txt, ":")
+		// Local change: skip what is no group, see NewUsers.
+		if len(groupInfo) < 4 {
+			continue
+		}
 		groupNum, err := strconv.Atoi(groupInfo[2])
 		if err != nil {
-			return nil, err
+			continue
 		}
 
-		g.gidToGroup[groupNum] = groupInfo[0]
+		if _, ok := g.gidToGroup[groupNum]; !ok {
+			g.gidToGroup[groupNum] = groupInfo[0]
+		}
 		g.groupToGID[groupInfo[0]] = groupNum
 
 		users := strings.SplitSeq(groupInfo[3], ",")
@@ -95,5 +104,5 @@ func NewGroups(file string) (g *Groups, e error) {
 		}
 	}
 
-	return
+	return g, groupScanner.Err()
 }

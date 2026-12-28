@@ -71,6 +71,7 @@ func NewUsers(file string) (u *Users, e error) {
 	var passwdInfo []string
 
 	passwdScanner := bufio.NewScanner(passwdFile)
+	defer passwdFile.Close()
 
 	for passwdScanner.Scan() {
 		txt := passwdScanner.Text()
@@ -78,19 +79,30 @@ func NewUsers(file string) (u *Users, e error) {
 			continue
 		}
 		passwdInfo = strings.Split(txt, ":")
+		// Local change: a line that is no account (a NIS "+", a typo) is
+		// skipped, as the C library does; it ended id with a panic.
+		if len(passwdInfo) < 4 {
+			continue
+		}
 		userNum, err := strconv.Atoi(passwdInfo[2])
 		if err != nil {
-			return nil, err
+			continue
 		}
 		groupNum, err := strconv.Atoi(passwdInfo[3])
 		if err != nil {
-			return nil, err
+			continue
 		}
 
-		u.uidToUser[userNum] = passwdInfo[0]
-		u.userToUID[passwdInfo[0]] = userNum
-		u.userToGID[userNum] = groupNum
+		// Local change: the first of several names for one uid is its name, or
+		// a second root account renames root.
+		if _, ok := u.uidToUser[userNum]; !ok {
+			u.uidToUser[userNum] = passwdInfo[0]
+			u.userToGID[userNum] = groupNum
+		}
+		if _, ok := u.userToUID[passwdInfo[0]]; !ok {
+			u.userToUID[passwdInfo[0]] = userNum
+		}
 	}
 
-	return
+	return u, passwdScanner.Err()
 }

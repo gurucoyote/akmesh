@@ -139,14 +139,17 @@ func NewUser(flags *flags, username string, users *Users, groups *Groups) (*User
 			u.name = username
 			u.uid = v
 		} else {
-			if uid, err := strconv.Atoi(username); err == nil { // user is valid int
-				if v, err := users.GetUser(uid); err == nil { // user is valid uid
-					u.name = v
-					u.uid = uid
-				}
-			} else {
-				return nil, fmt.Errorf("id: no such user or uid: %s", username)
+			// Local change: an unknown number was answered with root's ids.
+			uid, err := strconv.Atoi(username)
+			if err != nil {
+				return nil, fmt.Errorf("no such user or uid: %s", username)
 			}
+			v, err := users.GetUser(uid)
+			if err != nil {
+				return nil, fmt.Errorf("no such user or uid: %s", username)
+			}
+			u.name = v
+			u.uid = uid
 		}
 		u.gid, _ = users.GetGID(u.uid)
 		groupsNumbers = append([]int{u.gid}, groups.UserGetGIDs(u.name)...)

@@ -85,3 +85,31 @@ func TestCombinedShortFlags(t *testing.T) {
 		t.Fatalf("expandShort(-uZ) = %q, want the word unchanged", got)
 	}
 }
+
+// TestOddAccountFiles: a line that is no account is skipped, the first name of
+// a uid is its name, and an unknown number is nobody - it was answered with
+// root's ids.
+func TestOddAccountFiles(t *testing.T) {
+	dir := t.TempDir()
+	passwd, group := dir+"/passwd", dir+"/group"
+	if err := os.WriteFile(passwd, []byte("root:x:0:0::/:/bin/sh\ntoor:x:0:0::/:/bin/sh\n+\nx:y:z:0\nbob:x:7:8::/:/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(group, []byte("root:x:0:\n+\nbroken\nbob:x:8:\nbig:x:9:"+strings.Repeat("someone,", 10000)+"bob\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"0": "uid=0(root) gid=0(root) groups=0(root)\n", "bob": "uid=7(bob) gid=8(bob) groups=8(bob),9(big)\n",
+	} {
+		var out, errb bytes.Buffer
+		if _, err := run(&out, &errb, name, &flags{}, passwd, group); err != nil || out.String() != want {
+			t.Errorf("id %s: %q %v, want %q", name, out.String(), err, want)
+		}
+	}
+	for _, name := range []string{"99999", "nosuch"} {
+		var out, errb bytes.Buffer
+		if _, err := run(&out, &errb, name, &flags{}, passwd, group); err == nil {
+			t.Errorf("id %s answered %q", name, out.String())
+		}
+	}
+}

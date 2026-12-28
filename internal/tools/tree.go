@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ func runTree(args []string, stdin, stdout, stderr *os.File) int {
 	pattern := ""
 	charset := "ascii"
 	showSize := false
+	fullPath := false
 	var roots []string
 
 	for i := 0; i < len(args); i++ {
@@ -51,7 +53,7 @@ func runTree(args []string, stdin, stdout, stderr *os.File) int {
 			case 's':
 				showSize = true
 			case 'f':
-				// full path in the listing: accepted, output stays relative
+				fullPath = true
 			case 'L':
 				rest := a[j+1:]
 				if rest == "" {
@@ -123,7 +125,7 @@ func runTree(args []string, stdin, stdout, stderr *os.File) int {
 		}
 		fmt.Fprintln(stdout, name)
 		if fi.IsDir() {
-			treeWalk(stdout, root, "", 1, depth, all, dirsOnly, pattern, glyphs, &files, &dirs)
+			treeWalk(stdout, root, "", 1, depth, all, dirsOnly, showSize, fullPath, pattern, glyphs, &files, &dirs)
 		} else {
 			files++
 		}
@@ -141,7 +143,7 @@ func treeCount(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-func treeWalk(w io.Writer, dir, prefix string, level, maxDepth int, all, dirsOnly bool, pattern string, glyphs [4]string, files, dirs *int) {
+func treeWalk(w io.Writer, dir, prefix string, level, maxDepth int, all, dirsOnly, showSize, fullPath bool, pattern string, glyphs [4]string, files, dirs *int) {
 	if maxDepth >= 0 && level > maxDepth {
 		return
 	}
@@ -159,10 +161,12 @@ func treeWalk(w io.Writer, dir, prefix string, level, maxDepth int, all, dirsOnl
 		if dirsOnly && !e.IsDir() {
 			continue
 		}
-		if pattern != "" {
-			if ok, _ := filepath.Match(pattern, n); ok {
-				continue
-			}
+		// "a|b" are alternatives, as in "tree -I 'node_modules|dist'".
+		if slices.ContainsFunc(strings.Split(pattern, "|"), func(alt string) bool {
+			ok, _ := filepath.Match(alt, n)
+			return ok
+		}) {
+			continue
 		}
 		names = append(names, n)
 	}
@@ -175,11 +179,18 @@ func treeWalk(w io.Writer, dir, prefix string, level, maxDepth int, all, dirsOnl
 			child = prefix + glyphs[0]
 			next = prefix + glyphs[2]
 		}
-		p := filepath.Join(dir, n)
-		if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
+		p := strings.TrimSuffix(dir, "/") + "/" + n // not Join: "./a" is what -f prints
+		fi, err := os.Lstat(p)
+		if fullPath {
+			n = p
+		}
+		if showSize && err == nil {
+			n = fmt.Sprintf("[%s]  %s", treeSize(fi.Size()), n)
+		}
+		if err == nil && fi.IsDir() {
 			fmt.Fprintln(w, child+n)
 			*dirs++
-			treeWalk(w, p, next, level+1, maxDepth, all, dirsOnly, pattern, glyphs, files, dirs)
+			treeWalk(w, p, next, level+1, maxDepth, all, dirsOnly, showSize, fullPath, pattern, glyphs, files, dirs)
 			continue
 		}
 		fmt.Fprintln(w, child+n)
@@ -191,12 +202,13 @@ func treeUsage(w io.Writer, msg string) int {
 	if msg != "" {
 		fmt.Fprintf(w, "tree: %s\n", msg)
 	}
-	fmt.Fprintln(w, "usage: tree [-a] [-d] [-s] [-L DEPTH] [-I PATTERN] [--charset ascii|utf-8] [DIR...]")
+	fmt.Fprintln(w, "usage: tree [-a] [-d] [-s] [-f] [-L DEPTH] [-I PATTERN] [--charset ascii|utf-8] [DIR...]")
 	fmt.Fprintln(w, "  -a              include entries whose name starts with a dot")
 	fmt.Fprintln(w, "  -d              list directories only")
 	fmt.Fprintln(w, "  -s              show the size of each entry")
+	fmt.Fprintln(w, "  -f              print the full path of each entry")
 	fmt.Fprintln(w, "  -L DEPTH        descend at most DEPTH levels")
-	fmt.Fprintln(w, "  -I PATTERN      leave out entries matching PATTERN")
+	fmt.Fprintln(w, "  -I PATTERN      leave out entries matching PATTERN (a|b for several)")
 	fmt.Fprintln(w, "  --charset NAME  ascii (default) or utf-8 for box glyphs")
 	if msg != "" {
 		return 2

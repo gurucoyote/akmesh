@@ -171,6 +171,34 @@ func Escape(text string) string { return escapeText(text) }
 // everywhere turns "11. Juni" into "11\\. Juni".
 func EscapeMidLine(text string) string { return escapeTextOpt(text, false) }
 
+// Mark puts an emphasis marker around text. The space a word processor formats
+// along with a word goes outside: "**bold **" is not bold in Markdown, it shows
+// its asterisks.
+func Mark(text, marker string) string {
+	inner := strings.TrimSpace(text)
+	if inner == "" {
+		return text
+	}
+	start := strings.Index(text, inner)
+	return text[:start] + marker + inner + marker + text[start+len(inner):]
+}
+
+// CodeSpan writes text as inline code. Nothing is escaped in there, so a text
+// with backticks needs a longer run of them around it.
+func CodeSpan(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return text
+	}
+	ticks := "`"
+	for strings.Contains(text, ticks) {
+		ticks += "`"
+	}
+	if strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
+		text = " " + text + " "
+	}
+	return ticks + text + ticks
+}
+
 // escapeText is Turndown's escaping: the characters that would start markup are
 // escaped, and nothing else, so that "x := 1" stays readable.
 func escapeText(s string) string { return escapeTextOpt(s, true) }

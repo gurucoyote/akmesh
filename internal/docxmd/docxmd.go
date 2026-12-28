@@ -20,6 +20,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"path"
 	"strconv"
 	"strings"
 
@@ -63,10 +64,12 @@ func ConvertTo(data []byte, imagesDir string) (string, []Image, error) {
 		return "", nil, fmt.Errorf("word/document.xml has no w:body")
 	}
 
+	numFmt, numStart := readNumbering(numbering)
 	w := &writer{
 		zr:          zr,
 		imagesDir:   imagesDir,
-		numFmt:      readNumbering(numbering),
+		numFmt:      numFmt,
+		numStart:    numStart,
 		rel:         readRels(rels),
 		counts:      map[string]int{},
 		atLineStart: true,
@@ -74,6 +77,13 @@ func ConvertTo(data []byte, imagesDir string) (string, []Image, error) {
 	w.blocks(body)
 	return w.finish(), w.images, nil
 }
+
+// maxPart is the most one member may unpack to. Deflate reaches 1000:1, so a
+// file of a few megabytes could otherwise take all the memory there is.
+const maxPart = 128 << 20
+
+// maxDepth bounds the nesting of the XML, which the reader walks recursively.
+const maxDepth = 10000
 
 // part returns one member of the zip.
 func part(zr *zip.Reader, name string) ([]byte, error) {
@@ -86,7 +96,11 @@ func part(zr *zip.Reader, name string) ([]byte, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		defer rc.Close()
-		return io.ReadAll(rc)
+		data, err := io.ReadAll(io.LimitReader(rc, maxPart+1))
+		if err == nil && len(data) > maxPart {
+			err = fmt.Errorf("%s unpacks to more than %d MiB", name, maxPart>>20)
+		}
+		return data, err
 	}
 	return nil, fmt.Errorf("%s is missing", name)
 }
@@ -116,7 +130,13 @@ func parse(data []byte) (*node, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			n := &node{name: t.Name.Local, attrs: map[string]string{}}
+			if len(stack) >= maxDepth {
+				return nil, fmt.Errorf("nested deeper than %d elements", maxDepth)
+			}
+			n := &node{name: t.Name.Local}
+			if len(t.Attr) > 0 {
+				n.attrs = map[string]string{}
+			}
 			for _, a := range t.Attr {
 				n.attrs[a.Name.Local] = a.Value
 			}
@@ -167,38 +187,65 @@ func (n *node) kids(name string) []*node {
 	return out
 }
 
+// all returns the outermost descendants with that local name: what is wrapped in
+// a content control is still part of the table, and a match is not searched
+// further.
+func (n *node) all(name string) []*node {
+	var out []*node
+	for _, c := range n.children {
+		if c.name == name {
+			out = append(out, c)
+			continue
+		}
+		out = append(out, c.all(name)...)
+	}
+	return out
+}
+
 // readNumbering maps numId to the list shape per level: "bullet", "decimal" or
-// the format Word wrote. Nothing in the document part says whether an item is a
-// bullet or a number; only this part does.
-func readNumbering(data []byte) map[string]map[string]string {
-	out := map[string]map[string]string{}
+// the format Word wrote, and to the number the level starts with. Nothing in the
+// document part says whether an item is a bullet or a number; only this part
+// does.
+func readNumbering(data []byte) (out, start map[string]map[string]string) {
+	out, start = map[string]map[string]string{}, map[string]map[string]string{}
 	if len(data) == 0 {
-		return out
+		return out, start
 	}
 	root, err := parse(data)
 	if err != nil {
-		return out
+		return out, start
 	}
-	abstract := map[string]map[string]string{}
+	abstract, abstractStart := map[string]map[string]string{}, map[string]map[string]string{}
 	for _, a := range root.kids("abstractNum") {
 		id := a.attrs["abstractNumId"]
-		levels := map[string]string{}
+		levels, starts := map[string]string{}, map[string]string{}
 		for _, l := range a.kids("lvl") {
 			fmtNode := l.find("numFmt")
 			if fmtNode != nil {
 				levels[l.attrs["ilvl"]] = fmtNode.attrs["val"]
 			}
+			starts[l.attrs["ilvl"]] = attr(l.find("start"), "val")
 		}
-		abstract[id] = levels
+		abstract[id], abstractStart[id] = levels, starts
 	}
 	for _, n := range root.kids("num") {
 		ref := n.find("abstractNumId")
 		if ref == nil {
 			continue
 		}
-		out[n.attrs["numId"]] = abstract[ref.attrs["val"]]
+		id := n.attrs["numId"]
+		out[id] = abstract[ref.attrs["val"]]
+		start[id] = map[string]string{}
+		for level, v := range abstractStart[ref.attrs["val"]] {
+			start[id][level] = v
+		}
+		for _, o := range n.kids("lvlOverride") {
+			if so := o.find("startOverride"); so != nil {
+				start[id][o.attrs["ilvl"]] = so.attrs["val"]
+			}
+		}
 	}
-	return out
+	return out, start
 }
 
 // readRels maps a relationship id to its target, which is how a hyperlink gets
@@ -226,10 +273,12 @@ type writer struct {
 	imageNames  map[string]bool
 	out         strings.Builder
 	numFmt      map[string]map[string]string
+	numStart    map[string]map[string]string
 	rel         map[string]string
-	counts      map[string]int // "numId/ilvl" to the last number written
-	inList      bool           // the previous block was a list item
-	atLineStart bool           // the next text starts a line, so the line rules apply
+	counts      map[string]int    // "numId/ilvl" to the last number written
+	inList      bool              // the previous block was a list item
+	textCol     [maxLevel + 1]int // per level, the width of the last marker written there
+	atLineStart bool              // the next text starts a line, so the line rules apply
 }
 
 // blocks writes the block level children of one element: paragraphs and tables.
@@ -240,7 +289,7 @@ func (w *writer) blocks(n *node) {
 			w.paragraph(c)
 		case "tbl":
 			w.table(c)
-		case "sdt", "sdtContent", "txbxContent":
+		case "sdt", "sdtContent", "customXml", "txbxContent":
 			// Content controls and text boxes wrap paragraphs; the text is in
 			// there and a reader wants it.
 			w.blocks(c)
@@ -251,20 +300,23 @@ func (w *writer) blocks(n *node) {
 // paragraph writes one w:p.
 func (w *writer) paragraph(p *node) {
 	if ppr := p.find("pPr"); ppr != nil {
-		if numPr := ppr.find("numPr"); numPr != nil {
-			w.listItem(p, ppr, numPr)
-			return
-		}
 		if style := styleName(ppr); style != "" {
 			if level := headingLevel(style); level > 0 {
-				text := strings.TrimSpace(w.inline(p))
+				text := oneLine(w.inline(p))
 				if text == "" {
 					return
 				}
+				w.inList = false
 				w.blank()
 				w.out.WriteString(strings.Repeat("#", level) + " " + text + "\n")
 				return
 			}
+		}
+		// After the heading: a numbered heading is a heading. A numId of 0 takes
+		// the paragraph out of the list its style would put it in.
+		if numPr := ppr.find("numPr"); numPr != nil && attr(numPr.find("numId"), "val") != "0" {
+			w.listItem(p, ppr, numPr)
+			return
 		}
 	}
 	// The line has to be broken before the text is rendered: whether the
@@ -279,6 +331,14 @@ func (w *writer) paragraph(p *node) {
 	w.atLineStart = true
 }
 
+// maxLevel is the deepest list level Word has.
+const maxLevel = 8
+
+// oneLine is text for a place that ends at the line end, a heading or a cell.
+func oneLine(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "  \n", " "))
+}
+
 // listItem writes one paragraph that carries a numPr.
 func (w *writer) listItem(p, ppr, numPr *node) {
 	numId := attr(numPr.find("numId"), "val")
@@ -287,26 +347,44 @@ func (w *writer) listItem(p, ppr, numPr *node) {
 		level = attr(ppr.find("ilvl"), "val")
 	}
 	lvl, _ := strconv.Atoi(level)
+	lvl = min(max(lvl, 0), maxLevel)
 
 	// Items of one list follow each other line by line; a blank line between
 	// them would turn the list into separate lists in Markdown.
 	if !w.inList {
 		w.blank()
+		w.textCol = [maxLevel + 1]int{}
 	}
 	w.inList = true
 	text := strings.TrimSpace(w.inline(p))
 	if text == "" {
 		return
 	}
-	indent := strings.Repeat("  ", lvl)
+	// A nested item stands under the text of its parent, not under the marker:
+	// that is two columns for "- " and three for "1. ".
+	indent := 0
+	for _, width := range w.textCol[:lvl] {
+		indent += max(width, 2)
+	}
 	marker := "- "
 	format := w.numFmt[numId][level]
 	if format != "" && format != "bullet" && format != "none" {
 		key := numId + "/" + level
+		if w.counts[key] == 0 {
+			if start, err := strconv.Atoi(w.numStart[numId][level]); err == nil && start > 0 {
+				w.counts[key] = start - 1
+			}
+		}
 		w.counts[key]++
 		marker = strconv.Itoa(w.counts[key]) + ". "
 	}
-	w.out.WriteString(indent + marker + text + "\n")
+	// The next item of this level starts its sublists over.
+	for l := lvl + 1; l <= maxLevel; l++ {
+		delete(w.counts, numId+"/"+strconv.Itoa(l))
+		w.textCol[l] = 0
+	}
+	w.textCol[lvl] = len(marker)
+	w.out.WriteString(strings.Repeat(" ", indent) + marker + text + "\n")
 	w.atLineStart = true
 }
 
@@ -314,14 +392,15 @@ func (w *writer) listItem(p, ppr, numPr *node) {
 // that is what a Markdown table can hold.
 func (w *writer) table(tbl *node) {
 	var rows [][]string
-	for _, tr := range tbl.kids("tr") {
+	for _, tr := range tbl.all("tr") {
 		var cells []string
-		for _, tc := range tr.kids("tc") {
+		for _, tc := range tr.all("tc") {
 			// A cell holds paragraphs, not runs: its text is the text of
-			// those paragraphs joined by a space.
+			// those paragraphs joined by a space, a table inside it included.
 			var parts []string
-			for _, p := range tc.kids("p") {
-				if t := strings.TrimSpace(w.inline(p)); t != "" {
+			for _, p := range tc.all("p") {
+				w.atLineStart = false
+				if t := oneLine(w.inline(p)); t != "" {
 					parts = append(parts, t)
 				}
 			}
@@ -330,10 +409,10 @@ func (w *writer) table(tbl *node) {
 					parts = append(parts, t)
 				}
 			}
-			cell := strings.Join(parts, " ")
-			// A pipe inside a cell would split it into two columns.
-			cell = strings.ReplaceAll(cell, "|", "\\|")
-			cells = append(cells, cell)
+			// A pipe would split the cell. In text it is escaped already, in
+			// code it is not, and escaping it twice sets it free again.
+			cell := strings.ReplaceAll(strings.Join(parts, " "), `\|`, "|")
+			cells = append(cells, strings.ReplaceAll(cell, "|", `\|`))
 		}
 		if len(cells) > 0 {
 			rows = append(rows, cells)
@@ -403,17 +482,17 @@ func (w *writer) segs(n *node) []seg {
 			// inside a paragraph.
 			out = append(out, seg{br: true})
 		case "hyperlink":
-			target := w.rel[c.attrs["id"]]
+			target := strings.NewReplacer(" ", "%20", "<", "%3C", ">", "%3E").Replace(w.rel[c.attrs["id"]])
 			inner := w.render(w.segs(c))
 			if target == "" || inner == "" {
 				out = append(out, seg{text: inner, raw: true})
 				continue
 			}
-			link := "[" + inner + "](" + strings.ReplaceAll(target, " ", "%20") + ")"
+			link := "[" + inner + "](" + target + ")"
 			out = append(out, seg{text: link, raw: true})
-		case "ins", "smartTag", "sdt", "sdtContent":
-			// Wrappers and tracked insertions: their text belongs to the
-			// document as it stands.
+		case "ins", "moveTo", "smartTag", "sdt", "sdtContent", "customXml", "fldSimple", "bdo", "dir":
+			// Wrappers, fields and tracked insertions: their text belongs to
+			// the document as it stands.
 			out = append(out, w.segs(c)...)
 		case "del", "moveFrom":
 			// Deleted text is not part of the document any more.
@@ -440,12 +519,23 @@ func (w *writer) runSeg(r *node) []seg {
 			pending = ""
 		}
 	}
-	for _, c := range r.children {
+	children := r.children
+	for i := 0; i < len(children); i++ {
+		c := children[i]
 		switch c.name {
 		case "t":
 			pending += c.text
 		case "tab":
 			pending += "\t"
+		case "noBreakHyphen":
+			pending += "-"
+		case "AlternateContent":
+			// The same shape twice, for new and for old readers: the first
+			// branch is enough.
+			if len(c.children) > 0 {
+				children = append(append([]*node{}, c.children[0].children...), children[i+1:]...)
+				i = -1
+			}
 		case "br", "cr":
 			flush()
 			out = append(out, seg{br: true})
@@ -455,6 +545,13 @@ func (w *writer) runSeg(r *node) []seg {
 			flush()
 			if img, ok := w.picture(c); ok {
 				out = append(out, img)
+			}
+			// A text box is a drawing with paragraphs in it.
+			for _, box := range c.all("txbxContent") {
+				for _, p := range box.all("p") {
+					out = append(append(out, seg{br: true}), w.segs(p)...)
+				}
+				out = append(out, seg{br: true})
 			}
 		}
 	}
@@ -512,7 +609,9 @@ func (w *writer) picture(drawing *node) (seg, bool) {
 	}
 	alt := "Bild"
 	if pr := drawing.find("docPr"); pr != nil && pr.attrs["descr"] != "" {
-		alt = pr.attrs["descr"]
+		// Word's own descriptions run over several lines, and a blank line would
+		// end the picture reference.
+		alt = htmlmd.EscapeMidLine(strings.Join(strings.Fields(pr.attrs["descr"]), " "))
 	}
 	if w.imagesDir == "" {
 		return seg{text: "[" + alt + "]", raw: true}, true
@@ -525,18 +624,19 @@ func (w *writer) picture(drawing *node) (seg, bool) {
 	}
 	name := w.imageName(target)
 	w.images = append(w.images, Image{Name: name, Data: data})
-	return seg{text: "![" + alt + "](" + name + ")", raw: true}, true
+	return seg{text: "![" + alt + "](" + strings.ReplaceAll(name, " ", "%20") + ")", raw: true}, true
 }
 
 // imageName gives each picture a file name of its own, so two drawings cannot
 // land on the same file.
 func (w *writer) imageName(target string) string {
-	base := target
-	if i := strings.LastIndex(base, "/"); i >= 0 {
-		base = base[i+1:]
-	}
-	if base == "" {
-		base = "bild"
+	// The name comes from the document and the bytes land next to the output
+	// file, so it may only be the name of a picture: "media/.bashrc" is not one.
+	base := path.Base(strings.NewReplacer("\\", "/", ":", "/").Replace(target))
+	switch strings.ToLower(path.Ext(base)) {
+	case ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".svg", ".emf", ".wmf", ".emz", ".wmz":
+	default:
+		base = "bild.bin"
 	}
 	if w.imageNames == nil {
 		w.imageNames = map[string]bool{}
@@ -565,7 +665,9 @@ func (w *writer) render(segs []seg) string {
 			return
 		}
 		text := cur.text
-		if !cur.raw {
+		if cur.code {
+			text = htmlmd.CodeSpan(text)
+		} else if !cur.raw {
 			// Markers come before the text, so inside them nothing is at the
 			// start of a line any more.
 			if w.atLineStart && !cur.bold && !cur.italic && !cur.strike {
@@ -576,17 +678,14 @@ func (w *writer) render(segs []seg) string {
 		}
 		switch {
 		case cur.bold && cur.italic:
-			text = "***" + text + "***"
+			text = htmlmd.Mark(text, "***")
 		case cur.bold:
-			text = "**" + text + "**"
+			text = htmlmd.Mark(text, "**")
 		case cur.italic:
-			text = "*" + text + "*"
+			text = htmlmd.Mark(text, "*")
 		}
 		if cur.strike && !cur.raw {
-			text = "~~" + text + "~~"
-		}
-		if cur.code {
-			text = "`" + text + "`"
+			text = htmlmd.Mark(text, "~~")
 		}
 		b.WriteString(text)
 		w.atLineStart = strings.HasSuffix(text, "\n")

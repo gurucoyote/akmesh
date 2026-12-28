@@ -32,3 +32,32 @@ func capture(t *testing.T, fn CmdFunc, args []string) (string, int) {
 	}
 	return string(data), code
 }
+
+// captureStreams is capture plus stderr, for the checks that inspect a message.
+func captureStreams(t *testing.T, fn CmdFunc, args []string) (string, string, int) {
+	t.Helper()
+	dir := t.TempDir()
+	out, err := os.Create(filepath.Join(dir, "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	errFile, err := os.Create(filepath.Join(dir, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errFile.Close()
+
+	code := fn(args, os.Stdin, out, errFile)
+	read := func(f *os.File) string {
+		if _, err := f.Seek(0, 0); err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	return read(out), read(errFile), code
+}

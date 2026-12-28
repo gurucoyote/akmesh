@@ -12,12 +12,13 @@ import (
 // process tree: the binary calls itself with the command name as its argument
 // ("akmesh mkdir <path>"), which the dispatcher understands for our commands and
 // for the u-root applets alike. The paths in the arguments were already mapped
-// into the target root by apkscript.PrefixPaths, so nothing outside the tree is
+// into the target root by apkscript, so nothing outside the tree is
 // touched.
 //
 // Only tools that work on files and text are allowed. A daemon, a shell or a
 // network command in a package script would do things we cannot reason about, so
-// it stays refused and the script gets the honest message instead.
+// it stays refused, and so do env and xargs, which start other programs with paths
+// nobody mapped, and the script gets the honest message instead.
 var ownToolAllowed = map[string]bool{
 	// our table
 	"basename": true, "cat": true, "chmod": true, "chown": true, "comm": true,
@@ -29,14 +30,14 @@ var ownToolAllowed = map[string]bool{
 	"sha1sum": true, "sha256sum": true, "sha512sum": true, "shuf": true,
 	"sort": true, "split": true, "stat": true, "sum": true, "sync": true,
 	"tac": true, "tail": true, "tar": true, "touch": true, "tr": true,
-	"truncate": true, "uname": true, "uniq": true, "wc": true, "xargs": true,
+	"truncate": true, "uname": true, "uniq": true, "wc": true,
 	"awk": true, "rg": true, "hostname": true, "pwd": true, "echo": true,
-	"true": true, "false": true, "env": true, "base64": true, "unzip": true,
+	"true": true, "false": true, "base64": true, "unzip": true,
 }
 
 // runOwnTool carries out one such call and reports whether the name was one of
 // ours at all, so apkscript can fall back to its own messages.
-func runOwnTool(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, bool) {
+func runOwnTool(name string, args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (int, bool) {
 	if !ownToolAllowed[name] {
 		return 0, false
 	}
@@ -45,6 +46,7 @@ func runOwnTool(name string, args []string, stdin io.Reader, stdout, stderr io.W
 		return 1, true
 	}
 	cmd := exec.Command(self, append([]string{name}, args...)...)
+	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	err = cmd.Run()
 	if ee, ok := err.(*exec.ExitError); ok {

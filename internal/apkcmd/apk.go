@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -1021,7 +1022,8 @@ func runTriggers(cmd string, o options, written []apkcore.InstalledFile, stdout,
 			return err
 		}
 		paths := triggerPaths(raw)
-		if len(paths) == 0 || !triggerTouched(paths, written) {
+		dirs := triggered(paths, written)
+		if len(dirs) == 0 {
 			continue
 		}
 		owner := strings.TrimSuffix(name, ".trigger-paths")
@@ -1035,27 +1037,31 @@ func runTriggers(cmd string, o options, written []apkcore.InstalledFile, stdout,
 			fmt.Fprintf(stdout, "  Executing %s.trigger\n", owner)
 		}
 		pkg := apkcore.EntryName(owner)
-		if err := apkscript.Run(apkscript.Script{Kind: ".trigger", Body: body, Package: pkg}, o.root, stdout, stderr); err != nil {
+		if err := apkscript.Run(apkscript.Script{Kind: ".trigger", Body: body, Package: pkg, Args: dirs}, o.root, stdout, stderr); err != nil {
 			return fmt.Errorf("%s.trigger failed: %v", owner, err)
 		}
 	}
 	return nil
 }
 
-// triggerTouched reports whether one of the written files lies at or below a
-// trigger path.
-func triggerTouched(paths []string, written []apkcore.InstalledFile) bool {
+// triggered lists the directories written to that one of the patterns names; the
+// trigger gets them as its arguments. As in apk a pattern stands for directories
+// and "*" for one level of them.
+func triggered(patterns []string, written []apkcore.InstalledFile) []string {
+	var dirs []string
 	for _, f := range written {
-		p := "/" + strings.TrimPrefix(f.Dir+"/"+f.Base, "/")
-		p = strings.ReplaceAll(p, "//", "/")
-		for _, t := range paths {
-			t = "/" + strings.TrimPrefix(strings.TrimSuffix(t, "/"), "/")
-			if p == t || strings.HasPrefix(p, t+"/") {
-				return true
+		dir := "/" + strings.Trim(f.Dir, "/")
+		if slices.Contains(dirs, dir) {
+			continue
+		}
+		for _, p := range patterns {
+			if ok, _ := path.Match("/"+strings.Trim(strings.TrimPrefix(p, "+"), "/"), dir); ok {
+				dirs = append(dirs, dir)
+				break
 			}
 		}
 	}
-	return false
+	return dirs
 }
 
 // record puts a freshly extracted package into the database. A file belongs to

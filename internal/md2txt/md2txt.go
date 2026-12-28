@@ -19,6 +19,8 @@
 package md2txt
 
 import (
+	"html"
+	"regexp"
 	"strings"
 )
 
@@ -29,6 +31,17 @@ const wrapWidth = 72
 func Convert(md string) string {
 	md = strings.ReplaceAll(md, "\r\n", "\n")
 	md = strings.ReplaceAll(md, "\r", "\n")
+	md = strings.ReplaceAll(md, hardBreak, "\uFFFD")
+	return convert(md, 0)
+}
+
+// hardBreak stands for a forced line break between inline and the wrapping.
+const hardBreak = "\x00"
+
+// maxQuotes bounds quotes in quotes; a line of a million ">" is no document.
+const maxQuotes = 50
+
+func convert(md string, quotes int) string {
 	lines := strings.Split(md, "\n")
 	var blocks []string
 	for i := 0; i < len(lines); {
@@ -41,7 +54,7 @@ func Convert(md string) string {
 			fence := fenceOf(trimmed)
 			var body []string
 			i++
-			for i < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[i]), fence) {
+			for i < len(lines) && !closesFence(strings.TrimSpace(lines[i]), fence) {
 				body = append(body, lines[i])
 				i++
 			}
@@ -55,13 +68,13 @@ func Convert(md string) string {
 		case isRule(trimmed):
 			blocks = append(blocks, strings.Repeat("-", 72))
 			i++
-		case strings.HasPrefix(trimmed, ">"):
+		case strings.HasPrefix(trimmed, ">") && quotes < maxQuotes:
 			var body []string
 			for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), ">") {
-				body = append(body, strings.TrimPrefix(strings.TrimSpace(lines[i]), ">"))
+				body = append(body, strings.TrimPrefix(strings.TrimPrefix(strings.TrimLeft(lines[i], " \t"), ">"), " "))
 				i++
 			}
-			blocks = append(blocks, indentBlock(wrapInline(strings.Join(body, "\n"), ""), "  "))
+			blocks = append(blocks, indentBlock(convert(strings.Join(body, "\n"), quotes+1), "  "))
 		case isTableStart(lines, i):
 			tbl, next := readTable(lines, i)
 			blocks = append(blocks, tbl)
@@ -93,9 +106,13 @@ func Convert(md string) string {
 			var body []string
 			for i < len(lines) {
 				l := lines[i]
+				if len(body) > 0 && isUnderline(l) {
+					i++ // the text above it is a heading, which has no marks here
+					break
+				}
 				if strings.TrimSpace(l) == "" || headingLevel(strings.TrimSpace(l)) > 0 ||
 					isFence(strings.TrimSpace(l)) || isRule(strings.TrimSpace(l)) ||
-					strings.HasPrefix(strings.TrimSpace(l), ">") || isTableStart(lines, i) {
+					strings.HasPrefix(strings.TrimSpace(l), ">") && quotes < maxQuotes || isTableStart(lines, i) {
 					break
 				}
 				body = append(body, l)
@@ -121,11 +138,20 @@ func isFence(trimmed string) bool {
 	return strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
 }
 
+// fenceOf returns the whole run of fence characters: a longer fence holds a
+// shorter one as text.
 func fenceOf(trimmed string) string {
-	if strings.HasPrefix(trimmed, "```") {
-		return "```"
-	}
-	return "~~~"
+	return trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+}
+
+func closesFence(trimmed, fence string) bool {
+	return strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == ""
+}
+
+// isUnderline says whether a line makes a heading of the text above it.
+func isUnderline(line string) bool {
+	line = strings.TrimSpace(line)
+	return line != "" && (strings.Trim(line, "=") == "" || strings.Trim(line, "-") == "")
 }
 
 func headingLevel(trimmed string) int {
@@ -191,7 +217,7 @@ func readList(lines []string, start, depth int) (string, int) {
 		if indent < depth*2 {
 			break
 		}
-		text := strings.TrimSpace(trimmed[len(marker):])
+		text := strings.TrimLeft(strings.TrimLeft(raw, " \t")[len(marker):], " \t")
 		bullet := "- "
 		if marker[0] >= '0' && marker[0] <= '9' {
 			bullet = marker + "  "
@@ -199,8 +225,20 @@ func readList(lines []string, start, depth int) (string, int) {
 				bullet = marker + " "
 			}
 		}
-		out.WriteString(strings.Repeat("  ", depth) + bullet + inline(text) + "\n")
 		i++
+		// The item goes on in the lines below it until something else starts.
+		for i < len(lines) {
+			next := strings.TrimSpace(lines[i])
+			if next == "" || listMarker(next) != "" || headingLevel(next) > 0 || isFence(next) ||
+				isRule(next) || strings.HasPrefix(next, ">") || isTableStart(lines, i) {
+				break
+			}
+			text += "\n" + strings.TrimLeft(lines[i], " \t")
+			i++
+		}
+		pad := strings.Repeat("  ", depth)
+		body := wrapWidthInline(text, max(wrapWidth-len(pad)-len(bullet), 20))
+		out.WriteString(pad + bullet + strings.ReplaceAll(body, "\n", "\n"+pad+strings.Repeat(" ", len(bullet))) + "\n")
 		// A nested list follows immediately.
 		if i < len(lines) {
 			next := lines[i]
@@ -317,7 +355,7 @@ func splitRow(line string) []string {
 			cur.Reset()
 			continue
 		}
-		cur.WriteRune(rune(s[i]))
+		cur.WriteByte(s[i])
 	}
 	cells = append(cells, strings.TrimSpace(inline(cur.String())))
 	return cells
@@ -361,37 +399,27 @@ func indentBlock(text, prefix string) string {
 // wrapInline removes the inline markup of a block and wraps it at the width
 // pandoc uses. A line break written with two trailing spaces or a backslash is
 // kept.
-func wrapInline(text, prefix string) string {
-	text = strings.TrimSpace(text)
-	// A hard break is a line end with two spaces or a backslash before it.
-	var hard []string
-	for l := range strings.SplitSeq(text, "\n") {
-		hard = append(hard, l)
-	}
-	var paragraphs []string
-	var cur strings.Builder
-	for i, l := range hard {
-		brokeAfter := strings.HasSuffix(l, "  ") || strings.HasSuffix(l, "\\")
-		clean := strings.TrimRight(inline(l), " ")
-		if cur.Len() > 0 {
-			cur.WriteString(" ")
-		}
-		cur.WriteString(clean)
-		if brokeAfter || i == len(hard)-1 {
-			paragraphs = append(paragraphs, cur.String())
-			cur.Reset()
-		}
-	}
+func wrapInline(text, prefix string) string { return wrapWidthInline(text, wrapWidth) }
+
+func wrapWidthInline(text string, width int) string {
+	// All lines at once: an emphasis may start on one and end on the next.
+	text = trailingSpaces.ReplaceAllString(strings.TrimSpace(text), hardBreak)
 	var out []string
-	for _, p := range paragraphs {
-		out = append(out, wrapText(p, wrapWidth))
+	for p := range strings.SplitSeq(inline(text), hardBreak) {
+		out = append(out, wrapText(p, width))
 	}
 	return strings.Join(out, "\n")
 }
 
+var (
+	trailingSpaces = regexp.MustCompile(` {2,}\n`)
+	entity         = regexp.MustCompile(`^&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});`)
+)
+
 // wrapText breaks a line at spaces so that no line is longer than width.
 func wrapText(text string, width int) string {
-	words := strings.Fields(text)
+	// Not strings.Fields: it also splits at a no-break space.
+	words := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' })
 	if len(words) == 0 {
 		return ""
 	}
@@ -422,9 +450,20 @@ func inline(s string) string {
 	for i < len(s) {
 		c := s[i]
 		switch {
-		case c == '\\' && i+1 < len(s):
+		case c == '\\' && i+1 < len(s) && s[i+1] == '\n':
+			out.WriteString(hardBreak)
+			i += 2
+		case c == '\\' && i+1 < len(s) && isPunct(s[i+1]):
 			out.WriteByte(s[i+1])
 			i += 2
+		case c == '&':
+			if m := entity.FindString(s[i:]); m != "" {
+				out.WriteString(html.UnescapeString(m))
+				i += len(m)
+				continue
+			}
+			out.WriteByte(c)
+			i++
 		case strings.HasPrefix(s[i:], "!["):
 			// An image: its description stands in for it, in brackets.
 			alt, rest, ok := bracket(s[i+2:])
@@ -448,7 +487,8 @@ func inline(s string) string {
 			i++
 		case c == '<':
 			end := strings.IndexByte(s[i:], '>')
-			if end < 0 {
+			// "a < b" is a comparison: a tag has its name right behind the "<".
+			if end < 2 || !isTagStart(s[i+1]) {
 				out.WriteByte(c)
 				i++
 				continue
@@ -498,7 +538,7 @@ func inline(s string) string {
 			// marker followed by a space opens nothing, and one preceded by a
 			// space closes nothing. Without that rule "5*3" and a lone "*" would
 			// swallow the rest of the line.
-			if i+1 >= len(s) || s[i+1] == ' ' || s[i+1] == '\t' {
+			if i+1 >= len(s) || isSpace(s[i+1]) {
 				out.WriteByte(c)
 				i++
 				continue
@@ -510,7 +550,7 @@ func inline(s string) string {
 			}
 			end := -1
 			for k := i + 1; k < len(s); k++ {
-				if s[k] == c && s[k-1] != ' ' && k > i+1 {
+				if s[k] == c && !isSpace(s[k-1]) && k > i+1 {
 					end = k
 					break
 				}
@@ -528,6 +568,16 @@ func inline(s string) string {
 		}
 	}
 	return out.String()
+}
+
+func isSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == hardBreak[0] }
+
+// isPunct says whether a backslash before b is an escape. Before a letter it is
+// a backslash: "C:\Users".
+func isPunct(b byte) bool { return b > ' ' && b < 0x7F && !isWordByte(b) }
+
+func isTagStart(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '/' || b == '!' || b == '?'
 }
 
 // isWordByte says whether b can be part of a word, which decides whether an
@@ -555,15 +605,11 @@ func bracket(s string) (string, string, bool) {
 
 // isLinkTarget says whether the text starts with a link target such as "(url)".
 func isLinkTarget(rest string) bool {
-	rest = strings.TrimLeft(rest, " ")
 	return strings.HasPrefix(rest, "(") || strings.HasPrefix(rest, "[")
 }
 
 // skipTarget returns the index after the "(url)" or "[ref]" of a link.
 func skipTarget(s string, i int) int {
-	for i < len(s) && s[i] == ' ' {
-		i++
-	}
 	if i >= len(s) {
 		return i
 	}

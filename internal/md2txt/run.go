@@ -38,8 +38,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			fmt.Fprintf(stderr, "md2txt-l: %v\n", err)
 			return 1
 		}
-		fmt.Fprint(stdout, Convert(string(data)))
-		return 0
+		return write(stdout, stderr, data)
 	}
 	code := 0
 	for _, name := range files {
@@ -49,7 +48,15 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			code = 1
 			continue
 		}
-		fmt.Fprint(stdout, Convert(string(data)))
+		code = max(code, write(stdout, stderr, data))
 	}
 	return code
+}
+
+func write(stdout, stderr *os.File, data []byte) int {
+	if _, err := io.WriteString(stdout, Convert(string(data))); err != nil {
+		fmt.Fprintf(stderr, "md2txt-l: %v\n", err)
+		return 1
+	}
+	return 0
 }

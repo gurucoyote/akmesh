@@ -1,0 +1,53 @@
+# akmesh fork of mvdan.cc/sh: the word of ${x:-word}, ${x:+word}, ${x:=word} and
+# ${x:?word} is expanded only when the operator uses it, as POSIX asks. Upstream
+# always expands it, so ${DPKG_ROOT:+$(realpath "$DPKG_ROOT")} ran realpath on
+# an empty name, and with set -e every dpkg-maintscript-helper call failed.
+#
+# Apply with scripts/apply-sh-fork.sh.
+--- a/expand/expand.go
++++ b/expand/expand.go
+@@ -1305,7 +1305,7 @@ func (e *expander) quotedElemFields(pe *syntax.ParamExp, p param) (elems []strin
+ 		elems = []string{} // an empty list still produces zero fields
+ 	}
+ 	var arg string
+-	if pe.Exp != nil {
++	if pe.Exp != nil && !keepsValue(pe.Exp.Op, len(elems) > 0, e.joinsNull(elems, star)) {
+ 		if arg, err = e.expArg(pe.Exp, true); err != nil {
+ 			return nil, false, err
+ 		}
+--- a/expand/param.go
++++ b/expand/param.go
+@@ -111,6 +111,23 @@ func testParamOp(op syntax.ParExpOperator, set, null bool) testResult {
+ 	return testKeep
+ }
+ 
++// keepsValue reports whether op is one of the operators which test the
++// parameter and the test leaves its own value. The operator's word is not
++// expanded then: in ${x:+$(cmd)} with an empty x, cmd must not run.
++func keepsValue(op syntax.ParExpOperator, set, null bool) bool {
++	switch op {
++	case syntax.AlternateUnset, syntax.AlternateUnsetOrNull,
++		syntax.DefaultUnset, syntax.DefaultUnsetOrNull,
++		syntax.ErrorUnset, syntax.ErrorUnsetOrNull:
++		return testParamOp(op, set, null) == testKeep
++	case syntax.AssignUnset:
++		return set
++	case syntax.AssignUnsetOrNull:
++		return !null
++	}
++	return false
++}
++
+ // param describes the parameter which an expansion refers to.
+ type param struct {
+ 	name  string
+@@ -433,6 +450,9 @@ func (e *expander) paramExpResolved(pe *syntax.ParamExp, p param, quoted bool) (
+ 		}
+ 		return join(elems)
+ 	case pe.Exp != nil:
++		if keepsValue(pe.Exp.Op, set, e.joinsNull(elems, star)) {
++			break
++		}
+ 		arg, err := e.expArg(pe.Exp, quoted)
+ 		if err != nil {
+ 			return "", err

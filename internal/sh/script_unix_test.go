@@ -73,6 +73,8 @@ func TestScripts(t *testing.T) {
 		{"closing a fd gives up the lock", c(`exec 9>l; flock 9; exec 9>&-; flock -n l echo free`), "free\n", 0},
 		{"unknown fd", c(`echo x >&7 2>/dev/null; echo $?`), "1\n", 0},
 
+		{"unused word is not run", c(`e=; v=1; r() { echo ran >&2; echo w; }; exec 2>&1
+echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "${v=$(r)}"; set -- a; echo "${@:-$(r)}"; echo "${e:-$(r)}"`), " 1 1 1 1 1\na\nran\nw\n", 0},
 		{"missing interpreter", c("echo '#!/no/such' >s; chmod +x s; ./s || echo $?; exec ./s"), "127\n", 127},
 		{"trap set by an earlier line", c("trap 'echo bye' EXIT\nfalse\necho $?"), "1\nbye\n", 0},
 		{"exit on an earlier line", c("trap 'echo bye' EXIT\nexit 3\necho no"), "bye\n", 3},

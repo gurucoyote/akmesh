@@ -20,6 +20,7 @@
 #   sh-fds.patch          file descriptors above 2 (exec 3>&1, exec 9>lock).
 #   sh-exec.patch         exec replaces the process instead of starting a child.
 #   sh-traps.patch        trap on real signals, and "0" for EXIT.
+#   sh-lazy-word.patch    ${x:+$(cmd)} runs cmd only when the word is used.
 #
 # The script is idempotent: the patched module carries a stamp naming the
 # patches in it, so a fresh module cache cannot quietly ship the old behaviour
@@ -38,7 +39,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 MOD="mvdan.cc/sh/v3"
-PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch docs/design/patches/sh-jobcontrol.patch docs/design/patches/sh-printf.patch docs/design/patches/sh-fds.patch docs/design/patches/sh-exec.patch docs/design/patches/sh-traps.patch"
+PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch docs/design/patches/sh-jobcontrol.patch docs/design/patches/sh-printf.patch docs/design/patches/sh-fds.patch docs/design/patches/sh-exec.patch docs/design/patches/sh-traps.patch docs/design/patches/sh-lazy-word.patch"
 MARK=".build/sh-fork.applied"
 
 export GOTOOLCHAIN=auto

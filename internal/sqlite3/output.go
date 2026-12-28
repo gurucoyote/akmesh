@@ -33,13 +33,18 @@ func (p *printer) header() {
 		return
 	}
 	switch p.o.mode {
-	case "list", "csv", "tabs", "line", "insert", "quote", "json", "html", "ascii":
+	case "list", "csv", "tabs", "quote", "ascii":
 		if !p.o.headers {
 			return
 		}
-	}
-	switch p.o.mode {
-	case "column", "table", "box", "markdown":
+	case "html":
+		if p.o.headers {
+			p.htmlRow(headerCells(p.cols), "TH")
+		}
+		return
+	default:
+		// line and json name every value anyway, insert puts the names into its
+		// statement, the columnar modes print them as part of flush.
 		return
 	}
 	p.row(headerCells(p.cols))
@@ -320,7 +325,14 @@ func (p *printer) writeRow(cells []cell) {
 		}
 	case "insert":
 		p.w.WriteString("INSERT INTO ")
-		p.w.WriteString(p.o.insertTable)
+		p.w.WriteString(p.e.quoteName(p.o.insertTable))
+		if p.o.headers {
+			names := make([]string, len(p.cols))
+			for i, n := range p.cols {
+				names[i] = p.e.quoteName(n)
+			}
+			p.w.WriteString("(" + strings.Join(names, ",") + ")")
+		}
 		p.w.WriteString(" VALUES(")
 		for i, c := range cells {
 			if i > 0 {
@@ -348,13 +360,7 @@ func (p *printer) writeRow(cells []cell) {
 	case "json":
 		p.writeJSONRow(cells)
 	case "html":
-		p.w.WriteString("<TR>")
-		for _, c := range cells {
-			p.w.WriteString("<TD>")
-			p.w.WriteString(htmlEscape(c.disp))
-			p.w.WriteString("</TD>\n")
-		}
-		p.w.WriteString("</TR>\n")
+		p.htmlRow(cells, "TD")
 	case "ascii":
 		for i, c := range cells {
 			if i > 0 {
@@ -364,6 +370,14 @@ func (p *printer) writeRow(cells []cell) {
 		}
 		p.w.WriteByte(0x1e)
 	}
+}
+
+func (p *printer) htmlRow(cells []cell, tag string) {
+	p.w.WriteString("<TR>")
+	for _, c := range cells {
+		p.w.WriteString("<" + tag + ">" + htmlEscape(c.disp) + "</" + tag + ">\n")
+	}
+	p.w.WriteString("</TR>\n")
 }
 
 func (p *printer) writeJSONRow(cells []cell) {
@@ -386,7 +400,7 @@ func (p *printer) writeJSONRow(cells []cell) {
 		}
 		switch c.typ {
 		case typeInteger, typeFloat:
-			p.w.Write(c.raw)
+			p.w.Write(finite(c.raw))
 		case typeBlob:
 			p.w.Write(jsonBytes(c.raw))
 		default:
@@ -519,11 +533,17 @@ func csvField(v []byte, sep string) []byte {
 // sqlLiteral renders one value the way quote and insert mode do: numbers as
 // they stand, NULL as NULL, text in single quotes with doubled quotes, a BLOB
 // as X'hex'.
+//
+// unistr is the insert form: it has to be readable as SQL again, so control
+// characters are escaped and an infinity becomes a number that overflows.
 func sqlLiteral(c cell, unistr bool) []byte {
 	switch c.typ {
 	case typeBlob:
 		return []byte("X'" + hexString(c.raw) + "'")
 	case typeInteger, typeFloat:
+		if unistr {
+			return finite(c.raw)
+		}
 		return c.raw
 	default:
 		if unistr {
@@ -539,6 +559,18 @@ func sqlLiteral(c cell, unistr bool) []byte {
 		b.WriteByte('\'')
 		return b.Bytes()
 	}
+}
+
+// finite replaces SQLite's text for an infinity, which neither SQL nor JSON
+// can read, by the out-of-range number the C shell writes.
+func finite(num []byte) []byte {
+	switch string(num) {
+	case "Inf":
+		return []byte("9.0e+999")
+	case "-Inf":
+		return []byte("-9.0e+999")
+	}
+	return num
 }
 
 func hexString(v []byte) string {
@@ -561,7 +593,7 @@ func jsonBytes(v []byte) []byte { return jsonEscape(v, true) }
 func jsonEscape(v []byte, escapeHigh bool) []byte {
 	var b bytes.Buffer
 	b.WriteByte('"')
-	for _, c := range v {
+	for i, c := range v {
 		switch c {
 		case '"', '\\':
 			b.WriteByte('\\')
@@ -577,7 +609,10 @@ func jsonEscape(v []byte, escapeHigh bool) []byte {
 		case '\t':
 			b.WriteString(`\t`)
 		default:
-			if c < 0x20 || (escapeHigh && c >= 0x7f) {
+			if c >= 0x80 && !escapeHigh && !partOfRune(v, i) {
+				// A byte that is not UTF-8 would make the whole document invalid.
+				fmt.Fprintf(&b, `\u%04x`, c)
+			} else if c < 0x20 || c == 0x7f || (escapeHigh && c >= 0x7f) {
 				fmt.Fprintf(&b, `\u%04x`, c)
 			} else {
 				b.WriteByte(c)
@@ -586,6 +621,16 @@ func jsonEscape(v []byte, escapeHigh bool) []byte {
 	}
 	b.WriteByte('"')
 	return b.Bytes()
+}
+
+// partOfRune reports whether the byte at i belongs to a valid UTF-8 sequence.
+func partOfRune(v []byte, i int) bool {
+	start := i
+	for start > 0 && i-start < utf8.UTFMax-1 && !utf8.RuneStart(v[start]) {
+		start--
+	}
+	r, size := utf8.DecodeRune(v[start:])
+	return (r != utf8.RuneError || size > 1) && start+size > i
 }
 
 func htmlEscape(v []byte) string {

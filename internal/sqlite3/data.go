@@ -50,7 +50,7 @@ func (p *printer) dotTables(args []string, stderr io.Writer) int {
 		pat = args[0]
 	}
 	rows, err := p.queryStrings("SELECT name FROM sqlite_schema WHERE type IN ('table','view')" +
-		" AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_shadow' AND name LIKE " + sqlQuote(pat) +
+		" AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name LIKE " + sqlQuote(pat) +
 		" ORDER BY name")
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %s\n", err)
@@ -71,7 +71,7 @@ func (p *printer) dotIndexes(args []string, stderr io.Writer) int {
 		pat = args[0]
 	}
 	rows, err := p.queryStrings("SELECT name FROM sqlite_schema WHERE type='index'" +
-		" AND name NOT LIKE 'sqlite_%' AND tbl_name LIKE " + sqlQuote(pat) + " ORDER BY name")
+		" AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND tbl_name LIKE " + sqlQuote(pat) + " ORDER BY name")
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %s\n", err)
 		return 1
@@ -122,7 +122,7 @@ func (p *printer) printColumns(names []string) {
 
 // dotSchema implements .schema [PATTERN] and .fullschema.
 func (p *printer) dotSchema(full bool, args []string, stderr io.Writer) int {
-	where := "sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"
+	where := "sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
 	if len(args) > 0 {
 		pat := sqlQuote(args[0])
 		where += " AND (name LIKE " + pat + " OR tbl_name LIKE " + pat + ")"
@@ -699,8 +699,15 @@ var _ = bufio.NewReader
 // dotDump implements .dump ?PATTERN...?.
 func (p *printer) dotDump(args []string, stderr io.Writer) int {
 	patterns := args
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			// Taken as a pattern it would match no table: an empty dump, exit 0.
+			fmt.Fprintf(stderr, ".dump: option %q is not supported by akmesh sqlite3\n", a)
+			return 1
+		}
+	}
 	rows, err := p.queryStrings("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL" +
-		" AND name NOT LIKE 'sqlite_%' ORDER BY rowid")
+		" AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid")
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %s\n", err)
 		return 1
@@ -756,7 +763,7 @@ func (p *printer) dotDump(args []string, stderr io.Writer) int {
 			}
 		}
 	}
-	if p.tableExists("sqlite_sequence") {
+	if match("sqlite_sequence") && p.tableExists("sqlite_sequence") {
 		if code := p.dumpRows("sqlite_sequence", stderr); code != 0 {
 			return code
 		}
@@ -809,7 +816,7 @@ func (p *printer) dumpRows(table string, stderr io.Writer) int {
 			return 1
 		}
 		var b strings.Builder
-		b.WriteString("INSERT INTO " + quoteName(table) + " VALUES(")
+		b.WriteString("INSERT INTO " + p.e.quoteName(table) + " VALUES(")
 		for i := 0; i < n; i++ {
 			if i > 0 {
 				b.WriteByte(',')
@@ -822,16 +829,22 @@ func (p *printer) dumpRows(table string, stderr io.Writer) int {
 	}
 }
 
-// quoteName quotes an identifier only when its plain spelling is not safe.
-func quoteName(s string) string {
-	if s == "" {
-		return `""`
-	}
+// quoteName quotes an identifier only when its plain spelling is not safe: it
+// holds something other than letters, digits and _, or it is a keyword.
+func (e *engine) quoteName(s string) string {
 	for i, c := range []byte(s) {
 		ok := c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9'
 		if !ok {
 			return sqlQuoteIdent(s)
 		}
+	}
+	z, err := libc.CString(s)
+	if err != nil {
+		return sqlQuoteIdent(s)
+	}
+	defer libc.Xfree(e.tls, z)
+	if s == "" || sqlite.Xsqlite3_keyword_check(e.tls, z, int32(len(s))) != 0 {
+		return sqlQuoteIdent(s)
 	}
 	return s
 }
@@ -845,7 +858,7 @@ func dumpValue(raw []byte, typ int32, isNull bool) string {
 	case typeBlob:
 		return "X'" + hexString(raw) + "'"
 	case typeInteger, typeFloat:
-		return string(raw)
+		return string(finite(raw))
 	default:
 		control := false
 		for _, c := range raw {

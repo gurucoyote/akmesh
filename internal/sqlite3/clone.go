@@ -39,7 +39,7 @@ func (p *printer) dotClone(args []string, stderr io.Writer) int {
 	type object struct{ kind, name, sql string }
 	var objects []object
 	stmt, _, rc := p.e.prepare(`SELECT type, name, sql FROM main.sqlite_schema ` +
-		`WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid`)
+		`WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY rowid`)
 	if rc != resOK {
 		fmt.Fprintf(stderr, ".clone: cannot read the schema: %s\n", p.e.errmsg())
 		return 1

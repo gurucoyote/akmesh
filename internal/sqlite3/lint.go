@@ -78,7 +78,7 @@ func (p *printer) dotLint(args []string, stderr io.Writer) int {
 //	CREATE INDEX 'c_x_y' ON 'c'('x', 'y'); --> p(a,b)
 func (p *printer) lintFkeyIndexes(stderr io.Writer) int {
 	tableRows, err := p.queryStrings("SELECT name FROM main.sqlite_schema " +
-		"WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid")
+		"WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid")
 	if err != nil {
 		fmt.Fprintf(stderr, ".lint: %v\n", err)
 		return 1

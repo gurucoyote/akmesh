@@ -206,7 +206,10 @@ func run(prog string, pinned Format, args []string, stdin *os.File, stdout *os.F
 			return 1
 		}
 		code := conv(prog, "-", data, forced, outFile, w, stderr)
-		w.Flush()
+		if err := w.Flush(); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+			return 1
+		}
 		return code
 	}
 

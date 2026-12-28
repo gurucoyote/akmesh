@@ -186,3 +186,19 @@ func TestRunAsAcceptsItsOwnFormat(t *testing.T) {
 		t.Fatalf("stdout %q", out)
 	}
 }
+
+// TestFullDiskIsAnError: from standard input the exit code said that all had been
+// written.
+func TestFullDiskIsAnError(t *testing.T) {
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer full.Close()
+	_, _, code := runIn(t, []byte("<html><body><p>a</p></body></html>"), nil, func(args []string, in, _, errOut *os.File) int {
+		return Run(args, in, full, errOut)
+	})
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+}

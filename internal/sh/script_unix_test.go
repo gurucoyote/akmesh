@@ -101,6 +101,9 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 		{"umask of a subshell", c(`umask 022; (umask 077; : >a; touch b); : >c; umask; stat -c %a a b c`), "0022\n600\n600\n644\n", 0},
 		{"kill in silence", c(`kill -0 99999999 2>/dev/null; echo $?`), "1\n", 0},
 		{"kill a group", c(`setsid sleep 20 & p=$!; sleep 0.2; kill -9 -$p; echo $?; wait $p; echo $?`), "0\n137\n", 0},
+
+		{"-e below !", []string{"-e", "-c", `f() { false; echo in; }; ! f; ! { false; }; echo z; false; echo no`}, "in\nz\n", 1},
+		{"-e in a subshell condition", []string{"-e", "-c", `if (false; true); then echo t; fi; (false; echo a) || echo no; (false; echo no); echo no`}, "t\na\n", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

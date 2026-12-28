@@ -1,0 +1,42 @@
+# akmesh fork of mvdan.cc/sh: more places where set -e does not apply.
+#
+# Nothing below a "!" ends the shell, as in ! { false; }, and a subshell or a
+# pipe in a condition is part of it: if (false; true); then ...
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -604,6 +604,11 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ 	defer func() { r.releaseHolds(n) }()
+ 	var files []*stmtHold // excluding process substitutions, for exec
+ 	ran := false          // whether the command was reached, past its redirections
++	if st.Negated {
++		// Nothing below a "!" ends the shell, as in: ! { false; }
++		defer func(old bool) { r.noErrExit = old }(r.noErrExit)
++		r.noErrExit = true
++	}
+ 	if len(st.Redirs) > 0 {
+ 		r.reportBgStart(0) // opening a file may block
+ 	}
+@@ -721,6 +726,7 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
+ 		r.stmts(ctx, cm.Stmts)
+ 	case *syntax.Subshell:
+ 		r2 := r.subshell(false)
++		r2.noErrExit = r.noErrExit // if (false; true)
+ 		r2.stmts(ctx, cm.Stmts)
+ 		r2.exitSubshell(ctx)
+ 		r.exit = r2.exit
+@@ -810,6 +816,7 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
+ 				return
+ 			}
+ 			r2 := r.subshell(true)
++			r2.noErrExit = r.noErrExit
+ 			r2.inLoop = r.inLoop && pipeElemInLoop(cm.X)
+ 			r2.stdout = pw
+ 			if cm.Op == syntax.PipeAll {
+@@ -838,6 +845,7 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
+ 				// Like Bash, the last command runs in a subshell too,
+ 				// so `cmd | read x` does not set x in the current shell.
+ 				r3 := r.subshell(false)
++				r3.noErrExit = r.noErrExit
+ 				r3.inLoop = r.inLoop && pipeElemInLoop(cm.Y)
+ 				r3.stdin = pr
+ 				r3.pipeElem(ctx, cm.Y, pr, handed)

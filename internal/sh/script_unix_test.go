@@ -88,6 +88,10 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 		{"blanks around a delimiter", c(`IFS=' :'; x=' a : b::c '; set -- $x; printf '<%s>' "$@"`), "<a><b><><c>", 0},
 		{"quotes in an operand", c(`printf '<%s>' ${u:-"a  b" c}; set -- "a b" c; printf '<%s>' ${1+"$@"}`), "<a  b><c><a b><c>", 0},
 		{"quoted nothing after a split", c(`x='a '; set -- $x""; echo $#`), "2\n", 0},
+
+		{"-a, -o and !", c(`[ ! -f /x -a -f /y ]; echo $?; [ ! -d / -o -d / ]; echo $?; [ a = b -a c = d -o e = e ]; echo $?`), "1\n0\n0\n", 0},
+		{"test of any text", c(`for x in '(' ! -f -a -o ')'; do [ "$x" = y ]; printf $?; [ "$x" = "$x" ]; printf $?; done`), "101010101010", 0},
+		{"test with few arguments", c(`[ ! ]; echo $?; [ -f ]; echo $?; [ ! a ]; echo $?; [ -a -a -a ]; echo $?; [ ! a = a ]; echo $?; [ '(' a = b ')' -o a = a ]; echo $?`), "0\n0\n1\n0\n1\n0\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -1,0 +1,151 @@
+# akmesh fork of mvdan.cc/sh: test and [ read their arguments as POSIX says.
+#
+# -a binds tighter than -o, and ! only takes the expression next to it, so that
+# [ ! -f a -a -f b ] is no longer the negation of both. "x op y" is looked for
+# first: [ "$x" = y ] was an error when x held "(", "!" or "-f". Also < and >.
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -680,7 +680,16 @@ dispatch:
+ 			},
+ 		}
+ 		p.next()
+-		expr := p.classicTest("[", false)
++		var expr syntax.TestExpr
++		if op := syntax.AndTest; len(args) == 3 && (args[1] == "-a" || args[1] == "-o") {
++			// As per POSIX, three arguments with an operator in the middle.
++			if args[1] == "-o" {
++				op = syntax.OrTest
++			}
++			expr = &syntax.BinaryTest{Op: op, X: expandedWord(args[0]), Y: expandedWord(args[2])}
++		} else {
++			expr = p.classicTest("[", false)
++		}
+ 		if parseErr {
+ 			exit.code = 2
+ 			return exit
+--- a/interp/test_classic.go
++++ b/interp/test_classic.go
+@@ -55,7 +55,53 @@ func expandedWord(s string) *syntax.Word {
+ 	return &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: s}}}
+ }
+ 
+-func (p *testParser) classicTest(fval string, pastAndOr bool) syntax.TestExpr {
++// classicTest parses a list of -o or, with and set, of -a, which binds tighter.
++func (p *testParser) classicTest(fval string, and bool) syntax.TestExpr {
++	operand := func(fval string) syntax.TestExpr {
++		if and {
++			return p.testExprBase(fval)
++		}
++		return p.classicTest(fval, true)
++	}
++	left := operand(fval)
++	for left != nil && !p.eof && p.val != ")" {
++		opStr := p.val
++		op := testBinaryOp(opStr)
++		if and && op == syntax.OrTest {
++			break
++		}
++		if op != syntax.AndTest && op != syntax.OrTest {
++			p.errf("not a valid test operator: %#q", opStr)
++			return nil
++		}
++		p.next()
++		b := &syntax.BinaryTest{Op: op, X: left, Y: operand(opStr)}
++		if b.Y == nil {
++			p.errf("%s must be followed by an expression", opStr)
++			return nil
++		}
++		left = b
++	}
++	return left
++}
++
++// comparison parses "x op y", which wins over any other meaning of x, so that
++// `[ "$x" = y ]` works whatever x holds, such as "!", "(" or "-f". As per POSIX,
++// a "!" before exactly three more arguments negates them instead.
++func (p *testParser) comparison() syntax.TestExpr {
++	if len(p.rem) < 2 || p.val == "!" && len(p.rem) == 3 {
++		return nil
++	}
++	b := &syntax.BinaryTest{Op: testBinaryOp(p.rem[0]), X: expandedWord(p.val), Y: expandedWord(p.rem[1])}
++	if b.Op == illegalTok || b.Op == syntax.AndTest || b.Op == syntax.OrTest {
++		return nil
++	}
++	p.rem = p.rem[2:]
++	p.next()
++	return b
++}
++
++func (p *testParser) testExprBase(fval string) syntax.TestExpr {
+ 	p.depth++
+ 	defer func() { p.depth-- }()
+ 	if p.depth > maxTestNesting {
+@@ -65,38 +111,13 @@ func (p *testParser) classicTest(fval string, pastAndOr bool) syntax.TestExpr {
+ 		p.err = func(error) {}
+ 		return nil
+ 	}
+-	var left syntax.TestExpr
+-	if pastAndOr {
+-		left = p.testExprBase(fval)
+-	} else {
+-		left = p.classicTest(fval, true)
+-	}
+-	if left == nil || p.eof || p.val == ")" {
+-		return left
+-	}
+-	opStr := p.val
+-	op := testBinaryOp(p.val)
+-	if op == illegalTok {
+-		p.errf("not a valid test operator: %#q", p.val)
++	if p.eof {
++		return nil
+ 	}
+-	b := &syntax.BinaryTest{
+-		Op: op,
+-		X:  left,
++	if b := p.comparison(); b != nil {
++		return b
+ 	}
+-	p.next()
+-	switch b.Op {
+-	case syntax.AndTest, syntax.OrTest:
+-		if b.Y = p.classicTest(opStr, false); b.Y == nil {
+-			p.errf("%s must be followed by an expression", opStr)
+-		}
+-	default:
+-		b.Y = p.followWord(opStr)
+-	}
+-	return b
+-}
+-
+-func (p *testParser) testExprBase(fval string) syntax.TestExpr {
+-	if p.eof || p.val == ")" {
++	if p.val == ")" {
+ 		return nil
+ 	}
+ 	op := testUnaryOp(p.val)
+@@ -104,7 +125,12 @@ func (p *testParser) testExprBase(fval string) syntax.TestExpr {
+ 	case syntax.TsNot:
+ 		u := &syntax.UnaryTest{Op: op}
+ 		p.next()
+-		u.X = p.classicTest(op.String(), false)
++		if p.eof {
++			return expandedWord(op.String()) // like [ -e ] below
++		}
++		if u.X = p.testExprBase(op.String()); u.X == nil {
++			p.errf("%s must be followed by an expression", op)
++		}
+ 		return u
+ 	case syntax.TsParen:
+ 		pe := &syntax.ParenTest{}
+@@ -201,6 +227,10 @@ func testBinaryOp(val string) syntax.BinTestOperator {
+ 		return syntax.TsMatch
+ 	case "!=":
+ 		return syntax.TsNoMatch
++	case "<":
++		return syntax.TsBefore
++	case ">":
++		return syntax.TsAfter
+ 	case "-nt":
+ 		return syntax.TsNewer
+ 	case "-ot":

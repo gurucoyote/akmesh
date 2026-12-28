@@ -202,6 +202,15 @@ Fenster.
   %h und %u werden ersetzt). Passwort-Auth gibt es nur, wenn sie per
   -o PasswordAuthentication=yes ausdruecklich eingeschaltet wird; auch dann
   antwortet der Server mit einer Absage, weil er keine Passwoerter prueft.
+- Die Sitzung laeuft mit uid, Gruppen, Heimatverzeichnis und Umgebung des
+  angemeldeten Benutzers, nicht mit denen des Servers. Ohne root nimmt der
+  Server nur Anmeldungen seines eigenen Kontos an.
+- command="...", from="..." und andere einschraenkende Optionen in
+  authorized_keys setzt der Server nicht um. Ein Schluessel damit wird
+  abgelehnt, statt ohne die Einschraenkung zu gelten.
+- Die Datei und die Verzeichnisse darueber duerfen niemand anderem gehoeren und
+  fuer niemand anderen schreibbar sein, wie bei OpenSSH; -o StrictModes=no
+  schaltet die Pruefung ab.
 - Kein Sonderfall fuer root, kein SFTP-Subsystem (Entscheidung 07.12.2026):
   eine subsystem-Anfrage wird abgelehnt und im -d-Protokoll mit Namen genannt.
   scp von OpenSSH braucht deshalb -O (altes Protokoll); der Client von akmesh

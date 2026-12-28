@@ -18,4 +18,5 @@ command -v podman >/dev/null 2>&1 || { echo "scan-image: podman is not installed
 podman save -o "$OUT" "localhost/$IMG" 2>/dev/null || podman save -o "$OUT" "$IMG"
 echo "scan-image: $IMG with trivy $(trivy --version | awk '/^Version/{print $2}')"
 cd "$ROOT"
-exec trivy image --input "$OUT" --scanners vuln,secret --quiet --ignorefile "$ROOT/.trivyignore"
+# No exec: it would skip the trap and leave the tar behind.
+trivy image --input "$OUT" --scanners vuln,secret --quiet --ignorefile "$ROOT/.trivyignore"

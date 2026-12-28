@@ -21,12 +21,9 @@ COUNT=0
 for name in $(set +e; "$BIN" __akmesh_list_commands__ 2>&1 | sed -n 's/^ - //p'); do
 	[ "$name" = "$BASE" ] && continue
 	target="$DIR/$name"
-	if [ -e "$target" ] && [ ! -L "$target" ]; then
-		# A real file stays: it is a package's own command (apk pulls in own
-		# binaries), and overwriting it would take that away.
-		continue
-	fi
-	if [ -L "$target" ] && [ "$(readlink "$target")" = "$BASE" ]; then
+	if [ -e "$target" ]; then
+		# What works stays: our own link, or a package's command (apk pulls in own
+		# binaries), be it a file or a link like vi -> vim.
 		continue
 	fi
 	# Two calls, not "-sf": our own ln refuses combined short flags

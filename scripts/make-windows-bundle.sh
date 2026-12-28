@@ -55,6 +55,10 @@ cp packaging/keys/akmesh-apk.rsa.pub "$OUT/root/etc/apk/keys/"
 
 NAMES=$(set +e; "./$BIN" __akmesh_list_commands__ 2>&1 | sed -n 's/^ - //p')
 COUNT=$(printf '%s\n' "$NAMES" | grep -c . || true)
+[ "$COUNT" -gt 50 ] || {
+	echo "make-windows-bundle: only $COUNT command names read from $BIN; can this host start it?" >&2
+	exit 2
+}
 # The start script reads the names from this file; asking the binary from inside
 # a batch for /f needs quoting that nobody wants to read later.
 printf '%s\n' "$NAMES" | grep . > "$OUT/etc/names.txt"

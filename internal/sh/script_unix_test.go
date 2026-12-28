@@ -46,6 +46,8 @@ func TestScripts(t *testing.T) {
 		{"-o name", []string{"-o", "errexit", "-c", "false; echo no"}, "", 1},
 		{"syntax error", c(`if`), "", 2},
 		{"empty command", c(``), "", 0},
+		{"set -C", c("set -C; echo a >f; echo b >f || echo kept; cat f; echo c >|f; cat f; echo x >/dev/null; echo d >>f; set +C; echo e >f; cat f"), "kept\na\nc\ne\n", 0},
+		{"alias in a script", c("alias trim=\"sed 's/ *$//'\"\nf() { x=$(echo 'a  ' | trim); }\nf\necho \"$x|\""), "a|\n", 0},
 		{"bytes that are not UTF-8", c("# \xfc\nx=\xfc\xe4; cat <<E\n$x\xdf\nE\necho a\xfcb'\xf6'"), "\xfc\xe4\xdf\na\xfcb\xf6\n", 0},
 
 		{"printf precision", c(`printf '%.2f|%.3s|%*d|%g\n' 3.14159 abcdef 5 42 0.5`), "3.14|abc|   42|0.5\n", 0},

@@ -1,0 +1,49 @@
+# akmesh fork of mvdan.cc/sh: set -C, or set -o noclobber.
+#
+# "set: invalid option" ended every script that uses it, for a lock file most of
+# the time; Debian's update-exim4.conf is one.
+--- a/interp/api.go
++++ b/interp/api.go
+@@ -1078,6 +1078,7 @@
+ 	// sorted alphabetically by name
+ 	{'a', "allexport"},
+ 	{'e', "errexit"},
++	{'C', "noclobber"},
+ 	{'n', "noexec"},
+ 	{'f', "noglob"},
+ 	{'u', "nounset"},
+@@ -1211,13 +1212,14 @@
+ 	// These correspond to indexes in [shellOptsTable]
+ 	optAllExport = iota
+ 	optErrExit
++	optNoClobber
+ 	optNoExec
+ 	optNoGlob
+ 	optNoUnset
+ 	optXTrace
+ 	optPipeFail
+ 
+-	// These correspond to indexes (offset by the above seven items) of
++	// These correspond to indexes (offset by the above eight items) of
+ 	// supported options in [bashOptsTable]
+ 	optDotGlob
+ 	optExpandAliases
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -1735,8 +1735,15 @@
+ 		mode = os.O_RDWR | os.O_CREATE
+ 	case syntax.AppOut, syntax.AppAll:
+ 		mode = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+-	case syntax.RdrOut, syntax.RdrAll, syntax.RdrClob: // there is no noclobber to override
++	case syntax.RdrOut, syntax.RdrAll, syntax.RdrClob:
+ 		mode = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
++		if r.opts[optNoClobber] && rd.Op != syntax.RdrClob {
++			// O_EXCL makes it a lock: of two scripts only one creates the file.
++			// What is no regular file, such as /dev/null, may be written to.
++			if info, err := r.stat(ctx, arg); err != nil || info.Mode().IsRegular() {
++				mode |= os.O_EXCL
++			}
++		}
+ 	default:
+ 		return nil, fmt.Errorf("unhandled redirect op: %v", rd.Op)
+ 	}

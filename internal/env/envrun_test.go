@@ -3,6 +3,7 @@ package env
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,37 @@ func TestRunUnknownOptionIsRefused(t *testing.T) {
 	}
 	if errText == "" {
 		t.Errorf("no message on stderr")
+	}
+}
+
+// TestRunLikeGNU: each line was compared with coreutils.
+func TestRunLikeGNU(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a Unix shell")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "onlyhere"), []byte("#!/bin/sh\necho found\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		out  string
+		code int
+	}{
+		{[]string{"-i", "-0", "A=1", "B=2"}, "A=1\x00B=2\x00", 0},
+		{[]string{"-i", "-u", "A", "A=1"}, "A=1\n", 0},
+		{[]string{"-i", "--", "A=1"}, "A=1\n", 0},
+		{[]string{"PATH=" + dir + ":/bin:/usr/bin", "onlyhere"}, "found\n", 0},
+		{[]string{"sh", "-c", "kill -9 $$"}, "", 137},
+		{[]string{filepath.Join(dir, "plain")}, "", 126},
+		{[]string{filepath.Join(dir, "nope")}, "", 127},
+	} {
+		t.Setenv("PATH", "/bin:/usr/bin")
+		if out, errText, code := runEnv(t, c.args); out != c.out || code != c.code {
+			t.Errorf("env %q: got %q, exit %d (%s), want %q, exit %d", c.args, out, code, errText, c.out, c.code)
+		}
 	}
 }

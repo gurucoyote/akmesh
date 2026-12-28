@@ -143,11 +143,19 @@ func fileTypeOf(info os.FileInfo) string {
 	case info.Mode()&os.ModeSymlink != 0:
 		return "symbolic link"
 	case info.Mode().IsRegular():
+		if info.Size() == 0 {
+			return "regular empty file"
+		}
 		return "regular file"
+	case info.Mode()&os.ModeNamedPipe != 0:
+		return "fifo"
+	case info.Mode()&os.ModeSocket != 0:
+		return "socket"
+	case info.Mode()&os.ModeCharDevice != 0:
+		return "character special file"
+	case info.Mode()&os.ModeDevice != 0:
+		return "block special file"
 	default:
 		return "special file"
 	}
 }
-
-// runTruncate implements truncate -s SIZE FILE...
-// SIZE accepts K, M, G suffixes and a leading + or - for relative sizes.

@@ -30,3 +30,6 @@ func fileSystemStats(name string) (map[byte]string, error) { return nil, errNoSt
 func userName(uid uint64) string { return strconv.FormatUint(uid, 10) }
 
 func groupName(gid uint64) string { return strconv.FormatUint(gid, 10) }
+
+// mountPoint has no answer here; GNU prints "?" for what it does not know.
+func mountPoint(string) string { return "?" }

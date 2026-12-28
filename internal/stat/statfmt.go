@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/gurucoyote/akmesh/internal/ls"
 )
 
 // statFields is everything an agent asks stat for, gathered once per file.
@@ -27,33 +30,62 @@ func expandStatFormat(format string, d statFields) string {
 			b.WriteByte(c)
 			continue
 		}
-		i++
-		directive := format[i]
-		// Skip width and precision, keep the directive itself.
-		for i+1 < len(format) && (format[i+1] >= '0' && format[i+1] <= '9' || format[i+1] == '.' || format[i+1] == '-') {
-			i++
+		// Flags, width and precision stand between the "%" and the directive.
+		end := i + 1
+		for end < len(format) && strings.IndexByte("-+ #0123456789.", format[end]) >= 0 {
+			end++
 		}
-		b.WriteString(statDirective(directive, d))
+		if end == len(format) {
+			b.WriteString(format[i:])
+			break
+		}
+		b.WriteString(pad(format[i+1:end], format[end], statDirective(format[end], d)))
+		i = end
 	}
 	return b.String()
 }
 
+// pad applies the flags and the width of a directive: "%5s", "%-10n", "%#a".
+func pad(spec string, directive byte, value string) string {
+	digits := strings.TrimLeft(spec, "-+ #0")
+	flags := spec[:len(spec)-len(digits)]
+	if directive == 'a' && strings.Contains(flags, "#") {
+		value = "0" + value
+	}
+	digits, _, _ = strings.Cut(digits, ".")
+	width, _ := strconv.Atoi(digits)
+	fill := width - utf8.RuneCountInString(value)
+	switch {
+	case fill <= 0:
+		return value
+	case strings.Contains(flags, "-"):
+		return value + strings.Repeat(" ", fill)
+	case strings.Contains(flags, "0"):
+		return strings.Repeat("0", fill) + value
+	}
+	return strings.Repeat(" ", fill) + value
+}
+
 func statDirective(c byte, d statFields) string {
 	info, ex := d.info, d.extra
-	perm := info.Mode().Perm()
 	switch c {
 	case '%':
 		return "%"
 	case 'n':
 		return d.name
 	case 'N':
+		if info.Mode()&os.ModeSymlink != 0 {
+			if target, err := os.Readlink(d.name); err == nil {
+				return "'" + d.name + "' -> '" + target + "'"
+			}
+		}
 		return "'" + d.name + "'"
 	case 's':
 		return strconv.FormatInt(info.Size(), 10)
 	case 'a':
-		return strconv.FormatUint(uint64(perm), 8)
+		return strconv.FormatUint(uint64(ls.UnixPerm(info.Mode())), 8)
 	case 'A':
-		return info.Mode().String()
+		return ls.ModeString(info.Mode())
 	case 'f':
 		return strconv.FormatUint(uint64(rawMode(info)), 16)
 	case 'F':
@@ -96,10 +128,12 @@ func statDirective(c byte, d statFields) string {
 		return ex.Ctime.Format("2006-01-02 15:04:05.000000000 -0700")
 	case 'Z':
 		return strconv.FormatInt(ex.Ctime.Unix(), 10)
+	case 'w':
+		return "-"
 	case 'W':
 		return "0"
 	case 'm':
-		return ""
+		return mountPoint(d.name)
 	default:
 		return "%" + string(c)
 	}
@@ -107,15 +141,22 @@ func statDirective(c byte, d statFields) string {
 
 // rawMode is the unix st_mode word; on Windows only the portable bits exist.
 func rawMode(info os.FileInfo) uint32 {
-	mode := uint32(info.Mode().Perm())
-	if info.IsDir() {
-		mode |= 0o040000
-	} else if info.Mode()&os.ModeSymlink != 0 {
-		mode |= 0o120000
-	} else {
-		mode |= 0o100000
+	mode := ls.UnixPerm(info.Mode())
+	switch m := info.Mode(); {
+	case m.IsDir():
+		return mode | 0o040000
+	case m&os.ModeSymlink != 0:
+		return mode | 0o120000
+	case m&os.ModeNamedPipe != 0:
+		return mode | 0o010000
+	case m&os.ModeSocket != 0:
+		return mode | 0o140000
+	case m&os.ModeCharDevice != 0:
+		return mode | 0o020000
+	case m&os.ModeDevice != 0:
+		return mode | 0o060000
 	}
-	return mode
+	return mode | 0o100000
 }
 
 // terseStat is GNU stat -t: one line, space separated, no labels.
@@ -176,7 +217,7 @@ func defaultStat(d statFields) string {
 		info.Size(), ex.Blocks, ex.IOBlock, fileTypeOf(info))
 	fmt.Fprintf(&b, "Device: %d,%d\tInode: %-10d  Links: %d\n", major, minor, ex.Inode, ex.Links)
 	fmt.Fprintf(&b, "Access: (%04o/%s)  Uid: (%5d/%8s)   Gid: (%5d/%8s)\n",
-		info.Mode().Perm(), info.Mode().String(), ex.UID, userName(ex.UID), ex.GID, groupName(ex.GID))
+		ls.UnixPerm(info.Mode()), ls.ModeString(info.Mode()), ex.UID, userName(ex.UID), ex.GID, groupName(ex.GID))
 	fmt.Fprintf(&b, "Access: %s\n", statTime(ex.Atime))
 	fmt.Fprintf(&b, "Modify: %s\n", info.ModTime().Format(statTimeFormat))
 	fmt.Fprintf(&b, "Change: %s\n", statTime(ex.Ctime))
@@ -274,6 +315,15 @@ func unescapePrintf(s string) string {
 			b.WriteByte('\\')
 		case '"':
 			b.WriteByte('"')
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			// up to three octal digits: "%n\0" is what feeds "xargs -0"
+			end := i
+			for end < len(s) && end < i+3 && s[end] >= '0' && s[end] <= '7' {
+				end++
+			}
+			n, _ := strconv.ParseUint(s[i:end], 8, 16)
+			b.WriteByte(byte(n))
+			i = end - 1
 		default:
 			// Unknown escape: GNU keeps it verbatim.
 			b.WriteByte('\\')

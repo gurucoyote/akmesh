@@ -64,16 +64,29 @@ func fileSystemStats(name string) (map[byte]string, error) {
 	}, nil
 }
 
-// mountType finds the file system type of the mount that holds name. The
-// longest matching mount point wins, so /proc inside / is not shadowed by /.
 func mountType(name string) string {
+	_, fsType := mountOf(name)
+	return fsType
+}
+
+func mountPoint(name string) string {
+	point, _ := mountOf(name)
+	return point
+}
+
+// mountOf finds the mount that holds name and its file system type. The longest
+// matching mount point wins, so /proc inside / is not shadowed by /.
+func mountOf(name string) (point, fsType string) {
 	abs, err := absPath(name)
 	if err != nil {
-		return "unknown"
+		return "?", "unknown"
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
 	}
 	data, err := os.ReadFile("/proc/self/mounts")
 	if err != nil {
-		return "unknown"
+		return "?", "unknown"
 	}
 	best, bestType := "", "unknown"
 	for line := range strings.SplitSeq(string(data), "\n") {
@@ -88,7 +101,10 @@ func mountType(name string) string {
 			}
 		}
 	}
-	return bestType
+	if best == "" {
+		best = "?"
+	}
+	return best, bestType
 }
 
 func itoa(n int64) string {

@@ -134,8 +134,10 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	cmd.Env = os.Environ()
 	cmd.SysProcAttr = &unix.SysProcAttr{Ptrace: true}
 
+	code := 0
 	if err := trace(cmd, paths, found, report, showProgress, stderr); err != nil {
 		fmt.Fprintf(stderr, "tracedeps: %v\n", err)
+		code = 1
 	}
 
 	list := make([]string, 0, len(paths))
@@ -163,7 +165,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			fmt.Fprintln(report, p)
 		}
 	}
-	return 0
+	return code
 }
 
 // trace runs cmd under ptrace and collects the paths of its syscalls, including
@@ -193,7 +195,6 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, repo
 		return err
 	}
 
-	dirs := map[int]string{}
 	var stops int
 	started := time.Now()
 	lastProgress := started
@@ -205,10 +206,6 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, repo
 		}
 		if err != nil {
 			return err
-		}
-		if ws.Exited() || ws.Signaled() {
-			delete(dirs, pid)
-			continue
 		}
 		if !ws.Stopped() {
 			continue
@@ -224,21 +221,27 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, repo
 
 		sig := ws.StopSignal()
 		cause := ws.TrapCause()
+		deliver := 0
 		switch {
 		case sig == unix.SIGTRAP|0x80:
 			// A syscall stop. The arguments are read on enter and on exit:
 			// the exit stop repeats them in the same registers, and reading
 			// both keeps this right when a stop is missing, which is what
 			// fork and exec do. Duplicates land in the same map entry.
-			collect(pid, dirs, paths, found, report)
+			collect(pid, paths, found, report)
 		case sig == unix.SIGTRAP && (cause == unix.PTRACE_EVENT_FORK ||
 			cause == unix.PTRACE_EVENT_VFORK ||
 			cause == unix.PTRACE_EVENT_CLONE):
 			// fork, vfork and clone report an event instead of an exit stop.
 			// The new child is stopped and shows up in the next wait, so
 			// there is nothing to do here beyond letting both run.
+		case sig != unix.SIGTRAP && sig != unix.SIGSTOP:
+			// The program's own signal. The tracer holds it until it passes it
+			// on; swallowed, a crash repeats for ever and kill does nothing.
+			// SIGSTOP is how a new child reports in.
+			deliver = int(sig)
 		}
-		if err := unix.PtraceSyscall(pid, 0); err != nil && err != unix.ESRCH {
+		if err := unix.PtraceSyscall(pid, deliver); err != nil && err != unix.ESRCH {
 			return err
 		}
 	}
@@ -246,7 +249,7 @@ func trace(cmd *exec.Cmd, paths map[string]struct{}, found map[string]bool, repo
 
 // collect reads the arguments of the syscall the process is stopped in and
 // keeps the ones that name a file.
-func collect(pid int, dirs map[int]string, paths map[string]struct{}, found map[string]bool, report *os.File) {
+func collect(pid int, paths map[string]struct{}, found map[string]bool, report *os.File) {
 	var regs unix.PtraceRegs
 	if err := unix.PtraceGetRegs(pid, &regs); err != nil {
 		return
@@ -265,7 +268,12 @@ func collect(pid int, dirs map[int]string, paths map[string]struct{}, found map[
 		if name == "" {
 			continue
 		}
-		p := resolve(pid, name, dirs)
+		base := "cwd"
+		if fd := int32(args[0]); arg.kind == use && i == 1 && fd >= 0 {
+			// openat and its kind: relative to an open directory.
+			base = fmt.Sprintf("fd/%d", fd)
+		}
+		p := resolve(pid, name, base)
 		if _, seen := paths[p]; !seen {
 			paths[p] = struct{}{}
 			// A report file is written as the paths come in, one unbuffered
@@ -324,21 +332,17 @@ func plausible(name []byte) bool {
 	return true
 }
 
-// resolve turns a relative path into an absolute one, using the working
-// directory the traced process had at that moment.
-func resolve(pid int, name string, dirs map[int]string) string {
+// resolve turns a relative path into an absolute one, using the directory the
+// traced process has at this moment: base is "cwd" or "fd/N" below /proc/PID.
+func resolve(pid int, name, base string) string {
 	if strings.HasPrefix(name, "/") {
 		return filepath.Clean(name)
 	}
-	cwd, ok := dirs[pid]
-	if !ok {
-		cwd, _ = os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
-		dirs[pid] = cwd
-	}
-	if cwd == "" {
+	dir, _ := os.Readlink(fmt.Sprintf("/proc/%d/%s", pid, base))
+	if dir == "" {
 		return filepath.Clean(name)
 	}
-	return filepath.Clean(cwd + "/" + name)
+	return filepath.Clean(dir + "/" + name)
 }
 
 // skip filters the kernel windows: they name a number, not a file to copy.

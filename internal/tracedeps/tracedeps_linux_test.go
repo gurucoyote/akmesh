@@ -83,3 +83,69 @@ func runHere(t *testing.T, args []string) (string, string, int) {
 	e, _ := os.ReadFile(errFile.Name())
 	return string(o), string(e), code
 }
+
+// TestSignalsReachTheProgram: the tracer kept them, so a kill did nothing and a
+// crashing program crashed for ever.
+func TestSignalsReachTheProgram(t *testing.T) {
+	for _, sig := range []string{"TERM", "SEGV"} {
+		out, errText, _ := runHere(t, []string{"sh", "-c", "kill -" + sig + " $$; echo survived"})
+		if strings.Contains(out, "survived") {
+			t.Errorf("%s was swallowed: %s", sig, errText)
+		}
+	}
+}
+
+// TestRelativePathsFollowTheProcess: after a cd, and relative to an open
+// directory (os.Root works with openat). The child of this test does both.
+func TestRelativePathsFollowTheProcess(t *testing.T) {
+	if dir := os.Getenv("TRACEDEPS_TEST_DIR"); dir != "" {
+		_, _ = os.ReadFile("first")
+		_ = os.Chdir(filepath.Join(dir, "sub"))
+		_, _ = os.ReadFile("second")
+		root, err := os.OpenRoot(filepath.Join(dir, "root"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := root.Open("third")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		return
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{dir + "/first", dir + "/sub/second", dir + "/root/third"}
+	for _, path := range want {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TRACEDEPS_TEST_DIR", dir)
+	t.Chdir(dir)
+	out, errText, code := runHere(t, []string{self, "-test.run=TestRelativePathsFollowTheProcess$"})
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errText)
+	}
+	for _, path := range want {
+		if !strings.Contains(out, path+"\n") {
+			t.Errorf("%s is missing from the list:\n%s", path, out)
+		}
+	}
+}
+
+// TestMissingProgramFails: a trace of nothing is not a success.
+func TestMissingProgramFails(t *testing.T) {
+	if _, _, code := runHere(t, []string{"no-such-program-here"}); code == 0 {
+		t.Fatal("exit 0")
+	}
+}

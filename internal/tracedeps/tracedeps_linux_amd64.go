@@ -10,6 +10,7 @@ import "golang.org/x/sys/unix"
 var pathArgs = map[int]pathArg{
 	unix.SYS_OPEN:              {[]int{0}, use},
 	unix.SYS_OPENAT:            {[]int{1}, use},
+	unix.SYS_OPENAT2:           {[]int{1}, use},
 	unix.SYS_EXECVE:            {[]int{0}, use},
 	unix.SYS_EXECVEAT:          {[]int{1}, use},
 	unix.SYS_READLINK:          {[]int{0}, use},

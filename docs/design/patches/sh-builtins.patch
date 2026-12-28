@@ -1,0 +1,126 @@
+# akmesh fork of mvdan.cc/sh: small differences to every other shell.
+#
+#   printf -- FORMAT    the -- is skipped
+#   cd -- DIR, -P, -L   were a usage error; "cd -- $(dirname $0)" is common
+#   >|                  works like >
+#   trap                prints a quote so that the shell reads it back
+#   ./file              that cannot be run is 126, with its name
+#   wait PID            for a foreign process is 127
+#   exec 5<>file        no longer takes the descriptor of the Go runtime's
+#                       epoll, which crashed the shell when it became the
+#                       last command
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -386,6 +386,9 @@ dispatch:
+ 			r.out("\n")
+ 		}
+ 	case "printf":
++		if len(args) > 0 && args[0] == "--" {
++			args = args[1:]
++		}
+ 		if len(args) == 0 {
+ 			return failf(2, "usage: printf format [arguments]\n")
+ 		}
+@@ -448,6 +451,19 @@ dispatch:
+ 		r.outf("%s\n", pwd)
+ 	case "cd":
+ 		var path string
++		physical := false
++		fp := flagParser{remaining: args}
++		for fp.more() {
++			switch flag := fp.flag(); flag {
++			case "-L":
++				physical = false
++			case "-P":
++				physical = true
++			default:
++				return failf(2, "cd: invalid option %q\n", flag)
++			}
++		}
++		args = fp.args()
+ 		switch len(args) {
+ 		case 0:
+ 			path = r.envGet("HOME")
+@@ -463,6 +479,11 @@ dispatch:
+ 		default:
+ 			return failf(2, "usage: cd [dir]\n")
+ 		}
++		if physical {
++			if dir, err := filepath.EvalSymlinks(r.absPath(path)); err == nil && path != "" {
++				path = dir
++			}
++		}
+ 		exit.code = r.changeDir(ctx, "cd", path)
+ 	case "wait":
+ 		fp := flagParser{remaining: args}
+@@ -500,7 +521,7 @@ dispatch:
+ 					return failf(127, "wait: %v\n", err)
+ 				}
+ 			} else if bg, _ = r.lookupBgProc(arg); bg == nil {
+-				return failf(1, "wait: pid %s is not a child of this shell\n", arg)
++				return failf(127, "wait: pid %s is not a child of this shell\n", arg)
+ 			}
+ 			if !r.waitJobDone(ctx, bg.done, &exit) {
+ 				return exit
+--- a/interp/handler.go
++++ b/interp/handler.go
+@@ -176,6 +176,10 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
+ 		hc := HandlerCtx(ctx)
+ 		path, err := LookPathDir(hc.Dir, hc.Env, args[0])
+ 		if err != nil {
++			if strings.Contains(args[0], "/") && !errors.Is(err, fs.ErrNotExist) {
++				fmt.Fprintf(hc.Stderr, "%s: %v\n", args[0], err)
++				return ExitStatus(126) // found, but not a program
++			}
+ 			fmt.Fprintln(hc.Stderr, err)
+ 			return ExitStatus(127)
+ 		}
+--- a/interp/replace_unix.go
++++ b/interp/replace_unix.go
+@@ -6,6 +6,8 @@ import (
+ 	"io"
+ 	"os"
+ 	"os/signal"
++	"strconv"
++	"strings"
+ 	"syscall"
+ 
+ 	"golang.org/x/sys/unix"
+@@ -44,6 +46,15 @@ func (r *Runner) replaceWith(path string, args, env []string) error {
+ 			files[i+3] = f
+ 		}
+ 	}
++	for fd := range files {
++		// Taking the Go runtime's own epoll descriptor away crashes the
++		// process if another thread gets to it before the exec.
++		// shortcut: only seen where /proc is; elsewhere the crash stays possible.
++		link, _ := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
++		if strings.HasPrefix(link, "anon_inode:[event") {
++			return nil
++		}
++	}
+ 	// Duplicate everything out of the way first, as the sources may
+ 	// themselves be among the descriptors to replace, as with 3>&1 1>&2 2>&3.
+ 	above := 3
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -1735,7 +1735,7 @@ func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (*stmtHold, err
+ 		mode = os.O_RDWR | os.O_CREATE
+ 	case syntax.AppOut, syntax.AppAll:
+ 		mode = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+-	case syntax.RdrOut, syntax.RdrAll:
++	case syntax.RdrOut, syntax.RdrAll, syntax.RdrClob: // there is no noclobber to override
+ 		mode = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+ 	default:
+ 		return nil, fmt.Errorf("unhandled redirect op: %v", rd.Op)
+--- a/interp/traps.go
++++ b/interp/traps.go
+@@ -99,7 +99,7 @@ func (t *Traps) list() string {
+ }
+ 
+ func trapQuote(s string) string {
+-	return "'" + strings.ReplaceAll(s, "'", `'\\''`) + "'"
++	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+ }
+ 
+ // next returns the callback of a signal that has arrived.

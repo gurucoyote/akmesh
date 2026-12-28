@@ -27,6 +27,7 @@
 #   sh-output.patch       a builtin that cannot write fails, or gets SIGPIPE.
 #   sh-umask.patch        umask is the process's own, per subshell.
 #   sh-negate.patch       set -e below "!" and in a subshell in a condition.
+#   sh-builtins.patch     printf --, cd --, >|, 126, wait, a crash of exec.
 #
 # The script is idempotent: the patched module carries a stamp naming the
 # patches in it, so a fresh module cache cannot quietly ship the old behaviour
@@ -45,7 +46,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 MOD="mvdan.cc/sh/v3"
-PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch docs/design/patches/sh-jobcontrol.patch docs/design/patches/sh-printf.patch docs/design/patches/sh-fds.patch docs/design/patches/sh-exec.patch docs/design/patches/sh-traps.patch docs/design/patches/sh-lazy-word.patch docs/design/patches/sh-errexit.patch docs/design/patches/sh-fields.patch docs/design/patches/sh-test.patch docs/design/patches/sh-output.patch docs/design/patches/sh-umask.patch docs/design/patches/sh-negate.patch"
+PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch docs/design/patches/sh-jobcontrol.patch docs/design/patches/sh-printf.patch docs/design/patches/sh-fds.patch docs/design/patches/sh-exec.patch docs/design/patches/sh-traps.patch docs/design/patches/sh-lazy-word.patch docs/design/patches/sh-errexit.patch docs/design/patches/sh-fields.patch docs/design/patches/sh-test.patch docs/design/patches/sh-output.patch docs/design/patches/sh-umask.patch docs/design/patches/sh-negate.patch docs/design/patches/sh-builtins.patch"
 MARK=".build/sh-fork.applied"
 
 export GOTOOLCHAIN=auto

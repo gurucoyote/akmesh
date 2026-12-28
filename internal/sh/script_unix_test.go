@@ -104,6 +104,12 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 
 		{"-e below !", []string{"-e", "-c", `f() { false; echo in; }; ! f; ! { false; }; echo z; false; echo no`}, "in\nz\n", 1},
 		{"-e in a subshell condition", []string{"-e", "-c", `if (false; true); then echo t; fi; (false; echo a) || echo no; (false; echo no); echo no`}, "t\na\n", 1},
+
+		{"-- and cd options", c(`printf -- '-%s\n' a; cd -- / && pwd; cd -P / && pwd`), "-a\n/\n/\n", 0},
+		{"clobber", c(`echo a >|f; cat f`), "a\n", 0},
+		{"trap list is a script", c(`trap 'echo "it'"'"'s"' EXIT; trap`), "trap -- 'echo \"it'\\''s\"' EXIT\nit's\n", 0},
+		{"not a program", c(`mkdir d; ./d 2>&1 | grep -c '^\./d'; : >f; ./f 2>/dev/null; echo $?; ./no 2>/dev/null; echo $?`), "1\n126\n127\n", 0},
+		{"wait for a stranger", c(`wait 99999999 2>/dev/null; echo $?`), "127\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -187,3 +193,14 @@ func TestTermReachesTheProgram(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// TestDescriptorOfTheRuntime: a script's descriptor may have the number of the
+// Go runtime's epoll, which must not be taken away before the last command.
+func TestDescriptorOfTheRuntime(t *testing.T) {
+	for range 100 {
+		cmd := shell(t, "-c", "exec 3<>a 4<>b 5<>c 6<>d 7<>e; echo hi >&5; cat c")
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "hi\n" {
+			t.Fatalf("%v, %q", err, out)
+		}
+	}
+}

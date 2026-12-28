@@ -9,7 +9,9 @@
 # What the patch does (measured against GNU sed 4.9 in a Debian container,
 # see docs/measurements.md, "sed gegen GNU sed"):
 #   - a basic regular expression is translated, so \( \) \+ \? \| \{ work
-#   - the replacement understands \1..\9 and & ($1 keeps working)
+#   - the replacement understands \1..\9, & and \U \L \u \l \E ($1 keeps working)
+#   - address ranges, N on the last line, CR and a missing final newline behave
+#     as in GNU sed, and a range does not reach into the next file of -i
 #   - the leftmost, longest match wins, as POSIX wants it
 #   - "." matches a newline, as it does in sed's multi-line pattern space
 #   - -E/-r scripts go through NewExtended/NewQuietExtended untranslated
@@ -55,7 +57,7 @@ DIR=$(go list -m -f '{{.Dir}}' "$MOD" 2>/dev/null | head -n 1)
 # module then still carries the old fork and has to be replaced by a fresh copy
 # from the module cache.
 WANT="$VER $(sha256sum "$PATCH" | cut -d' ' -f1) $(sha256sum "$DIR/sed/instructions.go" 2>/dev/null | cut -d' ' -f1)"
-if grep -q "longestMatcher gives a pattern POSIX" "$DIR/sed/substitution.go" 2>/dev/null; then
+if grep -q "^func breToERE" "$DIR/sed/substitution.go" 2>/dev/null; then
 	if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$WANT" ] && grep -q "func cmd_list" "$DIR/sed/instructions.go" 2>/dev/null; then
 		exit 0
 	fi

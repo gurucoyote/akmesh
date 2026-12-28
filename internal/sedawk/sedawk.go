@@ -2,9 +2,11 @@ package sedawk
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/benhoyt/goawk/interp"
@@ -26,10 +28,14 @@ func runSed(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	quiet := false
 	extended := false
 	inPlace := false
+	suffix := ""
 	zeroTerminated := false
 	var files []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--":
+			files = append(files, args[i+1:]...)
+			i = len(args)
 		case "-e", "--expression":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "sed: -e needs an argument")
@@ -60,10 +66,18 @@ func runSed(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			// output is separated by NUL too (acmesh-d9e).
 			zeroTerminated = true
 		default:
+			if script, ok := strings.CutPrefix(args[i], "--expression="); ok {
+				programs = append(programs, script)
+				continue
+			}
 			if strings.HasPrefix(args[i], "-") && args[i] != "-" && !strings.HasPrefix(args[i], "--") && len(args[i]) > 2 {
 				// Glued short flags, as an agent writes them: -zn, -nE, -Ez.
+				// -i takes the rest as the backup suffix, so -in is not -i -n: that
+				// reading would leave an empty file behind.
+				arg := args[i]
 				bad := false
-				for _, letter := range args[i][1:] {
+			letters:
+				for j, letter := range arg[1:] {
 					switch letter {
 					case 'n':
 						quiet = true
@@ -71,8 +85,22 @@ func runSed(args []string, stdin *os.File, stdout, stderr *os.File) int {
 						extended = true
 					case 'z':
 						zeroTerminated = true
+					case 'e':
+						script := arg[j+2:]
+						if script == "" {
+							if i+1 >= len(args) {
+								fmt.Fprintln(stderr, "sed: -e needs an argument")
+								return 2
+							}
+							i++
+							script = args[i]
+						}
+						programs = append(programs, script)
+						break letters
 					case 'i':
 						inPlace = true
+						suffix = arg[j+2:]
+						break letters
 					default:
 						bad = true
 					}
@@ -99,12 +127,6 @@ func runSed(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		files = files[1:]
 	}
 	program := strings.Join(programs, "\n")
-	if zeroTerminated {
-		// A "\n" in the script means a line break inside the record, which the
-		// stream carries as the two bytes 0x01 0x30; write it that way so a
-		// pattern can match it and a replacement can produce it (acmesh-0l4).
-		program = strings.ReplaceAll(program, `\n`, "\x01"+"0")
-	}
 	var eng *sed.Engine
 	var err error
 	switch {
@@ -121,197 +143,152 @@ func runSed(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "sed: %v\n", err)
 		return 1
 	}
-	// The engine reads records by line break, so -z translates the stream on
-	// the way in and back on the way out: NUL becomes a line break (the record
-	// separator the engine knows) and a literal line break inside a record
-	// becomes 0x01 0x30; the byte 0x01 itself is stuffed as 0x01 0x31, which
-	// keeps the mapping reversible for every input. Limitation, stated in
-	// docs/measurements.md: a script that matches a line break inside a NUL
-	// record sees the escape instead.
-	var in io.Reader = stdin
-	var out io.Writer = stdout
-	var zstate termState
 	if zeroTerminated {
-		zstate = termState{}
-		in = nulToLines(stdin, &zstate)
-		out = linesToNul(stdout, &zstate)
+		eng.Delim = 0
 	}
-	if len(files) == 0 {
-		if _, err := io.Copy(out, eng.Wrap(in)); err != nil {
+	in := &inputs{names: files, stdin: stdin, stderr: stderr, sep: eng.Delim}
+	if !inPlace {
+		// Several files are one stream: line numbers go on and "$" is the last
+		// line of the last file.
+		if len(files) == 0 {
+			in.names = []string{"-"}
+		}
+		if _, err := io.Copy(stdout, eng.Wrap(in)); err != nil {
 			fmt.Fprintf(stderr, "sed: %v\n", err)
 			return 1
 		}
-		if nw, ok := out.(*nulWriter); ok {
-			if err := nw.finish(); err != nil {
-				fmt.Fprintf(stderr, "sed: %v\n", err)
-				return 1
-			}
-		}
-		return 0
+		return in.code
 	}
 	code := 0
 	for _, name := range files {
-		if name == "-" {
-			io.Copy(out, eng.Wrap(in))
-			continue
+		in.names, in.code = []string{name}, 0
+		in.last = in.sep
+		var out bytes.Buffer
+		_, err := io.Copy(&out, eng.Wrap(in))
+		if err == nil && in.code == 0 {
+			err = writeInPlace(name, suffix, out.Bytes())
 		}
-		f, err := os.Open(name)
 		if err != nil {
 			fmt.Fprintf(stderr, "sed: %v\n", err)
-			code = 1
-			continue
+			in.code = 1
 		}
-		var fin io.Reader = f
-		if zeroTerminated {
-			fin = nulToLines(f, &zstate)
-		}
-		if !inPlace {
-			if _, err := io.Copy(out, eng.Wrap(fin)); err != nil {
-				fmt.Fprintf(stderr, "sed: %v\n", err)
-				code = 1
-			}
-			f.Close()
-			continue
-		}
-		var sb strings.Builder
-		if _, err := io.Copy(&sb, eng.Wrap(fin)); err != nil {
-			fmt.Fprintf(stderr, "sed: %v\n", err)
-			f.Close()
-			code = 1
-			continue
-		}
-		f.Close()
-		info, _ := os.Stat(name)
-		mode := os.FileMode(0o644)
-		if info != nil {
-			mode = info.Mode().Perm()
-		}
-		if err := os.WriteFile(name, []byte(sb.String()), mode); err != nil {
-			fmt.Fprintf(stderr, "sed: %v\n", err)
-			code = 1
-		}
-	}
-	if nw, ok := out.(*nulWriter); ok {
-		if err := nw.finish(); err != nil {
-			fmt.Fprintf(stderr, "sed: %v\n", err)
-			return 1
-		}
+		code = max(code, in.code)
 	}
 	return code
 }
 
-// termState remembers whether the input ended with a NUL. GNU keeps that
-// property: a record without a terminator stays without one (measured
-// 24.11.2026 against sed 4.9).
-type termState struct {
-	endedWithTerm bool
+// inputs reads the named files as one stream and supplies the record separator
+// when a file ends without one and another follows. A file that cannot be read
+// is reported and skipped.
+type inputs struct {
+	names  []string
+	stdin  io.Reader
+	stderr io.Writer
+	sep    byte
+	cur    *bufio.Reader
+	file   *os.File // nil for stdin
+	name   string
+	last   byte // the last byte handed out
+	any    bool // whether there was one
+	code   int
 }
 
-// nulToLines turns a NUL-separated stream into the line-separated one the sed
-// engine wants, escaping the bytes that would be ambiguous.
-func nulToLines(r io.Reader, st *termState) io.Reader {
-	pr, pw := io.Pipe()
-	go func() {
-		br := bufio.NewReaderSize(r, 64*1024)
-		buf := make([]byte, 0, 64*1024)
-		for {
-			chunk, err := br.ReadBytes(0)
-			body := []byte(strings.TrimSuffix(string(chunk), "\x00"))
-			for _, b := range body {
-				switch b {
-				case '\n':
-					buf = append(buf, 0x01, 0x30)
-				case 0x01:
-					buf = append(buf, 0x01, 0x31)
-				default:
-					buf = append(buf, b)
+func (in *inputs) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		if in.cur == nil {
+			if len(in.names) == 0 {
+				return 0, io.EOF
+			}
+			in.name, in.names = in.names[0], in.names[1:]
+			var src io.Reader = in.stdin
+			if in.name != "-" {
+				f, err := os.Open(in.name)
+				if err != nil {
+					fmt.Fprintf(in.stderr, "sed: %v\n", err)
+					in.code = 2
+					continue
+				}
+				in.file, src = f, f
+			}
+			in.cur = bufio.NewReader(src)
+			if in.any && in.last != in.sep {
+				if _, err := in.cur.Peek(1); err == nil {
+					p[0], in.last = in.sep, in.sep
+					return 1, nil
 				}
 			}
-			if len(chunk) > 0 && chunk[len(chunk)-1] == 0 {
-				buf = append(buf, '\n')
-				st.endedWithTerm = true
-			} else if len(chunk) > 0 {
-				st.endedWithTerm = false
-			}
-			if _, werr := pw.Write(buf); werr != nil {
-				return
-			}
-			buf = buf[:0]
-			if err != nil {
-				pw.Close()
-				return
-			}
 		}
-	}()
-	return pr
-}
-
-// linesToNul is the way back: a line break is the record separator again, and
-// the escapes become the bytes they stood for.
-func linesToNul(w io.Writer, st *termState) io.Writer {
-	return &nulWriter{w: w, st: st}
-}
-
-type nulWriter struct {
-	w    io.Writer
-	st   *termState
-	held bool // a 0x01 waiting for its second byte
-	// pendingNul holds the last NUL back: it is written only when more output
-	// follows or when the input ended with a terminator itself.
-	pendingNul bool
-}
-
-func (n *nulWriter) Write(p []byte) (int, error) {
-	out := make([]byte, 0, len(p))
-	for _, b := range p {
-		if n.held {
-			n.held = false
-			switch b {
-			case 0x30:
-				out = append(out, '\n')
-			case 0x31:
-				out = append(out, 0x01)
-			default:
-				out = append(out, 0x01, b)
-			}
+		n, err := in.cur.Read(p)
+		if n > 0 {
+			in.last, in.any = p[n-1], true
+			return n, nil
+		}
+		if err == nil {
 			continue
 		}
-		switch b {
-		case 0x01:
-			n.held = true
-		case '\n':
-			out = append(out, 0)
-		default:
-			out = append(out, b)
+		if err != io.EOF {
+			fmt.Fprintf(in.stderr, "sed: %v\n", err)
+			in.code = 2
 		}
+		if in.file != nil {
+			in.file.Close()
+			in.file = nil
+		}
+		in.cur = nil
 	}
-	if len(out) > 0 {
-		if n.pendingNul {
-			out = append([]byte{0}, out...)
-			n.pendingNul = false
-		}
-		if out[len(out)-1] == 0 {
-			out = out[:len(out)-1]
-			n.pendingNul = true
-		}
-		if _, err := n.w.Write(out); err != nil {
-			return 0, err
-		}
-	}
-	return len(p), nil
 }
 
-// finish writes the held-back terminator when the input had one.
-func (n *nulWriter) finish() error {
-	if !n.pendingNul {
-		return nil
+// writeInPlace replaces the content of name. The file keeps its inode, so
+// owner, links and a bind mount survive; because that means truncating it, the
+// new content goes to a file beside it first. A full disk then fails before
+// anything is lost.
+func writeInPlace(name, suffix string, data []byte) error {
+	info, err := os.Stat(name)
+	if err != nil {
+		return err
 	}
-	n.pendingNul = false
-	if n.st != nil && !n.st.endedWithTerm {
-		return nil
+	dir := filepath.Dir(name)
+	if suffix != "" {
+		// GNU: a "*" stands for the file name, otherwise the suffix is appended.
+		backup := filepath.Base(name) + suffix
+		if strings.Contains(suffix, "*") {
+			backup = strings.ReplaceAll(suffix, "*", filepath.Base(name))
+		}
+		if !strings.Contains(backup, "/") {
+			backup = filepath.Join(dir, backup)
+		}
+		old, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(backup, old, info.Mode().Perm()); err != nil {
+			return err
+		}
 	}
-	_, err := n.w.Write([]byte{0})
-	return err
+	tmp, err := os.CreateTemp(dir, ".sed-*")
+	if err != nil {
+		// The directory may be read-only while the file is not.
+		return os.WriteFile(name, data, info.Mode().Perm())
+	}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.WriteFile(name, data, info.Mode().Perm()); err != nil {
+		if os.IsPermission(err) {
+			os.Remove(tmp.Name()) // name was not touched
+			return err
+		}
+		return fmt.Errorf("%w (the new content is in %s)", err, tmp.Name())
+	}
+	return os.Remove(tmp.Name())
 }
 
 // awkParseError turns goawk's parse message into the one mawk prints, where

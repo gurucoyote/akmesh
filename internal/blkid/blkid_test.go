@@ -87,18 +87,21 @@ func TestProbeXFS(t *testing.T) {
 }
 
 func TestProbeVFAT(t *testing.T) {
-	path := writeImage(t, 4096, func(b []byte) {
-		copy(b[54:57], "FAT")
-		copy(b[57:59], "16")
-		b[510], b[511] = 0x55, 0xAA
-		binary.LittleEndian.PutUint32(b[67:], 0x1234ABCD)
-	})
-	p, err := Probe(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Type != "vfat" || p.UUID != "1234-ABCD" {
-		t.Fatalf("got %+v, want vfat 1234-ABCD", p)
+	// FAT12/16 and FAT32 keep the serial at different places; what stands at the
+	// other one is something else.
+	for name, serial := range map[int]int{54: 39, 82: 67} {
+		path := writeImage(t, 4096, func(b []byte) {
+			copy(b[name:], "FAT")
+			copy(b[serial:], []byte{0xCD, 0xAB, 0x34, 0x12})
+			b[510], b[511] = 0x55, 0xAA
+		})
+		p, err := Probe(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Type != "vfat" || p.UUID != "1234-ABCD" {
+			t.Fatalf("name at %d: got %+v", name, p)
+		}
 	}
 }
 

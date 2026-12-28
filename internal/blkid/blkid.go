@@ -176,11 +176,16 @@ func probeFAT(r io.ReaderAt) (probe, bool) {
 		return probe{}, false
 	}
 	// FAT12/16 spell it at 54, FAT32 at 82; BusyBox calls all three vfat.
-	isFAT := string(buf[54:57]) == "FAT" || string(buf[82:85]) == "FAT"
-	if !isFAT {
+	// The serial stands in front of the name, at a different place for each.
+	at := 67
+	switch {
+	case string(buf[82:85]) == "FAT":
+	case string(buf[54:57]) == "FAT":
+		at = 39
+	default:
 		return probe{}, false
 	}
-	serial := binary.LittleEndian.Uint32(buf[67:71])
+	serial := binary.LittleEndian.Uint32(buf[at:])
 	// BusyBox prints the serial as 1234-ABCD, upper case.
 	uuid := fmt.Sprintf("%04X-%04X", serial>>16, serial&0xFFFF)
 	return probe{UUID: uuid, Type: "vfat"}, true

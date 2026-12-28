@@ -89,3 +89,27 @@ func TestMessages(t *testing.T) {
 		t.Fatalf("bad option: %d %q", code, errText)
 	}
 }
+
+// TestRefusesFiles: os.Remove would delete the file, rmdir must not.
+func TestRefusesFiles(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(file, []byte("x"), 0o644)
+	if code, _, errText := run(t, file); code != 1 || errText == "" {
+		t.Errorf("rmdir on a file: %d %q", code, errText)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("rmdir deleted a file: %v", err)
+	}
+}
+
+// TestParentsWithTrailingSlash: "a/b/" has the parent "a", not "a/b".
+func TestParentsWithTrailingSlash(t *testing.T) {
+	t.Chdir(t.TempDir())
+	os.MkdirAll("a/b", 0o755)
+	if code, _, errText := run(t, "-p", "a/b/"); code != 0 {
+		t.Errorf("%d %q", code, errText)
+	}
+	if _, err := os.Stat("a"); !os.IsNotExist(err) {
+		t.Error("the parent is still there")
+	}
+}

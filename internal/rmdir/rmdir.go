@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
 )
 
@@ -21,10 +22,12 @@ type options struct {
 func Run(cmd string, args []string, stdout, stderr io.Writer) int {
 	var o options
 	var paths []string
-	for _, a := range args {
+	for i, a := range args {
+		if a == "--" {
+			paths = append(paths, args[i+1:]...)
+			break
+		}
 		switch {
-		case a == "--":
-			continue
 		case a == "-p" || a == "--parents":
 			o.parents = true
 		case a == "-v" || a == "--verbose":
@@ -74,7 +77,7 @@ func removeOne(cmd, path string, o options, stdout, stderr io.Writer) bool {
 	if o.verbose {
 		fmt.Fprintf(stdout, "%s: removing directory, '%s'\n", cmd, path)
 	}
-	if err := os.Remove(path); err != nil {
+	if err := rmdir(path); err != nil {
 		if !(o.ignoreNE && isNotEmpty(err)) {
 			fmt.Fprintf(stderr, "%s: failed to remove '%s': %s\n", cmd, path, reason(err))
 			ok = false
@@ -87,7 +90,7 @@ func removeOne(cmd, path string, o options, stdout, stderr io.Writer) bool {
 		if o.verbose {
 			fmt.Fprintf(stdout, "%s: removing directory, '%s'\n", cmd, dir)
 		}
-		if err := os.Remove(dir); err != nil {
+		if err := rmdir(dir); err != nil {
 			if o.ignoreNE && isNotEmpty(err) {
 				continue
 			}
@@ -98,7 +101,16 @@ func removeOne(cmd, path string, o options, stdout, stderr io.Writer) bool {
 	return ok
 }
 
+// rmdir is not os.Remove, which also deletes files and symlinks.
+func rmdir(path string) error {
+	if err := syscall.Rmdir(path); err != nil {
+		return &os.PathError{Op: "rmdir", Path: path, Err: err}
+	}
+	return nil
+}
+
 func parent(path string) string {
+	path = strings.TrimRight(path, "/")
 	for i := len(path) - 1; i > 0; i-- {
 		if path[i] == '/' {
 			if i == 0 {

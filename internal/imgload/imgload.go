@@ -92,6 +92,20 @@ func read(raw, baseDir string) ([]byte, bool) {
 	if !filepath.IsAbs(s) {
 		s = filepath.Join(baseDir, s)
 	}
+	st, err := os.Stat(s)
+	if err != nil {
+		// "my%20picture.png" is how Markdown and HTML write a blank.
+		plain, uerr := url.PathUnescape(s)
+		if uerr != nil {
+			return nil, false
+		}
+		s = plain
+		st, err = os.Stat(s)
+	}
+	// /dev/zero never ends, and a fifo waits for ever.
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, false
+	}
 	data, err := os.ReadFile(s)
 	if err != nil {
 		return nil, false

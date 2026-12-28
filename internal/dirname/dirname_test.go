@@ -37,3 +37,20 @@ func TestKeepsTheDirectoryPart(t *testing.T) {
 		}
 	}
 }
+
+// TestLikeGNU holds answers of coreutils 9.7 that this dirname once got wrong.
+func TestLikeGNU(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"/"}, "/\n"},
+		{[]string{"--", "a/b"}, "a\n"},
+		{[]string{"/a//b"}, "/a\n"},
+		{[]string{""}, ".\n"},
+	} {
+		if got, code := run(t, c.args); code != 0 || got != c.want {
+			t.Errorf("dirname %q: got %q (%d), want %q", c.args, got, code, c.want)
+		}
+	}
+}

@@ -36,3 +36,23 @@ func TestStripsDirectoriesAndSuffix(t *testing.T) {
 		t.Fatalf("root: got %q, exit %d", got, code)
 	}
 }
+
+// TestLikeGNU holds answers of coreutils 9.7 that this basename once got wrong.
+func TestLikeGNU(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"/a/b/"}, "b\n"},
+		{[]string{"--", "/a/-b"}, "-b\n"},
+		{[]string{"-a", "/x/a", "/x/b"}, "a\nb\n"},
+		{[]string{"-s.txt", "a.txt", "b.txt"}, "a\nb\n"},
+		{[]string{"--suffix=.txt", "a.txt"}, "a\n"},
+		{[]string{""}, "\n"},
+		{[]string{"//"}, "/\n"},
+	} {
+		if got, code := run(t, c.args); code != 0 || got != c.want {
+			t.Errorf("basename %q: got %q (%d), want %q", c.args, got, code, c.want)
+		}
+	}
+}

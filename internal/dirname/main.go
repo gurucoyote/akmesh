@@ -8,17 +8,25 @@ import (
 	"strings"
 )
 
+// seps are the separators of this platform: a backslash is an ordinary
+// character in a unix file name.
+const seps = "/" + string(os.PathSeparator)
+
 // Run implements dirname NAME...
 func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	// -z/--zero separates the results with NUL, for "xargs -0" chains.
 	sep := "\n"
 	var kept []string
-	for _, a := range args {
+	for i, a := range args {
+		if a == "--" {
+			kept = append(kept, args[i+1:]...)
+			break
+		}
 		switch a {
 		case "-z", "--zero":
 			sep = "\x00"
 		default:
-			if strings.HasPrefix(a, "-") && a != "-" && a != "--" {
+			if strings.HasPrefix(a, "-") && a != "-" {
 				fmt.Fprintf(stderr, "dirname: unknown option %q\n", a)
 				return 2
 			}
@@ -31,17 +39,17 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		return 2
 	}
 	for _, name := range args {
-		clean := strings.TrimRight(name, "/\\")
-		if clean == "" {
-			fmt.Fprintf(stdout, ".%s", sep)
+		clean := strings.TrimRight(name, seps)
+		if clean == "" && name != "" {
+			fmt.Fprintf(stdout, "/%s", sep)
 			continue
 		}
-		i := strings.LastIndexAny(clean, "/\\")
+		i := strings.LastIndexAny(clean, seps)
 		if i < 0 {
 			fmt.Fprintf(stdout, ".%s", sep)
 			continue
 		}
-		dir := clean[:i]
+		dir := strings.TrimRight(clean[:i], seps)
 		if dir == "" {
 			dir = "/"
 		}

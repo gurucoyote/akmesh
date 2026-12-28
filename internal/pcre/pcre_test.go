@@ -157,3 +157,20 @@ func TestFindReportsOffsets(t *testing.T) {
 		t.Fatalf("Find on a miss = %v %v", ok, err)
 	}
 }
+
+// TestFindAllKeepsTheContext: the text before a later match counts for ^ and a
+// lookbehind.
+func TestFindAllKeepsTheContext(t *testing.T) {
+	for _, c := range []struct {
+		expr, in string
+		want     int
+	}{{`^a`, "aaa", 1}, {`(?<=b)a`, "abaa", 1}, {`\Bo`, "foo", 2}, {`x*`, "axb", 4}} {
+		re, err := Compile(c.expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := re.FindAll(c.in, -1); err != nil || len(got) != c.want {
+			t.Errorf("%s on %q = %q, %v; want %d matches", c.expr, c.in, got, err, c.want)
+		}
+	}
+}

@@ -34,8 +34,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gurucoyote/akmesh/internal/pcre"
+	"github.com/gurucoyote/akmesh/internal/textout"
 	akusage "github.com/gurucoyote/akmesh/internal/usage"
 )
 
@@ -58,7 +60,9 @@ type params struct {
 	wordMatch       bool // -w
 	onlyMatch       bool // -o
 	before, after   int
-	maxCount        int      // -m: stop after N matching lines per file
+	maxCount        int      // -m: stop after N matching lines per file, -1 without a limit
+	noMessages      bool     // -s: no word about unreadable files
+	nullName        bool     // -Z: NUL after a file name
 	wholeLine       bool     // -x: the pattern has to match the whole line
 	forceName       bool     // -H: always print the file name
 	textMode        bool     // -a: read binary files as text
@@ -126,7 +130,7 @@ func errText(err error) string {
 // parse reads the argument list the way GNU does: combined short options, long
 // names with their own value, and -e for a pattern that starts with a dash.
 func parse(args []string) (*params, error) {
-	p := &params{}
+	p := &params{maxCount: -1}
 	var files []string
 	needValue := func(i *int, name string) (string, error) {
 		if *i+1 >= len(args) {
@@ -268,7 +272,13 @@ func parse(args []string) (*params, error) {
 				}
 			case "-I":
 				p.binaryWithout = true
-			case "--null", "--null-data":
+			case "--null":
+				p.nullName = true
+			case "--no-messages":
+				p.noMessages = true
+			case "--files-without-match":
+				p.filesWithout = true
+			case "--null-data":
 				p.nullSep = true
 			case "--line-regexp":
 				p.wholeLine = true
@@ -326,11 +336,12 @@ func parse(args []string) (*params, error) {
 					p.noFilename = true
 				case 'q':
 					p.quiet = true
-				case 's', 'F':
-					// -s (silent about errors) and -F (fixed strings)
-					if rest[j] == 'F' {
-						p.fixed = true
-					}
+				case 's':
+					p.noMessages = true
+				case 'F':
+					p.fixed = true
+				case 'Z':
+					p.nullName = true
 				case 'P':
 					p.pcreEngine = true
 				case 'x':
@@ -365,10 +376,11 @@ func parse(args []string) (*params, error) {
 					p.wordMatch = true
 				case 'o':
 					p.onlyMatch = true
-				case 'E', 'e':
-					if rest[j] == 'E' {
-						p.extended = true
-					}
+				case 'E':
+					p.extended = true
+				case 'G':
+					p.extended = false
+				case 'e':
 					// -e takes the rest of the token or the next argument.
 					if j+1 < len(rest) {
 						p.patterns = append(p.patterns, rest[j+1:])
@@ -420,11 +432,43 @@ type matcher interface {
 }
 
 // reMatcher is Go's RE2 engine, the default and the fast path.
-type reMatcher struct{ re *regexp.Regexp }
+type reMatcher struct {
+	re *regexp.Regexp
+	// next is set for -w. Go has no lookaround, so the characters around the
+	// word are part of the match and group 1 is the word; next is re without
+	// the start of the line, for the search after a first match.
+	next *regexp.Regexp
+}
 
 func (m reMatcher) Match(s string) (bool, error) { return m.re.MatchString(s), nil }
 func (m reMatcher) FindAll(s string, n int) ([]string, error) {
-	return m.re.FindAllString(s, n), nil
+	if m.next == nil {
+		return m.re.FindAllString(s, n), nil
+	}
+	var out []string
+	re, from := m.re, 0
+	for n < 0 || len(out) < n {
+		at := re.FindStringSubmatchIndex(s[from:])
+		if at == nil {
+			break
+		}
+		start, end := from+at[2], from+at[3]
+		out = append(out, s[start:end])
+		if end == start {
+			_, size := utf8.DecodeRuneInString(s[end:])
+			if size == 0 {
+				break
+			}
+			end += size
+		}
+		if end == 0 {
+			break
+		}
+		// The last character of this match is the one before the next.
+		_, size := utf8.DecodeLastRuneInString(s[:end])
+		re, from = m.next, end-size
+	}
+	return out, nil
 }
 
 // pcreMatcher is PCRE2 behind -P. It is slower and can backtrack, which is why
@@ -436,61 +480,63 @@ func (m pcreMatcher) FindAll(s string, n int) ([]string, error) {
 	return m.re.FindAll(s, n)
 }
 
-// compile turns the patterns into one matcher. -w wraps each pattern in word
-// boundaries, -i adds the case flag, -F uses plain substring search, -P switches
-// to PCRE2.
+// compile turns the patterns into one matcher. A newline separates patterns, -w
+// wants no word character on either side, -x the whole line, -i adds the case
+// flag, -F takes the text as it is, -P switches to PCRE2.
 func (p *params) compile() (matcher, error) {
-	if p.fixed {
-		quoted := make([]string, len(p.patterns))
-		for i, pattern := range p.patterns {
-			quoted[i] = regexp.QuoteMeta(pattern)
+	var pats []string
+	for _, pattern := range p.patterns {
+		if p.pcreEngine {
+			pats = append(pats, pattern)
+			continue
 		}
-		expr := strings.Join(quoted, "|")
-		if p.wordMatch {
-			expr = `\b(?:` + expr + `)\b`
-		}
-		if p.caseInsensitive {
-			expr = "(?i)" + expr
-		}
-		re, err := regexp.Compile(expr)
-		if err != nil {
-			return nil, err
-		}
-		return reMatcher{re}, nil
-	}
-	// Each pattern is its own BRE in GNU, so the rewrite happens per pattern;
-	// the alternation that joins them is ERE either way.
-	pats := p.patterns
-	if !p.extended && !p.pcreEngine {
-		// -E says ERE and -P is Perl, which is neither (acmesh-4gi).
-		pats = make([]string, len(p.patterns))
-		for i, pattern := range p.patterns {
-			pats[i] = toERE(pattern)
+		for part := range strings.SplitSeq(pattern, "\n") {
+			// Each pattern is its own BRE in GNU, so the rewrite happens per
+			// pattern; the alternation that joins them is ERE either way.
+			if p.fixed {
+				part = regexp.QuoteMeta(part)
+			} else {
+				part = translate(part, p.extended)
+			}
+			pats = append(pats, part)
 		}
 	}
 	expr := strings.Join(pats, "|")
+	flags := ""
+	if p.caseInsensitive {
+		flags = "(?i)"
+	}
 	if p.wholeLine {
-		// -x: the whole line has to match, so the alternation is anchored.
 		expr = `^(?:` + expr + `)$`
 	}
-	if p.wordMatch {
-		expr = `\b(?:` + expr + `)\b`
-	}
-	if p.caseInsensitive {
-		expr = "(?i)" + expr
-	}
+	inWord := p.wordMatch && !p.wholeLine
 	if p.pcreEngine {
-		re, err := pcre.Compile(expr)
+		if inWord {
+			expr = `(?<!\w)(?:` + expr + `)(?!\w)`
+		}
+		re, err := pcre.Compile(flags + expr)
 		if err != nil {
 			return nil, err
 		}
 		return pcreMatcher{re}, nil
 	}
-	re, err := regexp.Compile(expr)
-	if err != nil {
+	m := reMatcher{}
+	var err error
+	if inWord {
+		const other = `[^` + word + `]`
+		if m.next, err = regexp.Compile(flags + other + `(` + expr + `)(?:` + other + `|$)`); err != nil {
+			return nil, err
+		}
+		m.next.Longest()
+		expr = `(?:^|` + other + `)(` + expr + `)(?:` + other + `|$)`
+	}
+	if m.re, err = regexp.Compile(flags + expr); err != nil {
 		return nil, err
 	}
-	return reMatcher{re}, nil
+	if p.onlyMatch {
+		m.re.Longest() // which part matches: POSIX wants the longest
+	}
+	return m, nil
 }
 
 // printer writes the matches of one input.
@@ -503,7 +549,7 @@ type printer struct {
 	before   []string
 	after    int
 	last     int
-	groups   int
+	groups   *int // over all files: "--" also stands between them
 	hits     int
 	suppress bool // binary file: count the matches, print none of them
 }
@@ -511,9 +557,12 @@ type printer struct {
 func (pr *printer) prefix(num int, context bool) {
 	if pr.show {
 		pr.out.WriteString(pr.name)
-		if context {
+		switch {
+		case pr.p.nullName:
+			pr.out.WriteByte(0)
+		case context:
 			pr.out.WriteByte('-')
-		} else {
+		default:
 			pr.out.WriteByte(':')
 		}
 	}
@@ -531,7 +580,7 @@ func (pr *printer) emit(line string, num int, context bool) {
 	if pr.suppress {
 		return
 	}
-	if pr.p.count || pr.p.noShowMatch || pr.p.filesWithout || pr.p.quiet {
+	if pr.p.count || pr.p.noShowMatch || pr.p.filesWithout || pr.p.quiet || pr.p.onlyMatch {
 		return
 	}
 	pr.prefix(num, context)
@@ -551,6 +600,16 @@ func (pr *printer) scan(r io.Reader) error {
 			return true, err
 		}
 		match := hit != pr.p.invert
+		if pr.atLimit() {
+			// Only the after-context of the last match is still missing.
+			// GNU counts a further matching line as context as well.
+			if pr.after == 0 {
+				return true, nil
+			}
+			pr.emit(line, num, true)
+			pr.after--
+			return pr.after == 0, nil
+		}
 		if !match {
 			if pr.after > 0 {
 				// Inside the after-context of an earlier match.
@@ -587,10 +646,10 @@ func (pr *printer) scan(r io.Reader) error {
 		// A group is separated from the previous one only when a line is really
 		// missing between them. Without context there are no groups to
 		// separate, which is why GNU prints no "--" for plain -r.
-		if (pr.p.before > 0 || pr.p.after > 0) && pr.groups > 0 && pr.last != 0 && first > pr.last+1 {
+		if (pr.p.before > 0 || pr.p.after > 0) && *pr.groups > 0 && (pr.last == 0 || first > pr.last+1) {
 			fmt.Fprintln(pr.out, "--")
 		}
-		pr.groups++
+		*pr.groups++
 		for i := first - (num - len(pr.before)); i < len(pr.before); i++ {
 			pr.emit(pr.before[i], num-len(pr.before)+i, true)
 		}
@@ -607,73 +666,64 @@ func (pr *printer) scan(r io.Reader) error {
 				return true, err
 			}
 			for _, m := range matches {
+				if m == "" {
+					continue // GNU grep prints no empty matches
+				}
 				pr.prefix(num, false)
 				pr.out.WriteString(m)
 				pr.out.WriteByte(sep)
 			}
 			pr.last = num
-			return pr.atLimit(), nil
+			return pr.done(), nil
 		}
 		pr.prefix(num, false)
 		pr.out.WriteString(line)
 		pr.out.WriteByte(sep)
 		pr.last = num
-		return pr.atLimit(), nil
+		return pr.done(), nil
 	}
 
-	if pr.p.nullSep {
-		// -z: the input is a NUL-separated list of records. It has to be read
-		// whole, because a bufio.Scanner would still split on newlines.
-		data, err := io.ReadAll(r)
-		if err != nil {
-			return err
-		}
-		records := strings.Split(string(data), "\x00")
-		if len(records) > 0 && records[len(records)-1] == "" {
-			records = records[:len(records)-1]
-		}
-		for i, rec := range records {
-			stop, err := handle(rec, i+1)
-			if err != nil {
+	br := bufio.NewReaderSize(r, 64*1024)
+	for num := 1; ; num++ {
+		line, rerr := br.ReadString(sep)
+		if line != "" {
+			line = strings.TrimSuffix(line, string([]byte{sep}))
+			if sep == '\n' {
+				line = strings.TrimSuffix(line, "\r")
+			}
+			stop, err := handle(line, num)
+			if stop || err != nil {
 				return err
 			}
-			if stop {
-				return nil
-			}
 		}
-		return nil
-	}
-
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	num := 0
-	for sc.Scan() {
-		num++
-		stop, err := handle(sc.Text(), num)
-		if err != nil {
-			return err
+		if rerr == io.EOF {
+			return nil
 		}
-		if stop {
+		if rerr != nil {
+			return rerr
+		}
+		if br.Buffered() == 0 && pr.out.Flush() != nil {
+			// Flushed because the next read may wait ("tail -f x | grep y"). An
+			// error is sticky, the end of run reports it.
 			return nil
 		}
 	}
-	return sc.Err()
 }
 
-// isBinary reports whether the first 8 KiB hold a NUL byte and leaves the file
-// at the start again.
-func isBinary(f *os.File) bool {
+// sniff reports whether the start of the file holds a NUL byte. It returns a
+// reader for the whole content: a pipe such as <(cmd) cannot be read twice.
+func sniff(f io.Reader) (io.Reader, bool) {
 	head := make([]byte, 8192)
-	n, _ := io.ReadFull(f, head)
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return false
-	}
-	return bytes.IndexByte(head[:n], 0) >= 0
+	n, _ := f.Read(head) // an error comes back at the next read
+	return io.MultiReader(bytes.NewReader(head[:n]), f), bytes.IndexByte(head[:n], 0) >= 0
 }
+
+// done reports whether nothing of this file can be printed any more.
+func (pr *printer) done() bool { return pr.atLimit() && pr.after == 0 }
 
 // atLimit reports whether -m has been satisfied for this file.
 func (pr *printer) atLimit() bool {
-	return pr.p.maxCount > 0 && pr.hits >= pr.p.maxCount
+	return pr.p.maxCount >= 0 && pr.hits >= pr.p.maxCount
 }
 
 func (p *params) run(stdin io.Reader, stdout, stderr io.Writer) int {
@@ -682,50 +732,27 @@ func (p *params) run(stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "grep: %v\n", err)
 		return 2
 	}
-	// -r names the file even for one start path, as GNU does.
-	show := ((len(p.files) > 1 || p.recursive) || p.forceName) && !p.noFilename
-	code := 1
-	matched := func(pr *printer) {
-		if pr.hits > 0 {
-			code = 0
+	out := bufio.NewWriter(stdout)
+	hit, failed := false, false
+	fail := func(name string, err error) {
+		failed = true
+		if !p.noMessages {
+			out.Flush()
+			fmt.Fprintf(stderr, "grep: %s: %s\n", name, errText(err))
 		}
 	}
-
-	if len(p.files) == 0 {
-		pr := &printer{p: p, re: re, out: bufio.NewWriter(stdout), name: "(standard input)", show: false}
-		if err := pr.scan(stdin); err != nil {
-			fmt.Fprintf(stderr, "grep: %v\n", err)
-		}
-		if p.noShowMatch && !p.count && pr.hits > 0 {
-			// -l names the input, and GNU calls stdin "(standard input)".
-			pr.out.WriteString("(standard input)\n")
-		}
-		if p.filesWithout && pr.hits == 0 {
-			pr.out.WriteString("(standard input)\n")
-			code = 0
-		}
-		pr.out.Flush()
-		if p.count {
-			fmt.Fprintf(stdout, "%d\n", pr.hits)
-		}
-		matched(pr)
-		return code
-	}
-
-	walkOne := func(name string) error {
-		pr := &printer{p: p, re: re, out: bufio.NewWriter(stdout), name: name, show: show}
-		f, err := os.Open(name)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		pr.name = name
+	groups := 0
+	// search reads one input. inTree says that the file was found below a
+	// directory, which makes GNU print its name even for a single operand.
+	search := func(in io.Reader, name string, binary, inTree bool) error {
+		pr := &printer{p: p, re: re, out: out, name: name, groups: &groups}
+		pr.show = (len(p.files) > 1 || inTree || p.forceName) && !p.noFilename
 		// GNU's binary rule (measured 23.11.2026 against grep 3.11): a NUL
 		// inside the first 8 KiB makes the file binary. Without -a the lines
 		// are not printed; if something matched, GNU says on stderr
 		// "grep: NAME: binary file matches" and exits 0. -I calls such a file
 		// a non-match, -c and -l still count and name it.
-		if !p.textMode && isBinary(f) {
+		if binary && !p.textMode {
 			if p.binaryWithout {
 				return nil
 			}
@@ -738,61 +765,80 @@ func (p *params) run(stdin io.Reader, stdout, stderr io.Writer) int {
 				p.nullSep = true
 				defer func() { p.nullSep = false }()
 			}
-			if !p.count && !p.noShowMatch && !p.quiet && !p.filesWithout {
-				pr.suppress = true
-				if err := pr.scan(f); err != nil {
-					return err
-				}
-				pr.out.Flush()
-				if pr.hits > 0 {
-					fmt.Fprintf(stderr, "grep: %s: binary file matches\n", name)
-					matched(pr)
-				}
-				return nil
-			}
+			pr.suppress = !p.count && !p.noShowMatch && !p.quiet && !p.filesWithout
 		}
-		if err := pr.scan(f); err != nil {
+		err := pr.scan(in)
+		hit = hit || pr.hits > 0
+		switch {
+		case p.quiet:
+		case p.noShowMatch || p.filesWithout:
+			// The name once: -l as soon as one line matched, -L when none did.
+			if (pr.hits > 0) == p.noShowMatch && err == nil {
+				out.WriteString(name)
+				if p.nullName {
+					out.WriteByte(0)
+				} else {
+					out.WriteByte('\n')
+				}
+			}
+		case p.count:
+			if pr.show {
+				out.WriteString(name)
+				if p.nullName {
+					out.WriteByte(0)
+				} else {
+					out.WriteByte(':')
+				}
+			}
+			fmt.Fprintf(out, "%d\n", pr.hits)
+		case pr.suppress && pr.hits > 0:
+			out.Flush()
+			fmt.Fprintf(stderr, "grep: %s: binary file matches\n", name)
+		}
+		out.Flush()
+		return err
+	}
+	walkOne := func(name string, inTree bool) error {
+		f, err := os.Open(name)
+		if err != nil {
 			return err
 		}
-		if p.noShowMatch && !p.count && pr.hits > 0 {
-			// -l prints the name once, as soon as one line matched.
-			pr.out.WriteString(name + "\n")
-		}
-		if p.filesWithout && pr.hits == 0 {
-			// -L prints the name of a file nothing matched in, and GNU then
-			// exits 0.
-			pr.out.WriteString(name + "\n")
-			code = 0
-		}
-		pr.out.Flush()
-		if p.count {
-			if show {
-				fmt.Fprintf(stdout, "%s:%d\n", name, pr.hits)
-			} else {
-				fmt.Fprintf(stdout, "%d\n", pr.hits)
-			}
-		}
-		matched(pr)
-		return nil
+		defer f.Close()
+		in, binary := sniff(f)
+		return search(in, name, binary, inTree)
 	}
 
+	here := false // -r without an operand: names come without "./"
+	if len(p.files) == 0 {
+		// GNU searches the working directory with -r and reads stdin without.
+		p.files = []string{"-"}
+		if p.recursive {
+			p.files, here = []string{"."}, true
+		}
+	}
 	for _, path := range p.files {
+		if p.maxCount == 0 || (p.quiet && hit) {
+			break // nothing left to find out
+		}
+		if path == "-" {
+			if err := search(stdin, "(standard input)", false, false); err != nil {
+				fail("(standard input)", err)
+			}
+			continue
+		}
 		info, err := os.Stat(path)
 		if err != nil {
-			fmt.Fprintf(stderr, "grep: %s: %s\n", path, errText(err))
-			code = 2
+			fail(path, err)
 			continue
 		}
 		if !info.IsDir() {
-			if err := walkOne(path); err != nil {
-				fmt.Fprintf(stderr, "grep: %s: %s\n", path, errText(err))
-				code = 2
+			if err := walkOne(path, false); err != nil {
+				fail(path, err)
 			}
 			continue
 		}
 		if !p.recursive {
-			fmt.Fprintf(stderr, "grep: %s: Is a directory\n", path)
-			code = 2
+			fail(path, errors.New("is a directory"))
 			continue
 		}
 		// walkPath walks one subtree. root is what the filesystem is asked for,
@@ -825,12 +871,17 @@ func (p *params) run(stdin io.Reader, stdout, stderr io.Writer) int {
 					if rerr != nil {
 						rel = name
 					}
-					display = shown + "/" + filepath.ToSlash(rel)
+					display = filepath.ToSlash(rel)
+					if !here {
+						display = shown + "/" + display
+					}
 				}
 				if werr != nil {
-					fmt.Fprintf(stderr, "grep: %s: %s\n", display, errText(werr))
-					code = 2
+					fail(display, werr)
 					return nil
+				}
+				if p.quiet && hit {
+					return filepath.SkipAll
 				}
 				if fi.IsDir() {
 					return nil
@@ -849,8 +900,7 @@ func (p *params) run(stdin io.Reader, stdout, stderr io.Writer) int {
 					}
 					target, terr := os.Stat(name)
 					if terr != nil {
-						fmt.Fprintf(stderr, "grep: %s: %s\n", display, errText(terr))
-						code = 2
+						fail(display, terr)
 						return nil
 					}
 					if target.IsDir() {
@@ -860,24 +910,26 @@ func (p *params) run(stdin io.Reader, stdout, stderr io.Writer) int {
 						return nil
 					}
 				}
-				if err := walkOne(display); err != nil {
-					fmt.Fprintf(stderr, "grep: %s: %s\n", display, errText(err))
-					code = 2
+				if err := walkOne(display, true); err != nil {
+					fail(display, err)
 				}
 				return nil
 			})
 		}
 		if err := walkPath(path, path); err != nil {
-			fmt.Fprintf(stderr, "grep: %s: %s\n", path, errText(err))
-			code = 2
+			fail(path, err)
 		}
 	}
-	// -L lists what did not match, and GNU exits 0 as long as the files could
-	// be read, even when nothing is listed (measured 23.11.2026).
-	if p.filesWithout && code != 2 {
+	// A line that matched decides, also for -L (measured against grep 3.11). An
+	// error outranks it, except with -q.
+	code := 1
+	if hit {
 		code = 0
 	}
-	return code
+	if failed && !(p.quiet && hit) {
+		code = 2
+	}
+	return textout.Finish(out, "grep", stderr, code, 2)
 }
 
 // Run implements grep for the akmesh dispatcher.

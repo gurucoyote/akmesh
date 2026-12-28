@@ -69,7 +69,7 @@ func (r *Regexp) String() string { return r.expr }
 
 // Match reports whether the string contains a match.
 func (r *Regexp) Match(s string) (bool, error) {
-	start, _, err := r.match(s)
+	start, _, err := r.match(s, 0)
 	if err != nil {
 		return false, err
 	}
@@ -83,24 +83,24 @@ func (r *Regexp) FindAll(s string, n int) ([]string, error) {
 	var out []string
 	pos := 0
 	for n < 0 || len(out) < n {
-		start, end, err := r.match(s[pos:])
+		start, end, err := r.match(s, pos)
 		if err != nil {
 			return out, err
 		}
 		if start < 0 {
 			return out, nil
 		}
-		out = append(out, s[pos+start:pos+end])
-		if end == start {
+		out = append(out, s[start:end])
+		if end <= pos || end == start {
 			// empty match: move past one rune so the loop terminates
-			_, size := utf8.DecodeRuneInString(s[pos+end:])
+			_, size := utf8.DecodeRuneInString(s[max(end, pos):])
 			if size == 0 {
 				return out, nil
 			}
-			pos += end + size
+			pos = max(end, pos) + size
 			continue
 		}
-		pos += end
+		pos = end
 	}
 	return out, nil
 }
@@ -108,20 +108,20 @@ func (r *Regexp) FindAll(s string, n int) ([]string, error) {
 // Find returns the byte offsets of the first match in s, and ok=false when the
 // pattern does not match. Start and end are byte positions, like RE2's.
 func (r *Regexp) Find(s string) (start, end int, ok bool, err error) {
-	start, end, err = r.match(s)
+	start, end, err = r.match(s, 0)
 	if err != nil || start < 0 {
 		return -1, -1, false, err
 	}
 	return start, end, true, nil
 }
 
-// match returns the start and end offset of the first match in s, or -1 when
-// there is none.
-func (r *Regexp) match(s string) (int, int, error) {
+// match returns the start and end offset of the first match in s from pos on, or
+// -1 when there is none. The text before pos counts for ^ and a lookbehind.
+func (r *Regexp) match(s string, pos int) (int, int, error) {
 	code := r.code(s)
 	md := pcre2.NewMatchData(code)
 	defer md.Free()
-	rc := pcre2.Match(code, []byte(s), 0, 0, md, r.mc)
+	rc := pcre2.Match(code, []byte(s), uint64(pos), 0, md, r.mc)
 	if rc < 0 {
 		if err := r.matchError(rc); err != nil {
 			return -1, -1, err

@@ -7,23 +7,23 @@ import "testing"
 // backslashed one is the quantifier.
 func TestToERE(t *testing.T) {
 	cases := []struct{ bre, ere string }{
-		{`a+b`, `a\+b`},                   // literal plus
-		{`a\+b`, `a+b`},                   // GNU's quantified plus
-		{`a?b`, `a\?b`},                   // literal question mark
-		{`a\?b`, `a?b`},                   // optional
-		{`a\|b`, `a|b`},                   // alternation needs the backslash in BRE
-		{`a|b`, `a\|b`},                   // bare pipe is a literal
-		{`a\(a\)b`, `a(a)b`},              // group
-		{`(a)`, `\(a\)`},                  // bare parens are literals
-		{`a\{1,3\}`, `a{1,3}`},            // interval
-		{`a{1,3}`, `a\{1,3\}`},            // bare braces are literals
-		{`*a`, `\*a`},                     // a leading * is a literal in BRE
-		{`^a$`, `^a$`},                    // anchors stay
-		{`a.b`, `a.b`},                    // the dot is special in both
-		{`a\.b`, `a\.b`},                  // escaped dot stays escaped
-		{`[[:alpha:]]+`, `[[:alpha:]]\+`}, // a class is copied, the + is literal
-		{`\<word\>`, `\bword\b`},          // GNU word boundaries
-		{`[\]]`, `[\]]`},                  // a class holding a bracket
+		{`a+b`, `a\+b`},             // literal plus
+		{`a\+b`, `a+b`},             // GNU's quantified plus
+		{`a?b`, `a\?b`},             // literal question mark
+		{`a\?b`, `a?b`},             // optional
+		{`a\|b`, `a|b`},             // alternation needs the backslash in BRE
+		{`a|b`, `a\|b`},             // bare pipe is a literal
+		{`a\(a\)b`, `a(a)b`},        // group
+		{`(a)`, `\(a\)`},            // bare parens are literals
+		{`a\{1,3\}`, `a{1,3}`},      // interval
+		{`a{1,3}`, `a\{1,3\}`},      // bare braces are literals
+		{`*a`, `\*a`},               // a leading * is a literal in BRE
+		{`^a$`, `^a$`},              // anchors stay
+		{`a.b`, `a.b`},              // the dot is special in both
+		{`a\.b`, `a\.b`},            // escaped dot stays escaped
+		{`[[:alpha:]]+`, `[\pL]\+`}, // a class with all letters, the + is literal
+		{`\<word\>`, `\bword\b`},    // GNU word boundaries
+		{`[\]]`, `[\\]]`},           // the class holds a backslash and ends at the first bracket
 	}
 	for _, c := range cases {
 		if got := toERE(c.bre); got != c.ere {

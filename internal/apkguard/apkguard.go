@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gurucoyote/akmesh/internal/apkcore"
 	"github.com/gurucoyote/akmesh/internal/apkreport"
 )
 
@@ -137,26 +138,33 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		} else if o.dryRun {
 			fmt.Fprintf(stderr, "apkguard: would roll back %s (dry run)\n", joinLines(changed))
 		} else {
-			ok := true
+			world, _ := apkcore.ReadWorld(o.root)
 			for _, c := range changed {
-				ver, have := lastGood[c.Paket]
-				if !have {
-					continue
+				// changed holds only packages lastGood knows. A package from a tagged
+				// repository is found there only with its tag.
+				name := c.Paket
+				for _, w := range world {
+					if apkcore.EntryName(w) == c.Paket {
+						name = strings.TrimSpace(w)
+						if i := strings.IndexAny(name, "<>=~"); i > 0 {
+							name = name[:i]
+						}
+					}
 				}
-				if code, err := runApk(o, stderr, "add", c.Paket+"="+ver); err != nil || code != 0 {
-					fmt.Fprintf(stderr, "apkguard: rollback of %s to %s failed\n", c.Paket, ver)
-					ok = false
-					continue
-				}
-				rolledBack = append(rolledBack, c.Paket+"="+ver)
+				rolledBack = append(rolledBack, name+"="+lastGood[c.Paket])
 			}
-			if ok {
-				st.RollbackUsed = true
-				st.Zeit = time.Now().UTC().Format(time.RFC3339)
-				st.Pakete = rolledBack
-				if err := writeState(o.state, st); err != nil {
-					fmt.Fprintf(stderr, "apkguard: %v\n", err)
-				}
+			// On record before it starts: a rollback that fails or is cut short was
+			// the one there is, otherwise every run would try again.
+			st.RollbackUsed = true
+			st.Zeit = time.Now().UTC().Format(time.RFC3339)
+			st.Pakete = rolledBack
+			if err := writeState(o.state, st); err != nil {
+				fmt.Fprintf(stderr, "apkguard: no rollback without a record of it: %v\n", err)
+				rolledBack = nil
+			} else if code, err := runApk(o, stderr, append([]string{"add"}, rolledBack...)...); err != nil || code != 0 {
+				// All in one call: packages that need each other go back together.
+				fmt.Fprintf(stderr, "apkguard: rollback to %s failed\n", strings.Join(rolledBack, " "))
+				rolledBack = nil
 			}
 		}
 	}
@@ -272,7 +280,9 @@ func readState(path string) state {
 		return st
 	}
 	defer f.Close()
-	json.NewDecoder(bufio.NewReader(f)).Decode(&st)
+	if json.NewDecoder(bufio.NewReader(f)).Decode(&st) != nil {
+		st.RollbackUsed = true // unreadable: better none than one too many
+	}
 	return st
 }
 

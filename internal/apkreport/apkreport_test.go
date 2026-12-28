@@ -34,7 +34,7 @@ o:anderes
 
 `
 	os.WriteFile(filepath.Join(dir, "lib/apk/db/installed"), []byte(db), 0o644)
-	os.WriteFile(filepath.Join(dir, "etc/apk/world"), []byte("rotest@stable\nanderes=1.0.0-r0\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "etc/apk/world"), []byte("rotest@stable=1.0.0-r0\nanderes=1.0.0-r0\n"), 0o644)
 	return dir
 }
 

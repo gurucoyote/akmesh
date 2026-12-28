@@ -355,6 +355,10 @@ func TestResolveLikeApk(t *testing.T) {
 		{"add foo@t", 1, "needsold would be left without foo<2"},
 		{"del needsold", 0, "Purging needsold"},
 		{"add foo@t", 0, "Upgrading foo (1.0-r0 -> 2.0-r0)"},
+		{"del foo", 0, "Purging foo"},
+		{"add foo=2.0-r0", 1, "only in the tagged repository @t"},
+		{"add foo@t=2.0-r0", 0, "Installing foo (2.0-r0)"},
+		{"upgrade", 0, "nothing to upgrade"},
 		{"add needsbar@t", 0, "(1/2) Installing bar"},
 		{"add lib", 0, "nothing to do"},
 		{"del lib user user2", 0, "Purging lib"},
@@ -365,7 +369,7 @@ func TestResolveLikeApk(t *testing.T) {
 		}
 		if c.args == "add lib" {
 			world, _ := apkcore.ReadWorld(root)
-			if got := strings.Join(world, " "); got != "foo@t fuz~3.5 user user2 conflold needsbar@t lib" {
+			if got := strings.Join(world, " "); got != "fuz~3.5 user user2 conflold foo@t=2.0-r0 needsbar@t lib" {
 				t.Fatalf("world: %s", got)
 			}
 		}

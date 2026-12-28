@@ -342,16 +342,26 @@ func (d depSpec) wantedBy() string {
 func parseDep(spec string) depSpec {
 	d := depSpec{}
 	spec, d.conflict = strings.CutPrefix(strings.TrimSpace(spec), "!")
-	if i := strings.Index(spec, "@"); i > 0 {
-		spec, d.tag = spec[:i], spec[i+1:]
-	}
 	d.name = spec
 	if i := strings.IndexAny(spec, "<>=~"); i > 0 {
 		d.name = spec[:i]
 		d.ver = strings.TrimLeft(spec[i:], "<>=~")
 		d.op = spec[i : len(spec)-len(d.ver)]
 	}
+	// apk writes pkg@tag=1.0; pkg=1.0@tag is our own older reading of it.
+	d.ver, d.tag, _ = strings.Cut(d.ver, "@")
+	if name, tag, ok := strings.Cut(d.name, "@"); ok && name != "" {
+		d.name, d.tag = name, tag
+	}
 	return d
+}
+
+// world is the entry as apk accepts it in /etc/apk/world.
+func (d depSpec) world() string {
+	if d.tag != "" {
+		return d.name + "@" + d.tag + d.op + d.ver
+	}
+	return d.name + d.op + d.ver
 }
 
 // satisfies reports whether ver meets the constraint. An empty operator accepts
@@ -810,7 +820,7 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 				continue
 			}
 			// A channel switch replaces the world line, it does not add one.
-			world = replaceWorld(world, apkcore.EntryName(spec), spec)
+			world = replaceWorld(world, apkcore.EntryName(spec), parseDep(spec).world())
 		}
 	}
 	if len(order) == 0 {

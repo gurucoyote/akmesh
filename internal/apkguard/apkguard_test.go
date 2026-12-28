@@ -23,7 +23,7 @@ echo "$*" >> ` + log + `
 db="$2/lib/apk/db/installed"
 case "$*" in
   *upgrade*)  sed -i 's/^V:1.0.0-r0/V:2.0.0-r0/' "$db" ;;
-  *"add rotest=1.0.0-r0"*) sed -i 's/^V:2.0.0-r0/V:1.0.0-r0/' "$db" ;;
+  *"add rotest@stable=1.0.0-r0"*) sed -i 's/^V:2.0.0-r0/V:1.0.0-r0/' "$db" ;;
 esac
 exit 0
 `
@@ -64,7 +64,7 @@ func TestRollbackOnceThenStandStill(t *testing.T) {
 		t.Fatalf("gescheiterter Health-Check muss Exit 1 geben: %s", errb.String())
 	}
 	calls, _ := os.ReadFile(log)
-	if !strings.Contains(string(calls), "add rotest=1.0.0-r0") {
+	if !strings.Contains(string(calls), "add rotest@stable=1.0.0-r0") {
 		t.Fatalf("kein Rueckfall aufgerufen: %s", calls)
 	}
 	// Die Version steht wieder auf der alten.
@@ -85,7 +85,7 @@ func TestRollbackOnceThenStandStill(t *testing.T) {
 		t.Fatal("zweiter Lauf muss weiterhin Exit 1 geben")
 	}
 	calls2, _ := os.ReadFile(log)
-	if strings.Contains(string(calls2), "add rotest=") {
+	if strings.Contains(string(calls2), "add rotest@stable=") {
 		t.Fatalf("zweiter Rueckfall trotz Zustand: %s", calls2)
 	}
 	if !strings.Contains(errb2.String(), "standing still") {
@@ -123,7 +123,7 @@ func TestNothingChangedNoRollback(t *testing.T) {
 		t.Fatal("kranker Check muss Exit 1 geben")
 	}
 	calls, _ := os.ReadFile(log)
-	if strings.Contains(string(calls), "add rotest=") {
+	if strings.Contains(string(calls), "add rotest@stable=") {
 		t.Fatalf("Rueckfall ohne Aenderung: %s", calls)
 	}
 }
@@ -132,5 +132,25 @@ func TestReportIsRequired(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := Run(nil, &out, &errb); code == 0 {
 		t.Fatal("ohne -o muss apkguard ablehnen")
+	}
+}
+
+// TestFailingRollbackIsTheOnlyOne: a rollback that fails is not tried again by
+// every following run.
+func TestFailingRollbackIsTheOnlyOne(t *testing.T) {
+	root, rep := tree(t, "2.0.0-r0"), reportWithGood(t)
+	apk := filepath.Join(t.TempDir(), "apk")
+	log := apk + ".log"
+	os.WriteFile(apk, []byte("#!/bin/sh\necho \"$*\" >> "+log+"\nexit 1\n"), 0o755)
+	for range 2 {
+		var out, errb bytes.Buffer
+		if code := Run([]string{"-p", root, "-o", rep, "--apk", apk, "--no-upgrade", "--health", "exit 1"}, &out, &errb); code != 1 {
+			t.Fatalf("exit %d: %s", code, errb.String())
+		}
+		// The report would otherwise make 2.0.0 the last good version.
+		os.WriteFile(rep, []byte(`{"zeit":"2026-11-24T10:00:00Z","host":"h","paket":"rotest","version":"1.0.0-r0","ergebnis":"ok","health":"ok"}`+"\n"), 0o644)
+	}
+	if calls, _ := os.ReadFile(log); strings.Count(string(calls), "add") != 1 {
+		t.Fatalf("calls: %s", calls)
 	}
 }

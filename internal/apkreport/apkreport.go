@@ -203,11 +203,10 @@ func worldChannels(root string) map[string]string {
 		return out
 	}
 	for _, e := range entries {
-		// The entry is "pkg", "pkg@testing" or "pkg=1.0.0-r0"; the channel is the
-		// @tag, the constraint is not a channel.
-		spec := e
-		if before, after, ok := strings.Cut(spec, "@"); ok {
-			out[apkcore.EntryName(before)] = after
+		// The entry is "pkg", "pkg@testing", "pkg=1.0.0-r0" or "pkg@testing=1.0.0-r0";
+		// the channel is the @tag, the constraint is not a channel.
+		if _, after, ok := strings.Cut(e, "@"); ok {
+			out[apkcore.EntryName(e)] = apkcore.EntryName(after)
 		}
 	}
 	return out

@@ -10347,8 +10347,8 @@ mit Exit 0.
 
 Eigenheiten, die absichtlich so sind: tree druckt ASCII statt Kastenzeichnung
 (--charset utf-8 fuer die Originalglyphen, weil die Ausgabe oft durch einen
-Screenreader oder in ein Log geht); zstd loescht die Quelle wie das Original,
-ausser bei -k oder -c; ss liest /proc/net (kein netlink), ohne -l zeigt es
+Screenreader oder in ein Log geht); zstd laesst die Quelle stehen wie das
+Original, ausser bei --rm; ss liest /proc/net (kein netlink), ohne -l zeigt es
 verbundene Sockets wie iproute2.
 
 netcat liegt seit dem 09.12.2026 unter fetch, nicht mehr unter remote: "nc -z host

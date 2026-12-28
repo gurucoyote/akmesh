@@ -217,3 +217,35 @@ func TestOtherCipher(t *testing.T) {
 		t.Fatalf("3des: exit %d, out %q, err %q", code, out, stderr)
 	}
 }
+
+// TestPSSKeyStaysOne: sealing turned an RSA-PSS key into a plain RSA key.
+func TestPSSKeyStaysOne(t *testing.T) {
+	dir := t.TempDir()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := keypem.EncodePSSPrivate(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "pss.pem")
+	before := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	if err := os.WriteFile(path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pass := passFile(t, dir, "pass", " ge heim ")
+	if _, stderr, code := harness(t, dir, nil, "-encrypt", "-new-passphrase-file", pass, "-out", path, path); code != 0 {
+		t.Fatal(stderr)
+	}
+	// Blanks are part of the passphrase, as for openssl.
+	if _, err := keypem.ParsePrivateKey(mustRead(t, path), " ge heim "); err != nil {
+		t.Error(err)
+	}
+	if _, stderr, code := harness(t, dir, nil, "-decrypt", "-passphrase-file", pass, "-out", path, path); code != 0 {
+		t.Fatal(stderr)
+	}
+	if after := mustRead(t, path); string(after) != string(before) {
+		t.Errorf("the key changed:\n%s", after)
+	}
+}

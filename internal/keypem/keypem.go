@@ -130,7 +130,8 @@ func ReadPassphraseFile(path string) (string, error) {
 		return "", err
 	}
 	line, _, _ := strings.Cut(string(data), "\n")
-	line = strings.TrimSpace(line)
+	// Only the line end: blanks belong to the passphrase, for openssl too.
+	line = strings.TrimSuffix(line, "\r")
 	if line == "" {
 		return "", fmt.Errorf("%s: the passphrase file is empty", path)
 	}
@@ -162,7 +163,7 @@ func ReadPassphraseTerminal(stdin *os.File, stderr io.Writer, prompt string) (st
 	if err != nil {
 		return "", err
 	}
-	pass := strings.TrimSpace(string(line))
+	pass := string(line)
 	if pass == "" {
 		return "", errors.New("empty passphrase")
 	}
@@ -187,6 +188,10 @@ func EncodePrivateKey(key crypto.Signer, cipherName, passphrase string) ([]byte,
 	if err != nil {
 		return nil, err
 	}
+	return sealDER(der, cipherName, passphrase)
+}
+
+func sealDER(der []byte, cipherName, passphrase string) ([]byte, error) {
 	if cipherName == "" {
 		if passphrase != "" {
 			return nil, errors.New("a passphrase needs a cipher (aes-256-cbc and friends)")
@@ -206,9 +211,47 @@ func EncodePrivatePEM(key crypto.Signer, cipherName, passphrase string) ([]byte,
 	if err != nil {
 		return nil, err
 	}
+	return privatePEM(der, cipherName), nil
+}
+
+// Rewrap opens the first private key of a PEM file and writes it with another
+// protection. Unlike parsing and encoding it keeps the type of an RSA-PSS key,
+// which would come back as a plain RSA key without its restriction.
+func Rewrap(data []byte, passphrase, cipherName, newPassphrase string) ([]byte, error) {
+	var block *pem.Block
+	for {
+		if block, data = pem.Decode(data); block == nil {
+			return nil, errors.New("no PEM private key found")
+		}
+		if strings.HasSuffix(block.Type, "PRIVATE KEY") {
+			break
+		}
+	}
+	key, err := parseDER(block, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	der := block.Bytes
+	if block.Type == "ENCRYPTED PRIVATE KEY" {
+		if der, err = decryptPKCS8(der, []byte(passphrase)); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := parsePSSPrivate(der); err != nil {
+		if der, err = x509.MarshalPKCS8PrivateKey(key); err != nil {
+			return nil, err
+		}
+	}
+	if der, err = sealDER(der, cipherName, newPassphrase); err != nil {
+		return nil, err
+	}
+	return privatePEM(der, cipherName), nil
+}
+
+func privatePEM(der []byte, cipherName string) []byte {
 	blockType := "PRIVATE KEY"
 	if cipherName != "" {
 		blockType = "ENCRYPTED PRIVATE KEY"
 	}
-	return pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}), nil
+	return pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der})
 }

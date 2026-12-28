@@ -238,7 +238,7 @@ func run(o options, stdin, stdout, stderr *os.File) error {
 		if !sealed {
 			return fmt.Errorf("%s is not sealed; there is nothing to open", o.file)
 		}
-		pemBytes, err := keypem.EncodePrivatePEM(key, "", "")
+		pemBytes, err := keypem.Rewrap(data, o.inPass, "", "")
 		if err != nil {
 			return err
 		}
@@ -251,7 +251,7 @@ func run(o options, stdin, stdout, stderr *os.File) error {
 		if cipher == "" {
 			cipher = "aes-256-cbc"
 		}
-		pemBytes, err := keypem.EncodePrivatePEM(key, cipher, o.newPass)
+		pemBytes, err := keypem.Rewrap(data, o.inPass, cipher, o.newPass)
 		if err != nil {
 			return err
 		}

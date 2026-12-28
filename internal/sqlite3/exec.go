@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"modernc.org/libc"
+	sqlite "modernc.org/sqlite/lib"
 )
 
 const supportedModes = "list, csv, tabs, line, column, table, box, markdown, json, quote, insert, html, ascii"
@@ -55,6 +56,7 @@ type printer struct {
 	w         *bufio.Writer
 	stdout    io.Writer
 	file      *os.File
+	writeErr  error
 	o         *options
 	e         *engine
 	cols      []string
@@ -79,11 +81,7 @@ type printer struct {
 
 // switchOutput points the printer at f, or back at stdout when f is nil.
 func (p *printer) switchOutput(f *os.File) {
-	p.w.Flush()
-	if p.file != nil {
-		p.file.Close()
-		p.file = nil
-	}
+	p.closeOutput()
 	if f == nil {
 		p.w = bufio.NewWriter(p.stdout)
 		return
@@ -92,12 +90,19 @@ func (p *printer) switchOutput(f *os.File) {
 	p.w = bufio.NewWriter(f)
 }
 
-// closeOutput flushes the last writer; Run calls it before returning.
+// closeOutput flushes the current writer and closes its file; Run calls it
+// before returning. The first error is kept: a dump cut off by a full disk must
+// not look like a success.
 func (p *printer) closeOutput() {
-	p.w.Flush()
+	err := p.w.Flush()
 	if p.file != nil {
-		p.file.Close()
+		if cerr := p.file.Close(); err == nil {
+			err = cerr
+		}
 		p.file = nil
+	}
+	if p.writeErr == nil {
+		p.writeErr = err
 	}
 }
 
@@ -160,6 +165,10 @@ func (p *printer) runScriptReader(r io.Reader, stderr io.Writer) int {
 		// after every line made a long INSERT quadratic.
 		if buf.Len() > 0 && (strings.Contains(text, ";") || strings.Contains(text, "*/")) && p.e.complete(buf.String()) {
 			code := p.runSQL(buf.String(), startLine, false, stderr)
+			if code == 0 && p.o.changes {
+				fmt.Fprintf(p.w, "changes: %d   total_changes: %d\n",
+					sqlite.Xsqlite3_changes64(p.e.tls, p.e.db), sqlite.Xsqlite3_total_changes64(p.e.tls, p.e.db))
+			}
 			if p.onceLeft > 0 {
 				p.onceLeft = 1
 				p.endOnce()
@@ -491,7 +500,13 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 	case "timer":
 		return p.dotOnOff(args, "timer", stderr, func(on bool) { p.o.timer = on }), false
 	case "stats":
-		return p.dotOnOff(args, "stats", stderr, func(on bool) { p.o.stats = on }), false
+		code := p.dotOnOff(args, "stats", stderr, func(on bool) { p.o.stats = on })
+		if p.o.stats {
+			p.o.stats = false
+			fmt.Fprintln(stderr, ".stats: not supported by akmesh sqlite3, no statistics will be printed")
+			return 1, false
+		}
+		return code, false
 	case "limit":
 		return p.dotLimit(args, stderr), false
 	case "eqp":
@@ -633,12 +648,11 @@ func splitArgs(line string) []string {
 				continue
 			}
 			if c == '\\' && quote == '"' && i+1 < len(line) {
-				i++
-				cur.WriteByte(line[i])
+				i += cEscape(line[i+1:], &cur)
 				continue
 			}
 			cur.WriteByte(c)
-		case c == '\'' || c == '"':
+		case (c == '\'' || c == '"') && !in:
 			quote = c
 			in = true
 		case c == ' ' || c == '\t':
@@ -656,6 +670,28 @@ func splitArgs(line string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+// cEscape writes the character that the text behind a backslash stands for and
+// returns how many bytes of it were used: C's letters, up to three octal digits
+// or \xHH; anything else stands for itself.
+func cEscape(s string, out *strings.Builder) int {
+	if i := strings.IndexByte("abtnvfr", s[0]); i >= 0 {
+		out.WriteByte("\a\b\t\n\v\f\r"[i])
+		return 1
+	}
+	digits, base := s, 8
+	if s[0] == 'x' {
+		digits, base = s[1:], 16
+	}
+	for n := min(len(digits), map[int]int{8: 3, 16: 2}[base]); n > 0; n-- {
+		if v, err := strconv.ParseUint(digits[:n], base, 16); err == nil {
+			out.WriteByte(byte(v))
+			return len(s) - len(digits) + n
+		}
+	}
+	out.WriteByte(s[0])
+	return 1
 }
 
 // unescape turns the two-character forms \t, \n and \\ into their bytes, as

@@ -43,7 +43,7 @@ type options struct {
 	// flags leave 0; the settings are not applied to the rendered widths.
 	wrap     int
 	wordwrap bool
-	params   map[string]string
+	params   map[string]cell
 }
 
 func defaultOptions() *options {
@@ -57,7 +57,7 @@ func defaultOptions() *options {
 		rowSep:      "\n",
 		nullValue:   "",
 		insertTable: "table",
-		params:      map[string]string{},
+		params:      map[string]cell{},
 	}
 }
 
@@ -166,7 +166,7 @@ func parseOptions(args []string) (*options, int, string) {
 // 0 on success, SQLite's own result code for a failed statement given on the
 // command line, 1 for a failed statement read from stdin (the C shell does the
 // same), 2 for a rejected call.
-func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (exit int) {
 	o, code, msg := parseOptions(args)
 	if o == nil {
 		if msg == "help" {
@@ -194,10 +194,16 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	defer e.close()
 
-	out := bufio.NewWriter(stdout)
-	defer out.Flush()
-	p := &printer{w: out, stdout: stdout, o: o, e: e}
-	defer p.closeOutput()
+	p := &printer{w: bufio.NewWriter(stdout), stdout: stdout, o: o, e: e}
+	defer func() {
+		p.closeOutput()
+		if p.writeErr != nil {
+			fmt.Fprintf(stderr, "sqlite3: %v\n", p.writeErr)
+			if exit == 0 {
+				exit = 1
+			}
+		}
+	}()
 
 	for _, c := range o.cmds {
 		if code := p.runLine(c, 0, stderr); code != 0 {

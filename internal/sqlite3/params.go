@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"modernc.org/libc"
@@ -34,7 +35,7 @@ func (p *printer) dotParameter(args []string, stderr io.Writer) int {
 		if !strings.HasPrefix(name, ":") && !strings.HasPrefix(name, "@") && !strings.HasPrefix(name, "$") {
 			name = ":" + name
 		}
-		p.o.params[name] = value
+		p.o.params[name] = p.e.evalParam(value)
 		return 0
 	case "unset":
 		if len(args) < 2 {
@@ -48,7 +49,7 @@ func (p *printer) dotParameter(args []string, stderr io.Writer) int {
 		delete(p.o.params, name)
 		return 0
 	case "clear":
-		p.o.params = map[string]string{}
+		p.o.params = map[string]cell{}
 		return 0
 	case "list":
 		names := make([]string, 0, len(p.o.params))
@@ -57,7 +58,7 @@ func (p *printer) dotParameter(args []string, stderr io.Writer) int {
 		}
 		sort.Strings(names)
 		for _, n := range names {
-			fmt.Fprintf(p.w, "%s = %s\n", n, p.o.params[n])
+			fmt.Fprintf(p.w, "%s = %s\n", n, p.o.params[n].disp)
 		}
 		return 0
 	default:
@@ -66,11 +67,27 @@ func (p *printer) dotParameter(args []string, stderr io.Writer) int {
 	}
 }
 
+// evalParam reads the VALUE of ".parameter set" as an SQL expression, so that 5
+// is a number and x'00' a BLOB, and as text when it is none (measured).
+func (e *engine) evalParam(value string) cell {
+	if stmt, tail, rc := e.prepare("SELECT " + value); rc == resOK && stmt != 0 {
+		defer e.finalize(stmt)
+		if tail == "" && e.columnCount(stmt) == 1 && e.step(stmt) == resRow {
+			raw, typ, isNull := e.column(stmt, 0)
+			return cell{disp: raw, raw: raw, typ: typ, null: isNull}
+		}
+	}
+	return cell{disp: []byte(value), raw: []byte(value), typ: typeText}
+}
+
 // bindNamed binds the current .parameter values to the statement and returns
 // the C strings that must stay alive until the statement is finalized.
-func (e *engine) bindNamed(stmt uintptr, params map[string]string) []uintptr {
+func (e *engine) bindNamed(stmt uintptr, params map[string]cell) []uintptr {
 	var held []uintptr
 	for name, value := range params {
+		if value.null {
+			continue // an unbound parameter is NULL
+		}
 		zName, err := libc.CString(name)
 		if err != nil {
 			continue
@@ -80,11 +97,26 @@ func (e *engine) bindNamed(stmt uintptr, params map[string]string) []uintptr {
 		if idx == 0 {
 			continue
 		}
-		z, err := libc.CString(value)
+		switch value.typ {
+		case typeInteger:
+			n, _ := strconv.ParseInt(string(value.raw), 10, 64)
+			sqlite.Xsqlite3_bind_int64(e.tls, stmt, idx, n)
+			continue
+		case typeFloat:
+			// ParseFloat reads SQLite's Inf and -Inf as well.
+			f, _ := strconv.ParseFloat(string(value.raw), 64)
+			sqlite.Xsqlite3_bind_double(e.tls, stmt, idx, f)
+			continue
+		}
+		z, err := libc.CString(string(value.raw))
 		if err != nil {
 			continue
 		}
-		sqlite.Xsqlite3_bind_text(e.tls, stmt, idx, z, int32(len(value)), 0)
+		if value.typ == typeBlob {
+			sqlite.Xsqlite3_bind_blob(e.tls, stmt, idx, z, int32(len(value.raw)), 0)
+		} else {
+			sqlite.Xsqlite3_bind_text(e.tls, stmt, idx, z, int32(len(value.raw)), 0)
+		}
 		held = append(held, z)
 	}
 	return held

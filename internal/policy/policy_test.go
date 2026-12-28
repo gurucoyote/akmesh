@@ -147,3 +147,10 @@ func TestWriteOnlyPolicyIsAccepted(t *testing.T) {
 		t.Fatalf("write paths %v, want [/tmp/work]", writes)
 	}
 }
+
+// TestParseRejectsTrailingText: a second object would be ignored without a word.
+func TestParseRejectsTrailingText(t *testing.T) {
+	if _, err := Parse([]byte(`{"version":1,"read":["/a"]} {"version":1,"read":["/b"]}`), "p"); err == nil {
+		t.Fatal("text after the policy was accepted")
+	}
+}

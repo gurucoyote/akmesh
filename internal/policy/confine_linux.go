@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -19,7 +21,8 @@ import (
 //
 //	stage 0  policy set, nothing applied: exec self with AKMESH_CONFINING=1
 //	stage 1  apply the ruleset on a locked thread, then exec self with
-//	         AKMESH_CONFINED=1. execve drops every other thread.
+//	         AKMESH_CONFINED=<policy path>. execve drops every other
+//	         thread.
 //	stage 2  the command itself: the kernel already confines it, and its
 //	         runtime threads inherit the domain.
 //
@@ -37,7 +40,7 @@ func init() {
 	if path == "" {
 		return
 	}
-	if os.Getenv(confinedEnv) != "" {
+	if markedConfined(path) {
 		// Stage 2: the domain came with the exec, InitFromEnv only has to
 		// publish it (it skips Enforce under this marker).
 		if err := InitFromEnv(); err != nil {
@@ -66,14 +69,7 @@ func init() {
 		if err := p.Enforce(); err != nil {
 			failConfine(fmt.Errorf("policy %s: %w", path, err))
 		}
-		env := []string{}
-		for _, kv := range os.Environ() {
-			if len(kv) > len(confiningEnv) && kv[:len(confiningEnv)+1] == confiningEnv+"=" {
-				continue
-			}
-			env = append(env, kv)
-		}
-		env = append(env, confinedEnv+"=1", policyJSON+"="+string(raw))
+		env := append(cleanEnv(), confinedEnv+"="+path, policyJSON+"="+string(raw))
 		if err := unix.Exec(self, os.Args, env); err != nil {
 			failConfine(fmt.Errorf("policy: cannot restart the command: %w", err))
 		}
@@ -81,9 +77,47 @@ func init() {
 	}
 	// Stage 0: leave the decision to a process image that can be confined
 	// before its runtime starts.
-	if err := unix.Exec(self, os.Args, append(os.Environ(), confiningEnv+"=1")); err != nil {
+	if err := unix.Exec(self, os.Args, append(cleanEnv(), confiningEnv+"=1")); err != nil {
 		failConfine(fmt.Errorf("policy: cannot start the launcher stage: %w", err))
 	}
+}
+
+// cleanEnv is the environment without the marks of an earlier launch, of which a
+// lookup would find the old value first.
+func cleanEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return name == confiningEnv || name == confinedEnv || name == policyJSON
+	})
+}
+
+// markedConfined reports whether the launcher says it applied this very policy.
+// Another one, set by a command inside the first, goes through the launcher too
+// and is stacked on top.
+func markedConfined(path string) bool { return os.Getenv(confinedEnv) == path }
+
+// checkConfined makes sure that the mark is true, as anybody can set a variable:
+// no_new_privs has to be on, and listing / has to fail unless the policy allows it.
+// shortcut: with a policy that grants / only the first half can be checked.
+func (p *Policy) checkConfined() error {
+	errNotConfined := fmt.Errorf("%s is set, but the policy is not in force", confinedEnv)
+	if on, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0); err != nil || on != 1 {
+		return errNotConfined
+	}
+	root, err := os.Stat("/")
+	if err != nil {
+		return err
+	}
+	for _, path := range slices.Concat(p.read, p.write, p.exec) {
+		if info, err := os.Stat(path); err == nil && os.SameFile(info, root) {
+			return nil
+		}
+	}
+	if dir, err := os.Open("/"); err == nil {
+		dir.Close()
+		return errNotConfined
+	}
+	return nil
 }
 
 func failConfine(err error) {

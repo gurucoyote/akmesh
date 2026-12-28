@@ -11,6 +11,7 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -51,6 +52,10 @@ var systemPaths = []string{
 	"/dev/urandom", "/dev/random", "/dev/tty", "/dev/pts",
 }
 
+// systemWritePaths hold nothing that could be changed; without them the first
+// "2>/dev/null" of a script fails.
+var systemWritePaths = []string{"/dev/null", "/dev/tty"}
+
 var (
 	activeMu  sync.Mutex
 	active    *Policy
@@ -78,30 +83,25 @@ func InitFromEnv() error {
 		active = nil
 		return nil
 	}
-	confined := os.Getenv("AKMESH_CONFINED") != ""
-	if confined && os.Getenv("AKMESH_POLICY_JSON") != "" {
-		p, err := Parse([]byte(os.Getenv("AKMESH_POLICY_JSON")), path)
-		if err != nil {
-			activeErr = err
-			return err
-		}
-		p.source = path
-		active = p
-		return nil
+	confined := markedConfined(path)
+	var p *Policy
+	var err error
+	if text := os.Getenv("AKMESH_POLICY_JSON"); confined && text != "" {
+		p, err = Parse([]byte(text), path)
+	} else {
+		p, err = LoadFile(path)
 	}
-	p, err := LoadFile(path)
 	if err != nil {
 		activeErr = err
 		return err
 	}
+	enforce := p.Enforce
 	if confined {
 		// The launcher already applied this ruleset and exec'd us; the domain
 		// came with the exec. Enforcing again would only stack a second one.
-		p.source = path
-		active = p
-		return nil
+		enforce = p.checkConfined
 	}
-	if err := p.Enforce(); err != nil {
+	if err := enforce(); err != nil {
 		activeErr = fmt.Errorf("policy %s: %w", path, err)
 		return activeErr
 	}
@@ -135,6 +135,9 @@ func Parse(data []byte, source string) (*Policy, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("%s: invalid policy: %w", source, err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("%s: invalid policy: more text after the closing brace", source)
 	}
 	if f.Version != 1 {
 		return nil, fmt.Errorf("%s: unsupported policy version %d (this build knows version 1)", source, f.Version)
@@ -175,6 +178,7 @@ func Parse(data []byte, source string) (*Policy, error) {
 	if systemAccess {
 		p.read = append(p.read, systemPaths...)
 		p.exec = append(p.exec, systemPaths...)
+		p.write = append(p.write, systemWritePaths...)
 	}
 	// The running binary must stay readable and runnable, otherwise a shell
 	// inside the policy cannot even start its own commands.

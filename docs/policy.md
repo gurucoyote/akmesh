@@ -35,10 +35,13 @@ ersetzt:
   startet sich selbst mit `AKMESH_CONFINING=1` neu.
 - Stufe 1: Die Policy-Datei wird gelesen, die Regeln werden auf dem Thread
   angewendet, den `LockOSThread` festhält, dann ersetzt sich der Prozess wieder
-  selbst, mit `AKMESH_CONFINED=1` und dem Policy-Text in
+  selbst, mit `AKMESH_CONFINED=<Policy-Pfad>` und dem Policy-Text in
   `AKMESH_POLICY_JSON`. `execve` verwirft alle anderen Threads.
 - Stufe 2: der eigentliche Befehl. Er startet einthreadig und bereits
-  eingesperrt; seine Laufzeit-Threads erben die Regeln.
+  eingesperrt; seine Laufzeit-Threads erben die Regeln. Die Variable allein
+  genuegt nicht: ist der Prozess nicht wirklich eingesperrt, endet er mit
+  Exit 1. Eine andere Policy innerhalb einer Policy geht wieder durch den Starter
+  und gilt zusaetzlich zur ersten.
 
 Der Start hängt in einem `init()` des Policy-Pakets, also vor `main` und vor
 jedem Verteiler. Deshalb gilt er für das volle Binary, die geteilten Binaries
@@ -76,7 +79,7 @@ geprüft: remu war auf dem Messrechner nicht installiert.
   Eine leere Liste sperrt das Netz ganz.
 - `system_access`: erlaubt Lesen und Ausfuehren von /usr, /bin, /sbin, /lib,
   /etc/ld.so.cache und den wenigen Geraeten, die ein Programm zum Starten
-  braucht. Standard ist true. Ohne das kann kein Programm starten.
+  braucht, dazu Schreiben nach /dev/null und /dev/tty. Standard ist true. Ohne das kann kein Programm starten.
 - `version`: muss 1 sein.
 
 Unbekannte Felder werden abgelehnt, relative Pfade werden abgelehnt, und eine

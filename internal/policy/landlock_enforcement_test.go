@@ -77,4 +77,34 @@ func TestEnforcementHoldsForPipelineStages(t *testing.T) {
 	if out, _, err := run("cat " + filepath.Join(allowed, "ok.txt")); err != nil || out != "fine\n" {
 		t.Fatalf("the allowed path must stay readable: out=%q err=%v", out, err)
 	}
+
+	// 2>/dev/null is in every other script.
+	if out, errOut, err := run("echo a >/dev/null && echo b 2>/dev/null"); err != nil || out != "b\n" {
+		t.Fatalf("/dev/null is not writable: out=%q stderr=%q err=%v", out, errOut, err)
+	}
+
+	// The mark of the launcher in a process nobody confined must not count.
+	cmd := exec.Command(bin, "sh", "-c", "cat "+secret)
+	cmd.Env = append(os.Environ(), "AKMESH_POLICY="+pol, "AKMESH_CONFINED="+pol)
+	if out, err := cmd.CombinedOutput(); err == nil || strings.Contains(string(out), "do not read me") {
+		t.Fatalf("a forged AKMESH_CONFINED turned the policy off: %q", out)
+	}
+	cmd.Env[len(cmd.Env)-1] = "AKMESH_CONFINED=1"
+	cmd = &exec.Cmd{Path: cmd.Path, Args: cmd.Args, Env: cmd.Env}
+	if out, err := cmd.CombinedOutput(); err == nil || strings.Contains(string(out), "do not read me") {
+		t.Fatalf("AKMESH_CONFINED=1 turned the policy off: %q", out)
+	}
+
+	// A tighter policy set inside the first one holds as well.
+	inner := filepath.Join(allowed, "inner.json")
+	sub := filepath.Join(allowed, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inner, []byte(fmt.Sprintf(`{"version":1,"read":["%s"]}`, sub)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := run("AKMESH_POLICY=" + inner + " " + bin + " sh -c 'cat " + filepath.Join(allowed, "ok.txt") + "'"); err == nil || out != "" {
+		t.Fatalf("the inner policy is not enforced: out=%q err=%v", out, err)
+	}
 }

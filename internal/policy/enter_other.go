@@ -24,3 +24,8 @@ func Enter() {
 		}
 	})
 }
+
+// markedConfined is always false: only the Linux launcher sets the mark.
+func markedConfined(string) bool { return false }
+
+func (p *Policy) checkConfined() error { return p.Enforce() }

@@ -4,12 +4,15 @@ package net
 
 import (
 	"bufio"
+	"cmp"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/signal"
 	"os/user"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -86,77 +89,104 @@ func readSSHConfig(path string) []sshConfigKey {
 		return nil
 	}
 	defer f.Close()
+	// What stands before the first Host line holds for every host.
+	current := sshConfigKey{Patterns: []string{"*"}}
 	var out []sshConfigKey
-	var current *sshConfigKey
+	set := func(field *string, value string) {
+		if *field == "" {
+			*field = value
+		}
+	}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		// "Key value" and "Key=value" are the same line.
+		end := strings.IndexAny(line, " \t=")
+		if end < 0 {
 			continue
 		}
-		key := strings.ToLower(fields[0])
-		value := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
+		value := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line[end:]), "="))
 		value = strings.Trim(value, `"`)
-		if key == "host" {
-			if current != nil {
-				out = append(out, *current)
+		switch strings.ToLower(line[:end]) {
+		case "host":
+			out = append(out, current)
+			current = sshConfigKey{Patterns: strings.Fields(value)}
+		case "match":
+			// Conditions are not evaluated, so the block applies to nobody. It
+			// must not run on into the Host block above it.
+			out = append(out, current)
+			current = sshConfigKey{}
+			if strings.EqualFold(value, "all") {
+				current.Patterns = []string{"*"}
 			}
-			current = &sshConfigKey{Patterns: strings.Fields(value)}
-			continue
-		}
-		if current == nil {
-			continue
-		}
-		switch key {
 		case "hostname":
-			current.HostName = value
+			set(&current.HostName, value)
 		case "port":
-			current.Port = value
+			set(&current.Port, value)
 		case "user":
-			current.User = value
+			set(&current.User, value)
 		case "identityfile":
 			current.Identity = append(current.Identity, value)
 		case "proxyjump":
-			current.Proxy = value
+			set(&current.Proxy, value)
 		case "stricthostkeychecking":
-			current.Strict = strings.ToLower(value)
+			set(&current.Strict, strings.ToLower(value))
 		case "userknownhostsfile":
-			current.KnownFile = value
+			set(&current.KnownFile, value)
 		case "connecttimeout":
-			current.Timeout = value
+			set(&current.Timeout, value)
 		}
 	}
-	if current != nil {
-		out = append(out, *current)
-	}
-	return out
+	return append(out, current)
 }
 
-// configFor returns the first block whose pattern matches the host.
-func configFor(blocks []sshConfigKey, host string) *sshConfigKey {
-	for i := range blocks {
-		if slices.Contains(blocks[i].Patterns, host) {
-			return &blocks[i]
-		}
-	}
-	for i := range blocks {
-		for _, pattern := range blocks[i].Patterns {
-			if strings.Contains(pattern, "*") {
-				suffix := strings.TrimPrefix(pattern, "*")
-				if suffix == "" || strings.HasSuffix(host, suffix) {
-					if suffix == "" && pattern != "*" {
-						continue
-					}
-					return &blocks[i]
-				}
+// matches applies the patterns of a Host line: * and ?, and !pattern to exclude.
+func (k *sshConfigKey) matches(host string) bool {
+	found := false
+	for _, pattern := range k.Patterns {
+		pattern, negated := strings.CutPrefix(strings.ToLower(pattern), "!")
+		if ok, _ := path.Match(pattern, strings.ToLower(host)); ok {
+			if negated {
+				return false
 			}
+			found = true
 		}
 	}
-	return nil
+	return found
+}
+
+// configFor collects the settings of every block that matches the host. As in
+// OpenSSH the first value of a key wins; only IdentityFile adds up.
+func configFor(blocks []sshConfigKey, host string) *sshConfigKey {
+	merged := &sshConfigKey{}
+	for i := range blocks {
+		b := &blocks[i]
+		if !b.matches(host) {
+			continue
+		}
+		merged.HostName = cmp.Or(merged.HostName, b.HostName)
+		merged.Port = cmp.Or(merged.Port, b.Port)
+		merged.User = cmp.Or(merged.User, b.User)
+		merged.Identity = append(merged.Identity, b.Identity...)
+		merged.Strict = cmp.Or(merged.Strict, b.Strict)
+		merged.KnownFile = cmp.Or(merged.KnownFile, b.KnownFile)
+		merged.Timeout = cmp.Or(merged.Timeout, b.Timeout)
+		merged.Proxy = cmp.Or(merged.Proxy, b.Proxy)
+	}
+	return merged
+}
+
+// expandHome replaces a leading ~/, which no shell expands in a config file or
+// behind the = of an -o option.
+func expandHome(name string) string {
+	if rest, ok := strings.CutPrefix(name, "~/"); ok {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, rest)
+	}
+	return name
 }
 
 // authTracer records which method the server accepted last. ssh tries the
@@ -325,12 +355,13 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 		HostKeyCallback: callback,
 		Timeout:         opts.ConnectTime,
 	}
+	order := func(addr string) []string { return hostKeyOrder(opts, addr) }
 	addr := net.JoinHostPort(opts.Host, opts.Port)
 	var client *ssh.Client
 	if len(opts.Jumps) == 0 {
-		client, err = ssh.Dial("tcp", addr, cfg)
+		client, err = dialFirst(addr, cfg, order)
 	} else {
-		client, err = dialThrough(opts.Jumps, addr, cfg)
+		client, err = dialThrough(opts.Jumps, addr, cfg, order)
 	}
 	if err != nil {
 		return nil, err
@@ -339,6 +370,31 @@ func buildSSHClient(opts sshOptions, stderr *os.File) (*ssh.Client, error) {
 		fmt.Fprintf(stderr, "ssh: authenticated with %s\n", trace.winner())
 	}
 	return client, nil
+}
+
+// dialFirst is ssh.Dial with two additions: the host key order, and a timeout
+// that also covers a server that accepts the connection and then says nothing.
+func dialFirst(addr string, cfg *ssh.ClientConfig, order func(string) []string) (*ssh.Client, error) {
+	conn, err := net.DialTimeout("tcp", addr, cfg.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	own := *cfg
+	own.HostKeyAlgorithms = order(addr)
+	if cfg.Timeout > 0 {
+		conn.SetDeadline(time.Now().Add(cfg.Timeout))
+		own.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			// From here on a person may be typing a password.
+			conn.SetDeadline(time.Time{})
+			return cfg.HostKeyCallback(hostname, remote, key)
+		}
+	}
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, &own)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return ssh.NewClient(c, chans, reqs), nil
 }
 
 // jumpHop is one ProxyJump step: [user@]host[:port].
@@ -389,18 +445,18 @@ func parseJumpChain(spec string) ([]jumpHop, error) {
 // later hop and the target itself through the connection before it. Each hop gets
 // its own user, but the same auth rules as the target, and its host key is checked
 // under the hop's own name (acmesh-lyd0.3).
-func dialThrough(hops []jumpHop, target string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+func dialThrough(hops []jumpHop, target string, cfg *ssh.ClientConfig, order func(string) []string) (*ssh.Client, error) {
 	first := hops[0]
 	firstCfg := *cfg
 	if first.user != "" {
 		firstCfg.User = first.user
 	}
-	client, err := ssh.Dial("tcp", first.addr(), &firstCfg)
+	client, err := dialFirst(first.addr(), &firstCfg, order)
 	if err != nil {
 		return nil, fmt.Errorf("jump host %s: %v", first.addr(), err)
 	}
 	for _, hop := range hops[1:] {
-		next, err := dialNext(client, hop, hop.addr(), cfg)
+		next, err := dialNext(client, hop, hop.addr(), cfg, order)
 		if err != nil {
 			client.Close()
 			return nil, fmt.Errorf("jump host %s: %v", hop.addr(), err)
@@ -409,7 +465,7 @@ func dialThrough(hops []jumpHop, target string, cfg *ssh.ClientConfig) (*ssh.Cli
 		// outermost client at the end unwinds the whole chain.
 		client = next
 	}
-	next, err := dialNext(client, jumpHop{}, target, cfg)
+	next, err := dialNext(client, jumpHop{}, target, cfg, order)
 	if err != nil {
 		client.Close()
 		return nil, fmt.Errorf("through %s: %v", hops[len(hops)-1].addr(), err)
@@ -419,12 +475,13 @@ func dialThrough(hops []jumpHop, target string, cfg *ssh.ClientConfig) (*ssh.Cli
 
 // dialNext opens the next connection through prev. A hop without a user keeps the
 // target's user; the address is what ssh hands to the host key check.
-func dialNext(prev *ssh.Client, hop jumpHop, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+func dialNext(prev *ssh.Client, hop jumpHop, addr string, cfg *ssh.ClientConfig, order func(string) []string) (*ssh.Client, error) {
 	raw, err := prev.Dial("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	nextCfg := *cfg
+	nextCfg.HostKeyAlgorithms = order(addr)
 	if hop.user != "" {
 		nextCfg.User = hop.user
 	}
@@ -489,18 +546,21 @@ func askPassword(stderr *os.File) string {
 	return string(b)
 }
 
+func knownHostsOf(opts sshOptions) []string {
+	if len(opts.KnownHosts) > 0 {
+		return opts.KnownHosts
+	}
+	return []string{expandHome("~/.ssh/known_hosts")}
+}
+
 // hostKeyCallback applies the StrictHostKeyChecking policy.
 func hostKeyCallback(opts sshOptions, stderr *os.File) (ssh.HostKeyCallback, error) {
-	files := opts.KnownHosts
-	if len(files) == 0 {
-		home, _ := os.UserHomeDir()
-		files = []string{filepath.Join(home, ".ssh", "known_hosts")}
-	}
+	files := knownHostsOf(opts)
 	switch opts.HostKeys {
 	case hostKeyInsecure:
 		return ssh.InsecureIgnoreHostKey(), nil
 	case hostKeyAcceptNew:
-		return acceptNewHostKeys(files, stderr), nil
+		return acceptNewHostKeys(files, stderr)
 	}
 	for _, name := range files {
 		if _, err := os.Stat(name); err != nil {
@@ -514,7 +574,7 @@ func hostKeyCallback(opts sshOptions, stderr *os.File) (ssh.HostKeyCallback, err
 // known_hosts file, as StrictHostKeyChecking=accept-new does in OpenSSH. A key
 // that differs from the stored one is an error, never a silent rewrite
 // (acmesh-lyd0.2).
-func acceptNewHostKeys(files []string, stderr *os.File) ssh.HostKeyCallback {
+func acceptNewHostKeys(files []string, stderr *os.File) (ssh.HostKeyCallback, error) {
 	var existing []string
 	for _, name := range files {
 		if _, err := os.Stat(name); err == nil {
@@ -523,9 +583,12 @@ func acceptNewHostKeys(files []string, stderr *os.File) ssh.HostKeyCallback {
 	}
 	var check ssh.HostKeyCallback
 	if len(existing) > 0 {
-		if cb, err := knownhosts.New(existing...); err == nil {
-			check = cb
+		cb, err := knownhosts.New(existing...)
+		if err != nil {
+			// Going on without the file would accept a changed key as a new one.
+			return nil, err
 		}
+		check = cb
 	}
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 		if check != nil {
@@ -547,7 +610,46 @@ func acceptNewHostKeys(files []string, stderr *os.File) ssh.HostKeyCallback {
 		}
 		fmt.Fprintf(stderr, "ssh: learned host key for %s\n", hostname)
 		return nil
+	}, nil
+}
+
+// hostKeyOrder lists the host key algorithms with the types known for addr in
+// front. A server has several keys but shows one, and known_hosts often holds
+// only one of them: without the order an honest server looks like a changed key.
+func hostKeyOrder(opts sshOptions, addr string) []string {
+	var existing []string
+	for _, name := range knownHostsOf(opts) {
+		if _, err := os.Stat(name); err == nil {
+			existing = append(existing, name)
+		}
 	}
+	check, err := knownhosts.New(existing...)
+	if err != nil {
+		return nil // hostKeyCallback reports it
+	}
+	// A key nobody has makes the lookup answer with the keys it wants instead.
+	probe, err := ssh.NewPublicKey(ed25519.PublicKey(make([]byte, ed25519.PublicKeySize)))
+	if err != nil {
+		return nil
+	}
+	var keyErr *knownhosts.KeyError
+	if !errors.As(check(addr, &net.TCPAddr{}, probe), &keyErr) || len(keyErr.Want) == 0 {
+		return nil
+	}
+	var order []string
+	for _, known := range keyErr.Want {
+		if known.Key.Type() == ssh.KeyAlgoRSA {
+			order = append(order, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256)
+			continue
+		}
+		order = append(order, known.Key.Type())
+	}
+	for _, algo := range ssh.SupportedAlgorithms().HostKeys {
+		if !slices.Contains(order, algo) {
+			order = append(order, algo)
+		}
+	}
+	return order
 }
 
 // writeKnownHost appends one line to the file, creating it with 0600 and its
@@ -557,14 +659,22 @@ func writeKnownHost(path, hostname string, key ssh.PublicKey) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	line := knownhosts.Line([]string{knownhosts.Normalize(hostname)}, key)
-	_, err = f.WriteString(line + "\n")
-	return err
+	line := knownhosts.Line([]string{knownhosts.Normalize(hostname)}, key) + "\n"
+	if info, err := f.Stat(); err == nil && info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, info.Size()-1); err == nil && last[0] != '\n' {
+			line = "\n" + line
+		}
+	}
+	if _, err := f.WriteString(line); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // runSSH is the ssh front: options, a destination and an optional remote command.
@@ -722,6 +832,13 @@ func runSSH(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			return 255
 		}
 	}
+	if fd := int(stdin.Fd()); useTTY && term.IsTerminal(fd) {
+		// The far terminal echoes and edits; a local one in its normal mode
+		// would show every password typed at a remote prompt.
+		if old, err := term.MakeRaw(fd); err == nil {
+			defer term.Restore(fd, old)
+		}
+	}
 	// Ctrl-C or SIGTERM must end the remote command, not leave it running and
 	// block the caller (acmesh-lyd0.4).
 	sigs := make(chan os.Signal, 1)
@@ -831,9 +948,6 @@ func applyDefaultUser(opts *sshOptions) {
 func applyConfig(opts *sshOptions) error {
 	blocks := readSSHConfig(opts.ConfigFile)
 	block := configFor(blocks, opts.Host)
-	if block == nil {
-		return nil
-	}
 	if block.HostName != "" {
 		opts.Host = block.HostName
 	}
@@ -844,12 +958,8 @@ func applyConfig(opts *sshOptions) error {
 		opts.User = block.User
 	}
 	if len(opts.Keys) == 0 && len(block.Identity) > 0 {
-		for _, path := range block.Identity {
-			if strings.HasPrefix(path, "~") {
-				home, _ := os.UserHomeDir()
-				path = filepath.Join(home, path[1:])
-			}
-			opts.Keys = append(opts.Keys, path)
+		for _, name := range block.Identity {
+			opts.Keys = append(opts.Keys, expandHome(name))
 		}
 	}
 	switch strings.ToLower(block.Strict) {
@@ -864,13 +974,7 @@ func applyConfig(opts *sshOptions) error {
 		}
 	}
 	if block.KnownFile != "" && len(opts.KnownHosts) == 0 {
-		for item := range strings.FieldsSeq(block.KnownFile) {
-			if item == "/dev/null" {
-				opts.HostKeys = hostKeyInsecure
-				continue
-			}
-			opts.KnownHosts = append(opts.KnownHosts, item)
-		}
+		opts.KnownHosts = knownHostsFiles(block.KnownFile)
 	}
 	if block.Timeout != "" && opts.ConnectTime == 0 {
 		if secs, err := strconv.Atoi(block.Timeout); err == nil && secs > 0 {
@@ -880,6 +984,19 @@ func applyConfig(opts *sshOptions) error {
 	return nil
 }
 
+// knownHostsFiles splits UserKnownHostsFile. /dev/null is an empty list of hosts,
+// not a permission to skip the check: that is StrictHostKeyChecking=no.
+func knownHostsFiles(value string) []string {
+	var files []string
+	for item := range strings.FieldsSeq(value) {
+		if item == "/dev/null" {
+			item = os.DevNull
+		}
+		files = append(files, expandHome(item))
+	}
+	return files
+}
+
 // applyOverrides applies -o Key=Value, which wins over the config file.
 func applyOverrides(opts *sshOptions, overrides map[string]string, stderr *os.File) {
 	for name, value := range overrides {
@@ -887,7 +1004,7 @@ func applyOverrides(opts *sshOptions, overrides map[string]string, stderr *os.Fi
 		case "port":
 			opts.Port = value
 		case "identityfile":
-			opts.Keys = append(opts.Keys, value)
+			opts.Keys = append(opts.Keys, expandHome(value))
 		case "user":
 			opts.User = value
 		case "stricthostkeychecking":
@@ -907,13 +1024,7 @@ func applyOverrides(opts *sshOptions, overrides map[string]string, stderr *os.Fi
 			}
 			opts.Jumps = hops
 		case "userknownhostsfile":
-			for item := range strings.FieldsSeq(value) {
-				if item == "/dev/null" {
-					opts.HostKeys = hostKeyInsecure
-					continue
-				}
-				opts.KnownHosts = append(opts.KnownHosts, item)
-			}
+			opts.KnownHosts = knownHostsFiles(value)
 		case "batchmode":
 			opts.BatchMode = value == "yes" || value == "true"
 		case "connecttimeout":

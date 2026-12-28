@@ -17,34 +17,15 @@ import (
 // The whole file is NOT what apk hashes, which is why a naive sha1 of the file
 // looked like a mismatch on a package that was perfectly fine.
 func VerifyPackage(data []byte, p *Package, keys ...*Key) error {
-	streams, err := splitStreams(data)
+	signature, control, payload, err := layout(data)
 	if err != nil {
 		return fmt.Errorf("%s: %v", p.FullName(), err)
 	}
-	var control, payload, signature *stream
-	var pkginfo string
-	for i := range streams {
-		s := &streams[i]
-		if s.isSignature() {
-			signature = s
-			continue
-		}
-		if body, ok := s.entries[".PKGINFO"]; ok {
-			control = s
-			pkginfo = string(body)
-			continue
-		}
-		payload = s
-	}
-	if control == nil {
-		return fmt.Errorf("%s: no control segment", p.FullName())
-	}
-	if p.Hash != "" {
-		sum := sha1.Sum(control.raw)
-		got := "Q1" + base64.StdEncoding.EncodeToString(sum[:])
-		if got != p.Hash {
-			return fmt.Errorf("%s: checksum mismatch: index says %s, control segment is %s", p.FullName(), p.Hash, got)
-		}
+	// The index is what vouches for the package, so a record without a checksum
+	// vouches for nothing.
+	sum := sha1.Sum(control.raw)
+	if got := "Q1" + base64.StdEncoding.EncodeToString(sum[:]); got != p.Hash {
+		return fmt.Errorf("%s: checksum mismatch: index says %q, control segment is %s", p.FullName(), p.Hash, got)
 	}
 	if signature != nil && len(keys) > 0 {
 		// Package signature: RSA over sha1 of the raw control member.
@@ -59,14 +40,47 @@ func VerifyPackage(data []byte, p *Package, keys ...*Key) error {
 			return fmt.Errorf("%s: UNTRUSTED signature by %s", p.FullName(), strings.Join(named, ", "))
 		}
 	}
-	if payload != nil {
-		if want := field(pkginfo, "datahash"); want != "" {
-			sum := sha256.Sum256(payload.raw)
-			got := fmt.Sprintf("%x", sum)
-			if got != want {
-				return fmt.Errorf("%s: data mismatch: package says %s, data segment is %s", p.FullName(), want, got)
-			}
-		}
+	if err := checkData(control, payload); err != nil {
+		return fmt.Errorf("%s: %v", p.FullName(), err)
+	}
+	return nil
+}
+
+// layout splits a .apk into its members and insists on the one order apk
+// defines: signature (optional), control, data. Checking and installing both go
+// through here, so a file with extra members cannot have one part verified and
+// another one installed.
+func layout(data []byte) (signature, control, payload *stream, err error) {
+	streams, err := splitStreams(data)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if len(streams) > 0 && streams[0].isSignature() {
+		signature = &streams[0]
+		streams = streams[1:]
+	}
+	if len(streams) == 0 || streams[0].entries[".PKGINFO"] == nil {
+		return nil, nil, nil, fmt.Errorf("no .PKGINFO inside the file, not an apk package")
+	}
+	if len(streams) > 2 {
+		return nil, nil, nil, fmt.Errorf("unexpected data after the package")
+	}
+	control = &streams[0]
+	if len(streams) == 2 {
+		payload = &streams[1]
+	}
+	return signature, control, payload, nil
+}
+
+// checkData ties the data segment to the control segment. The signature covers
+// the control segment only, so without this check the files are unsigned.
+func checkData(control, payload *stream) error {
+	if payload == nil {
+		return nil
+	}
+	want := field(string(control.entries[".PKGINFO"]), "datahash")
+	if got := fmt.Sprintf("%x", sha256.Sum256(payload.raw)); got != want {
+		return fmt.Errorf("data mismatch: package says %q, data segment is %s", want, got)
 	}
 	return nil
 }

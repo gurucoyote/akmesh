@@ -339,24 +339,15 @@ func gzipReader(raw []byte) *gzip.Reader {
 // caller decides whether to run them (apkcmd runs them through akmesh's own
 // shell, apkscript).
 func ScriptBodies(data []byte, pkg *Package) (map[string][]byte, error) {
-	streams, err := splitStreams(data)
+	_, control, _, err := layout(data)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %v", pkg.FullName(), err)
 	}
-	for i := range streams {
-		s := &streams[i]
-		if s.isSignature() {
-			continue
-		}
-		if _, ok := s.entries[".PKGINFO"]; ok {
-			out := map[string][]byte{}
-			for _, name := range Scripts(s.entries) {
-				out[name] = s.entries[name]
-			}
-			return out, nil
-		}
+	out := map[string][]byte{}
+	for _, name := range Scripts(control.entries) {
+		out[name] = control.entries[name]
 	}
-	return nil, fmt.Errorf("%s: no control segment", pkg.FullName())
+	return out, nil
 }
 
 // ExtractOptions controls what lands on disk.
@@ -392,34 +383,20 @@ func pkgInfoTriggers(body []byte) []string {
 }
 
 func Extract(data []byte, pkg *Package, opts ExtractOptions) ([]InstalledFile, []string, error) {
-	streams, err := splitStreams(data)
+	_, control, dataStream, err := layout(data)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%s: %v", pkg.FullName(), err)
 	}
-	var dataStream *stream
-	var controlEntries map[string][]byte
-	for i := range streams {
-		s := &streams[i]
-		if s.isSignature() {
-			continue
-		}
-		if _, ok := s.entries[".PKGINFO"]; ok {
-			controlEntries = s.entries
-			// The paths a package watches live in .PKGINFO, and the index has no
-			// field for them; take them from the package file itself
-			// (acmesh-8h9j).
-			if pkg != nil && len(pkg.Triggers) == 0 {
-				pkg.Triggers = pkgInfoTriggers(s.entries[".PKGINFO"])
-			}
-			continue
-		}
-		dataStream = s
+	// The paths a package watches live in .PKGINFO, and the index has no field
+	// for them; take them from the package file itself (acmesh-8h9j).
+	if len(pkg.Triggers) == 0 {
+		pkg.Triggers = pkgInfoTriggers(control.entries[".PKGINFO"])
 	}
 	if dataStream == nil {
 		return nil, nil, fmt.Errorf("%s: no data segment", pkg.FullName())
 	}
 	if !opts.NoScripts {
-		if scripts := Scripts(controlEntries); len(scripts) > 0 {
+		if scripts := Scripts(control.entries); len(scripts) > 0 {
 			return nil, nil, fmt.Errorf("%s: package has install scripts (%s) and this akmesh runs none; use --no-scripts to install the files only",
 				pkg.FullName(), strings.Join(scripts, " "))
 		}

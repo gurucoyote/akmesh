@@ -11,29 +11,14 @@ import (
 // the keys; an unsigned or foreign-signed file is left to the caller, which
 // requires --allow-untrusted, exactly as for an index.
 func ParsePackageFile(data []byte, src string, trusted []*Key) (*Package, bool, error) {
-	streams, err := splitStreams(data)
+	signature, control, payload, err := layout(data)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %v", src, err)
 	}
-	var pkginfo string
-	var signature *stream
-	var control *stream
-	found := false
-	for i := range streams {
-		s := &streams[i]
-		if i == 0 && s.isSignature() {
-			signature = s
-			continue
-		}
-		if body, ok := s.entries[".PKGINFO"]; ok {
-			pkginfo = string(body)
-			control = s
-			found = true
-		}
+	if err := checkData(control, payload); err != nil {
+		return nil, false, fmt.Errorf("%s: %v", src, err)
 	}
-	if !found || control == nil {
-		return nil, false, fmt.Errorf("%s: no .PKGINFO inside the file, not an apk package", src)
-	}
+	pkginfo := string(control.entries[".PKGINFO"])
 	ok := false
 	if signature != nil && len(trusted) > 0 {
 		verified, _, err := verifySignature(signature.entries, control.raw, trusted)

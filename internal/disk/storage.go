@@ -2,7 +2,9 @@ package disk
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -39,6 +41,38 @@ func sizeFormatter(human bool, unit int64) func(int64) string {
 		unit = 1024
 	}
 	return func(n int64) string { return fmt.Sprintf("%d", n/unit) }
+}
+
+// blockFormatter is sizeFormatter for df and du, which round up: a file of 512
+// bytes takes 1K, and a tree of 1.1 MiB does not fit into 1M.
+func blockFormatter(human bool, unit int64) func(int64) string {
+	if !human {
+		return func(n int64) string { return fmt.Sprintf("%d", (n+unit-1)/unit) }
+	}
+	return func(n int64) string {
+		value, idx := float64(n), 0
+		for ; value >= 1024; idx++ {
+			value /= 1024
+		}
+		if idx == 0 {
+			return fmt.Sprintf("%d", n)
+		}
+		if tenths := math.Ceil(value * 10); tenths < 100 {
+			return fmt.Sprintf("%.1f%c", tenths/10, "KMGTPE"[idx-1])
+		}
+		if value = math.Ceil(value); value == 1024 && idx < 6 {
+			return fmt.Sprintf("1.0%c", "KMGTPE"[idx])
+		}
+		return fmt.Sprintf("%.0f%c", value, "KMGTPE"[idx-1])
+	}
+}
+
+// percentUp is df's Use%: rounded up, so a full disk never reads 99%.
+func percentUp(used, total int64) int {
+	if used <= 0 || total <= 0 {
+		return 0
+	}
+	return int(math.Ceil(float64(used) * 100 / float64(total)))
 }
 
 // parseUnitFlags reads the size switches shared by df, du and free.
@@ -189,6 +223,9 @@ type diskRow struct {
 	IUsed      int64
 	IFree      int64
 	MountedOn  string
+	// Device is the same for all mounts of one filesystem ("" when the platform
+	// does not say).
+	Device string
 }
 
 // runDf prints file system usage. -h is what people ask for first, so it is
@@ -239,14 +276,23 @@ func runDf(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "df: %v\n", err)
 		return 1
 	}
-	var missing []string
+	code := 0
 	if len(paths) > 0 {
-		rows, missing = filterFileSystems(rows, paths)
-		for _, p := range missing {
-			fmt.Fprintf(stderr, "df: %s: not on a mounted file system\n", p)
+		var failed []error
+		rows, failed = filterFileSystems(rows, paths)
+		for _, err := range failed {
+			// A caller that asked for a path must not read an empty table as an
+			// empty disk.
+			fmt.Fprintf(stderr, "df: %v\n", err)
+			code = 1
 		}
+		if len(rows) == 0 {
+			return 1
+		}
+	} else {
+		rows = overview(rows)
 	}
-	format := sizeFormatter(human, unit)
+	format := blockFormatter(human, unit)
 
 	// Column titles follow GNU: -P renames the size column to 1024-blocks and
 	// the percentage to Capacity, -i switches the whole table to inodes.
@@ -258,6 +304,12 @@ func runDf(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		sizeLabel = "1024-blocks"
 	case human:
 		sizeLabel = "Size"
+	case unit == 1024*1024:
+		sizeLabel = "1M-blocks"
+	case unit == 1024*1024*1024:
+		sizeLabel = "1G-blocks"
+	case unit == 1:
+		sizeLabel = "1B-blocks"
 	}
 	availLabel := "Available"
 	if human && !posix {
@@ -283,12 +335,7 @@ func runDf(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			cells = append(cells, dashIfEmpty(r.Type))
 		}
 		if inodes {
-			used := r.IUsed
-			percent := 0
-			if r.Inodes > 0 {
-				percent = int(used * 100 / r.Inodes)
-			}
-			cells = append(cells, countOrDash(r.Inodes), countOrDash(used), countOrDash(r.IFree), fmt.Sprintf("%d%%", percent))
+			cells = append(cells, countOrDash(r.Inodes), countOrDash(r.IUsed), countOrDash(r.IFree), fmt.Sprintf("%d%%", percentUp(r.IUsed, r.Inodes)))
 		} else if posix {
 			cells = append(cells, blockCells(r, format, true)...)
 		} else {
@@ -298,12 +345,22 @@ func runDf(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		table = append(table, cells)
 	}
 	printDfTable(stdout, header, table)
-	if len(missing) > 0 {
-		// A caller that asked for a path must not read an empty table as an
-		// empty disk.
-		return 1
+	return code
+}
+
+// overview is df without a path: one row for each filesystem, and none for the
+// kernel's windows (proc, sysfs), which have no size.
+func overview(rows []diskRow) []diskRow {
+	seen := map[string]bool{}
+	var out []diskRow
+	for _, r := range rows {
+		if r.Size == 0 || r.Device != "" && seen[r.Device] {
+			continue
+		}
+		seen[r.Device] = true
+		out = append(out, r)
 	}
-	return 0
+	return out
 }
 
 // blockCells is the size part of one df row. -P always reports blocks, so the
@@ -311,9 +368,9 @@ func runDf(args []string, stdin *os.File, stdout, stderr *os.File) int {
 func blockCells(r diskRow, format func(int64) string, posix bool) []string {
 	if posix {
 		return []string{
-			fmt.Sprintf("%d", r.Size/1024),
-			fmt.Sprintf("%d", r.Used/1024),
-			fmt.Sprintf("%d", r.Avail/1024),
+			fmt.Sprintf("%d", (r.Size+1023)/1024),
+			fmt.Sprintf("%d", (r.Used+1023)/1024),
+			fmt.Sprintf("%d", (r.Avail+1023)/1024),
 			fmt.Sprintf("%d%%", r.UsePercent),
 		}
 	}
@@ -383,13 +440,21 @@ func dashIfEmpty(s string) string {
 }
 
 // filterFileSystems keeps the rows that cover the given paths and reports the
-// paths no mount point covers.
-func filterFileSystems(rows []diskRow, paths []string) (out []diskRow, missing []string) {
+// paths that do not exist or that no mount point covers.
+func filterFileSystems(rows []diskRow, paths []string) (out []diskRow, failed []error) {
 	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			failed = append(failed, err)
+			continue
+		}
 		abs, err := absPath(p)
 		if err != nil {
-			missing = append(missing, p)
+			failed = append(failed, err)
 			continue
+		}
+		// The file behind a link counts, not the link.
+		if real, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = real
 		}
 		best := -1
 		for i, r := range rows {
@@ -398,7 +463,8 @@ func filterFileSystems(rows []diskRow, paths []string) (out []diskRow, missing [
 				mount += string(os.PathSeparator)
 			}
 			if strings.HasPrefix(abs+string(os.PathSeparator), mount) {
-				if best < 0 || len(r.MountedOn) > len(rows[best].MountedOn) {
+				// ">=": of two mounts on one point the later one is on top.
+				if best < 0 || len(r.MountedOn) >= len(rows[best].MountedOn) {
 					best = i
 				}
 			}
@@ -407,9 +473,9 @@ func filterFileSystems(rows []diskRow, paths []string) (out []diskRow, missing [
 			out = append(out, rows[best])
 			continue
 		}
-		missing = append(missing, p)
+		failed = append(failed, fmt.Errorf("%s: not on a mounted file system", p))
 	}
-	return out, missing
+	return out, failed
 }
 
 // runDu sums the usage of directory trees.
@@ -482,16 +548,25 @@ func runDu(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	if len(paths) == 0 {
 		paths = []string{"."}
 	}
-	format := sizeFormatter(human, unit)
+	format := blockFormatter(human, unit)
 	seen := map[fileKey]bool{}
 	var total int64
 	code := 0
+	fail := func(err error) {
+		fmt.Fprintf(stderr, "du: %v\n", err)
+		code = 1
+	}
 	for _, root := range paths {
 		info, err := os.Lstat(root)
 		if err != nil {
-			fmt.Fprintf(stderr, "du: %v\n", err)
-			code = 1
+			fail(err)
 			continue
+		}
+		if key, ok := keyOf(info); ok {
+			if seen[key] {
+				continue // counted below an earlier argument
+			}
+			seen[key] = true
 		}
 		if !info.IsDir() {
 			size := usageOfB(info, root, apparent)
@@ -503,11 +578,7 @@ func runDu(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		if !oneFS {
 			hasDev = false
 		}
-		size, err := walkUsage(stdout, root, format, summary, all, seen, 0, maxDepth, apparent, hasDev, rootDev)
-		if err != nil {
-			fmt.Fprintf(stderr, "du: %v\n", err)
-			code = 1
-		}
+		size := walkUsage(stdout, fail, root, format, summary, all, seen, 0, maxDepth, apparent, hasDev, rootDev)
 		// The path itself is always reported; -s only suppresses the children,
 		// which is how GNU du behaves.
 		fmt.Fprintf(stdout, "%s\t%s\n", format(size), root)
@@ -520,11 +591,12 @@ func runDu(args []string, stdin *os.File, stdout, stderr *os.File) int {
 }
 
 // walkUsage sums one tree depth first and prints each directory (and each file
-// with -a). Hard links are counted once, which is what GNU du does.
-func walkUsage(stdout *os.File, root string, format func(int64) string, summary, all bool, seen map[fileKey]bool, depth, maxDepth int, apparent, oneFS bool, rootDev uint64) (int64, error) {
+// with -a). Hard links are counted once, which is what GNU du does. What cannot be
+// read goes to fail: a total that is silently too small is worse than none.
+func walkUsage(stdout *os.File, fail func(error), root string, format func(int64) string, summary, all bool, seen map[fileKey]bool, depth, maxDepth int, apparent, oneFS bool, rootDev uint64) int64 {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return 0, err
+		fail(err)
 	}
 	// A directory occupies space of its own (4096 bytes on most filesystems)
 	// and GNU counts it; without this the totals are one block per directory
@@ -538,6 +610,7 @@ func walkUsage(stdout *os.File, root string, format func(int64) string, summary,
 		full := duPath(root, e.Name())
 		info, err := os.Lstat(full)
 		if err != nil {
+			fail(err)
 			continue
 		}
 		if oneFS {
@@ -545,11 +618,14 @@ func walkUsage(stdout *os.File, root string, format func(int64) string, summary,
 				continue // -x: stay on one filesystem
 			}
 		}
-		if info.IsDir() {
-			size, err := walkUsage(stdout, full, format, summary, all, seen, depth+1, maxDepth, apparent, oneFS, rootDev)
-			if err != nil {
+		if key, ok := keyOf(info); ok {
+			if seen[key] {
 				continue
 			}
+			seen[key] = true
+		}
+		if info.IsDir() {
+			size := walkUsage(stdout, fail, full, format, summary, all, seen, depth+1, maxDepth, apparent, oneFS, rootDev)
 			total += size
 			// -d N prints children up to depth N; the root itself is depth 0.
 			if !summary && (maxDepth < 0 || depth+1 <= maxDepth) {
@@ -558,18 +634,12 @@ func walkUsage(stdout *os.File, root string, format func(int64) string, summary,
 			continue
 		}
 		size := usageOfB(info, full, apparent)
-		if key, ok := keyOf(info); ok {
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-		}
 		total += size
 		if all && !summary && (maxDepth < 0 || depth+1 <= maxDepth) {
 			fmt.Fprintf(stdout, "%s\t%s\n", format(size), full)
 		}
 	}
-	return total, nil
+	return total
 }
 
 // duPath joins a child name without cleaning the path. filepath.Join turns

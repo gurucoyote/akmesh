@@ -81,16 +81,12 @@ func readFileSystems() ([]diskRow, error) {
 		if ok == 0 || total == 0 {
 			continue
 		}
-		percent := 0
-		if total > 0 {
-			percent = int((total - totalFree) * 100 / total)
-		}
 		rows = append(rows, diskRow{
 			Filesystem: letter + ":",
 			Size:       int64(total),
 			Used:       int64(total - totalFree),
 			Avail:      int64(freeToCaller),
-			UsePercent: percent,
+			UsePercent: percentUp(int64(total-totalFree), int64(total)),
 			MountedOn:  root,
 		})
 	}

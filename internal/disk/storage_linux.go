@@ -63,7 +63,6 @@ func readFileSystems() ([]diskRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
 	var rows []diskRow
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -88,22 +87,13 @@ func readFileSystems() ([]diskRow, error) {
 		if source == "" {
 			source = device
 		}
-		if seen[device] {
-			continue
-		}
 		var st syscall.Statfs_t
 		if err := syscall.Statfs(mount, &st); err != nil {
 			continue
 		}
-		seen[device] = true
 		size := int64(st.Blocks) * int64(st.Bsize)
 		avail := int64(st.Bavail) * int64(st.Bsize)
-		free := int64(st.Bfree) * int64(st.Bsize)
 		used := (int64(st.Blocks) - int64(st.Bfree)) * int64(st.Bsize)
-		percent := 0
-		if size > 0 {
-			percent = int((size - free) * 100 / size)
-		}
 		inodes := int64(st.Files)
 		ifree := int64(st.Ffree)
 		rows = append(rows, diskRow{
@@ -112,11 +102,14 @@ func readFileSystems() ([]diskRow, error) {
 			Size:       size,
 			Used:       used,
 			Avail:      avail,
-			UsePercent: percent,
+			// Of what users may fill: the blocks reserved for root count as
+			// taken, or a full disk reads 95%.
+			UsePercent: percentUp(used, used+avail),
 			Inodes:     inodes,
 			IUsed:      inodes - ifree,
 			IFree:      ifree,
 			MountedOn:  mount,
+			Device:     device,
 		})
 	}
 	return rows, nil
@@ -167,20 +160,19 @@ func devOf(info os.FileInfo) (uint64, bool) {
 
 func usageOf(info os.FileInfo, path string) int64 {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		blocks := int64(st.Blocks) * 512
-		if blocks > 0 {
-			return blocks
-		}
+		return int64(st.Blocks) * 512
 	}
 	return info.Size()
 }
 
+// keyOf identifies what du may meet twice: a file with several names, and a
+// directory below two arguments.
 func keyOf(info os.FileInfo) (fileKey, bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fileKey{}, false
 	}
-	if st.Nlink < 2 {
+	if st.Nlink < 2 && !info.IsDir() {
 		return fileKey{}, false
 	}
 	return fileKey{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, true

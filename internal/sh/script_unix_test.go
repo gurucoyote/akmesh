@@ -73,6 +73,9 @@ func TestScripts(t *testing.T) {
 		{"closing a fd gives up the lock", c(`exec 9>l; flock 9; exec 9>&-; flock -n l echo free`), "free\n", 0},
 		{"unknown fd", c(`echo x >&7 2>/dev/null; echo $?`), "1\n", 0},
 
+		{"errexit ignores a tested failure in a group", c(`set -e; if :; then false && :; fi; { false && :; }; for i in 1; do false && :; done; case a in a) ! :;; esac; echo ok; { false; }; echo no`), "ok\n", 1},
+		{"errexit counts a failed redirection of a group", c(`set -e; { :; } </no/such; echo no`), "", 1},
+		{"return without a number", c(`f() { (exit 4); return; }; f; echo $?`), "4\n", 0},
 		{"unused word is not run", c(`e=; v=1; r() { echo ran >&2; echo w; }; exec 2>&1
 echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "${v=$(r)}"; set -- a; echo "${@:-$(r)}"; echo "${e:-$(r)}"`), " 1 1 1 1 1\na\nran\nw\n", 0},
 		{"missing interpreter", c("echo '#!/no/such' >s; chmod +x s; ./s || echo $?; exec ./s"), "127\n", 127},

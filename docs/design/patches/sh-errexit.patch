@@ -1,0 +1,65 @@
+# akmesh fork of mvdan.cc/sh: two rules about exit statuses.
+#
+# set -e ignores a failure left of && or ||, and so it has to ignore the status
+# that gives an if, a loop, a case or { } around it. Upstream ended the shell at
+#   if true; then [ -x /no/such ] && cmd; fi
+# which is how update-ca-certificates of Debian ends its work.
+#
+# "return" without a number returns the status of the last command, not 0.
+#
+# Apply with scripts/apply-sh-fork.sh.
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -811,6 +811,7 @@ dispatch:
+ 		}
+ 		switch len(args) {
+ 		case 0:
++			exit.code = r.lastExit.code
+ 		case 1:
+ 			n, err := strconv.Atoi(args[0])
+ 			if err != nil {
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -584,6 +584,7 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ 	n := len(r.holds)
+ 	defer func() { r.releaseHolds(n) }()
+ 	var files []*stmtHold // excluding process substitutions, for exec
++	ran := false          // whether the command was reached, past its redirections
+ 	if len(st.Redirs) > 0 {
+ 		r.reportBgStart(0) // opening a file may block
+ 	}
+@@ -617,6 +618,7 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ 		}
+ 		r.cmd(ctx, st.Cmd)
+ 		r.execHolds = nil
++		ran = true
+ 	}
+ 	if st.Negated {
+ 		if r.exit.ok() {
+@@ -625,6 +627,9 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ 			r.exit.clear()
+ 		}
+ 	} else if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
++	} else if ran && isGroup(st.Cmd) {
++		// Its own commands have been checked one by one. What is left is a
++		// failure that does not count, as in: if true; then false && x; fi
+ 	} else if r.exit.discarding {
+ 		// Abandoning the current commands skips the ERR trap.
+ 	} else if !r.exit.ok() && !r.noErrExit {
+@@ -653,6 +658,16 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ 	}
+ }
+ 
++// isGroup reports whether cmd is a compound command whose commands run in the
++// current shell. A subshell is not one of them: its status counts with errexit.
++func isGroup(cmd syntax.Command) bool {
++	switch cmd.(type) {
++	case *syntax.Block, *syntax.IfClause, *syntax.WhileClause, *syntax.ForClause, *syntax.CaseClause:
++		return true
++	}
++	return false
++}
++
+ // exitSubshell cleans up once a subshell is done, without exiting its parent.
+ func (r *Runner) exitSubshell(ctx context.Context) {
+ 	r.trapCallback(ctx, r.callbackExit, "exit")

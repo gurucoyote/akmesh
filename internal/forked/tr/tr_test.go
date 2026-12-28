@@ -1,6 +1,7 @@
 package tr
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -167,13 +168,13 @@ func TestSqueezeAloneAndClassErrors(t *testing.T) {
 	if _, errOut, code := runTr(t, "abc", "a", "[:digit:]"); code != 1 || errOut == "" {
 		t.Fatalf("class in SET2 = %d, %q", code, errOut)
 	}
-	// [:lower:] against [:lower:] is the misalignment GNU names.
-	if _, errOut, code := runTr(t, "abc", "[:lower:]", "[:lower:]"); code != 1 || !strings.Contains(errOut, "misaligned") {
+	// A case class in SET2 needs one in SET1 at the same place.
+	if _, errOut, code := runTr(t, "abc", "abc", "[:lower:]"); code != 1 || !strings.Contains(errOut, "misaligned") {
 		t.Fatalf("misaligned = %d, %q", code, errOut)
 	}
-	// An escape that does not exist.
-	if _, errOut, code := runTr(t, "abc", `\q`, "x"); code != 1 || !strings.Contains(errOut, "unknown escape") {
-		t.Fatalf("bad escape = %d, %q", code, errOut)
+	// An escape that does not exist is the character itself.
+	if out := want(t, "aqb", `\q`, "x"); out != "axb" {
+		t.Fatalf(`tr '\q' x = %q`, out)
 	}
 	// Three operands.
 	if _, errOut, code := runTr(t, "abc", "a", "b", "c"); code != 1 || !strings.Contains(errOut, "extra operand") {
@@ -219,5 +220,52 @@ func TestBadRepeatCountIsRefused(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "invalid repeat count 'x' in [c*n] construct") {
 		t.Fatalf("stderr %q does not name the repeat count", errOut)
+	}
+}
+
+// TestSetsAsInGNU: escapes, classes, ranges and repeats inside the sets; every
+// value is the output of GNU tr 9.4.
+func TestSetsAsInGNU(t *testing.T) {
+	cases := []struct {
+		in   string
+		args []string
+		want string
+	}{
+		{"a\n\n\nb\n", []string{"-s", `\n`}, "a\nb\n"},
+		{"a  \t b", []string{"-s", "[:space:]"}, "a \t b"},
+		{"aabbcc", []string{"-s", "a-b"}, "abcc"},
+		{"foo, bar", []string{"-cs", "a-z", `\n`}, "foo\nbar"},
+		{"aabb", []string{"-ds", "a", "b"}, "b"},
+		{"abc", []string{"[:lower:]", "A-Z"}, "ABC"},
+		{"012", []string{"[:digit:]", "a-j"}, "abc"},
+		{"abc", []string{"a-c", "[x*]y"}, "xxy"},
+		{"a b", []string{" ", "-_"}, "a-b"},
+		{"a-b", []string{`a\-b`, "xyz"}, "xyz"},
+		{"a b\x01", []string{"-cd", "[:print:]"}, "a b"},
+		// bytes that are no UTF-8 count as characters outside the set
+		{"a\xff\xfeb\xc3\xbc", []string{"-cd", "a-z"}, "ab"},
+		{"a\xffb\xc3\xbc", []string{"-d", `\200-\377`}, "ab"},
+		{"\xc3\xbca", []string{"-d", `\303`}, "\xbca"},
+		{"\xffa\xc3\xbc", []string{"-cd", "ü"}, "\xc3\xbc"},
+	}
+	for _, c := range cases {
+		if out := want(t, c.in, c.args...); out != c.want {
+			t.Errorf("tr %q on %q = %q, want %q", c.args, c.in, out, c.want)
+		}
+	}
+	if _, errOut, code := runTr(t, "abc", "z-a", "x"); code != 1 || !strings.Contains(errOut, "reverse") {
+		t.Errorf("z-a = %d, %q", code, errOut)
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("no space left") }
+
+// TestWriteErrorFails: output that is lost must not end with status 0.
+func TestWriteErrorFails(t *testing.T) {
+	var errOut strings.Builder
+	if code := Run([]string{"a", "b"}, strings.NewReader("a"), fullDisk{}, &errOut); code != 1 || errOut.Len() == 0 {
+		t.Fatalf("exit %d, %q", code, errOut.String())
 	}
 }

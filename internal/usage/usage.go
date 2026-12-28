@@ -814,7 +814,7 @@ func Wanted(name string, args []string) bool {
 	if _, ok := Texts[name]; !ok {
 		return false
 	}
-	for _, a := range args {
+	for i, a := range args {
 		if a == "--help" {
 			if name == "echo" {
 				return len(args) == 1
@@ -823,6 +823,9 @@ func Wanted(name string, args []string) bool {
 		}
 		if a == "-h" && dashH[name] {
 			return true
+		}
+		if name == "narwal" && i == 0 && a != "--" {
+			continue // the subcommand: "narwal run --help" asks for ours
 		}
 		if a == "--" || runsCommand[name] && !strings.HasPrefix(a, "-") {
 			return false

@@ -14,6 +14,7 @@ func TestWantedLeavesForeignHelpAlone(t *testing.T) {
 		{"env", []string{"A=1", "ls", "--help"}, false},
 		{"setsid", []string{"ls", "--help"}, false},
 		{"narwal", []string{"exec", "box", "ls", "--help"}, false},
+		{"narwal", []string{"run", "--help"}, true},
 		{"awk", []string{"BEGIN{}", "--help"}, false},
 		{"grep", []string{"--", "--help", "file"}, false},
 		{"timeout", []string{"--help"}, true},

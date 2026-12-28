@@ -65,7 +65,7 @@ func TestImagesAreEmbedded(t *testing.T) {
 	}
 	doc := parts["word/document.xml"]
 	// 60 x 30 pixels at 9525 EMU per pixel.
-	for _, want := range []string{`cx="571500"`, `cy="285750"`, `descr="Ein rotes Rechteck"`, "<w:drawing>", `r:embed="rId3"`} {
+	for _, want := range []string{`cx="571500"`, `cy="285750"`, `descr="Ein rotes Rechteck"`, "<w:drawing>", `r:embed="rIdImg1"`} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("document lacks %q", want)
 		}

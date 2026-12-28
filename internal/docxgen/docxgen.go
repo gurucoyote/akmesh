@@ -22,6 +22,8 @@ package docxgen
 
 import (
 	"archive/zip"
+	"bufio"
+	"html"
 	"io"
 	"strconv"
 	"strings"
@@ -29,6 +31,8 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	extast "github.com/yuin/goldmark/extension/ast"
+	mdhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 )
 
@@ -60,7 +64,7 @@ func ConvertWithBase(w io.Writer, markdown []byte, baseDir string) error {
 		{"word/_rels/document.xml.rels", documentRels(b.links, b.images)},
 		{"word/document.xml", documentXML(body.String())},
 		{"word/styles.xml", stylesXML},
-		{"word/numbering.xml", numberingXML},
+		{"word/numbering.xml", numberingXML(b.numStarts)},
 	}
 	zw := zip.NewWriter(w)
 	for _, p := range parts {
@@ -101,7 +105,15 @@ type builder struct {
 	// links holds one target per hyperlink, in the order they were written;
 	// the relationship id is linkBase plus its index.
 	links []string
+	// numStarts holds level and first number of every numbered list; its numId
+	// is firstOrderedNum plus the index.
+	numStarts [][2]int
+	// orderedNum is the numId of the numbered list being written, 0 outside one.
+	orderedNum int
 }
+
+// firstOrderedNum is the numId of the first numbered list; 2 is the bullet list.
+const firstOrderedNum = 3
 
 // linkBase is the first relationship id used for hyperlinks: rId1 and rId2 are
 // the styles and the numbering part.
@@ -114,10 +126,6 @@ type imagePart struct {
 	data []byte
 	ext  string
 }
-
-// imageBase is the first relationship id used for pictures: they follow the
-// hyperlinks, so the two lists cannot collide.
-func (b *builder) imageBase() int { return linkBase + len(b.links) }
 
 // link writes a clickable hyperlink: the runs of fn, wrapped in w:hyperlink with
 // a relationship to target. An empty target, or one that points inside the
@@ -146,15 +154,15 @@ func (b *builder) block(n ast.Node) {
 	case *ast.Heading:
 		level := min(v.Level, 6)
 		b.out.WriteString("<w:p><w:pPr><w:pStyle w:val=\"Heading" + strconv.Itoa(level) + "\"/></w:pPr>")
-		b.inline(n)
+		b.inline(n, runProps{})
 		b.out.WriteString("</w:p>")
 	case *ast.Paragraph:
 		b.out.WriteString("<w:p>")
-		b.inline(n)
+		b.inline(n, runProps{})
 		b.out.WriteString("</w:p>")
 	case *ast.TextBlock:
 		b.out.WriteString("<w:p>")
-		b.inline(n)
+		b.inline(n, runProps{})
 		b.out.WriteString("</w:p>")
 	case *ast.List:
 		b.list(v)
@@ -180,11 +188,19 @@ func (b *builder) block(n ast.Node) {
 
 // list writes a list: bullet or numbered, nested by ilvl.
 func (b *builder) list(l *ast.List) {
+	level := min(b.listDepth, 8)
 	numID := 2
 	if l.IsOrdered() {
-		numID = 3
+		// Every list counts for itself: one shared numId would let the second
+		// list go on where the first one stopped. A nested list keeps the numId,
+		// or its "1.1." loses the number of the item it belongs to.
+		if b.orderedNum == 0 {
+			b.numStarts = append(b.numStarts, [2]int{level, l.Start})
+			b.orderedNum = firstOrderedNum + len(b.numStarts) - 1
+			defer func() { b.orderedNum = 0 }()
+		}
+		numID = b.orderedNum
 	}
-	level := min(b.listDepth, 8)
 	b.listDepth++
 	for item := l.FirstChild(); item != nil; item = item.NextSibling() {
 		if item.Kind() != ast.KindListItem {
@@ -192,29 +208,35 @@ func (b *builder) list(l *ast.List) {
 		}
 		// The first paragraph of an item carries the number, a nested list
 		// follows as further paragraphs with the deeper level.
+		numbered := `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="` + strconv.Itoa(level) +
+			`"/><w:numId w:val="` + strconv.Itoa(numID) + `"/></w:numPr></w:pPr>`
 		first := true
 		for c := item.FirstChild(); c != nil; c = c.NextSibling() {
-			switch c := c.(type) {
-			case *ast.List:
-				b.list(c)
-				continue
+			isText := c.Kind() == ast.KindParagraph || c.Kind() == ast.KindTextBlock
+			switch {
+			case first && isText:
+				b.out.WriteString(numbered)
+				b.inline(c, runProps{})
+				b.out.WriteString("</w:p>")
+			case first:
+				// The item opens with a code block or a list: it keeps its number.
+				b.out.WriteString(numbered + "</w:p>")
+				b.block(c)
+			case isText:
+				// A further paragraph of the item, not an item of its own.
+				b.out.WriteString(`<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:ind w:left="` +
+					strconv.Itoa(720*(level+1)) + `"/></w:pPr>`)
+				b.inline(c, runProps{})
+				b.out.WriteString("</w:p>")
+			default:
+				b.block(c)
 			}
-			if first {
-				b.out.WriteString(`<w:p><w:pPr><w:numPr><w:ilvl w:val="` + strconv.Itoa(level) +
-					`"/><w:numId w:val="` + strconv.Itoa(numID) + `"/></w:numPr><w:pStyle w:val="ListParagraph"/></w:pPr>`)
-				first = false
-			} else {
-				b.out.WriteString(`<w:p><w:pPr><w:numPr><w:ilvl w:val="` + strconv.Itoa(level) +
-					`"/><w:numId w:val="` + strconv.Itoa(numID) + `"/></w:numPr></w:pPr>`)
-			}
-			b.inline(c)
-			b.out.WriteString("</w:p>")
+			first = false
 		}
 		if first {
 			// An item without any paragraph: keep it, or the numbering of the
 			// following items shifts.
-			b.out.WriteString(`<w:p><w:pPr><w:numPr><w:ilvl w:val="` + strconv.Itoa(level) +
-				`"/><w:numId w:val="` + strconv.Itoa(numID) + `"/></w:numPr></w:pPr></w:p>`)
+			b.out.WriteString(numbered + "</w:p>")
 		}
 	}
 	b.listDepth--
@@ -260,11 +282,16 @@ func (b *builder) lines(seg *text.Segments) []string {
 	return out
 }
 
-// quote writes a blockquote as an indented paragraph, which is what Word has.
+// quote writes a blockquote as indented paragraphs, which is what Word has; a
+// list or a code block inside it is written as what it is.
 func (b *builder) quote(n ast.Node) {
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		if c.Kind() != ast.KindParagraph {
+			b.block(c)
+			continue
+		}
 		b.out.WriteString(`<w:p><w:pPr><w:pStyle w:val="Quote"/><w:ind w:left="567"/></w:pPr>`)
-		b.inline(c)
+		b.inline(c, runProps{})
 		b.out.WriteString("</w:p>")
 	}
 }
@@ -316,7 +343,7 @@ func (b *builder) table(n ast.Node) {
 			if ri == 0 {
 				b.out.WriteString(`<w:pPr><w:pStyle w:val="TableHeader"/></w:pPr>`)
 			}
-			b.inline(c)
+			b.inline(c, runProps{})
 			b.out.WriteString("</w:p></w:tc>")
 		}
 		b.out.WriteString("</w:tr>")
@@ -338,20 +365,38 @@ func countCells(row ast.Node) int {
 	return n
 }
 
-// inline writes the runs of a block: text with its bold, italic and monospace
-// properties, and the text of a link rather than the tag around it.
-func (b *builder) inline(n ast.Node) {
+// inline writes the runs of a block: text with its bold, italic and strike
+// properties, and the text of a link rather than the tag around it. p is what
+// the elements around n have switched on.
+func (b *builder) inline(n ast.Node, p runProps) {
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		switch v := c.(type) {
 		case *ast.Text:
-			b.run(string(v.Segment.Value(b.src)), runProps{})
-			if v.HardLineBreak() || v.SoftLineBreak() {
+			text := b.text(v)
+			if v.SoftLineBreak() && !v.HardLineBreak() {
+				// A wrapped source line is a space, not a new line.
+				text += " "
+			}
+			b.run(text, p)
+			if v.HardLineBreak() {
 				b.out.WriteString("<w:r><w:br/></w:r>")
 			}
 		case *ast.String:
-			b.run(string(v.Value), runProps{})
+			b.run(string(v.Value), p)
 		case *ast.Emphasis:
-			b.emphasis(v)
+			// Level 1 is italic, level 2 is bold; writing both for a strong run
+			// is how **fett** turned into ***fett*** on the way back out.
+			q := p
+			if v.Level >= 2 {
+				q.bold = true
+			} else {
+				q.italic = true
+			}
+			b.inline(v, q)
+		case *extast.Strikethrough:
+			q := p
+			q.strike = true
+			b.inline(v, q)
 		case *ast.CodeSpan:
 			b.spanCode(v)
 		case *ast.RawHTML:
@@ -359,55 +404,55 @@ func (b *builder) inline(n ast.Node) {
 		case *ast.AutoLink:
 			// An autolink shows its own address and points at it.
 			target := string(v.URL(b.src))
-			b.link(target, func() { b.run(string(v.Label(b.src)), runProps{}) })
+			b.link(target, func() { b.run(string(v.Label(b.src)), p) })
 		case *ast.Link:
 			// The address goes into the relationship, the text stays visible:
 			// this is what makes the link clickable in Word.
 			target := string(v.Destination)
-			b.link(target, func() { b.inline(c) })
+			b.link(target, func() { b.inline(c, p) })
 		case *ast.Image:
 			// The picture when it can be embedded, its description otherwise:
 			// a document without the image is still readable, one with a
 			// broken reference is not.
-			if !b.picture(string(v.Destination), altText(v, b.src)) {
-				b.run("["+altText(v, b.src)+"]", runProps{})
+			if !b.picture(string(v.Destination), b.altText(v)) {
+				b.run("["+b.altText(v)+"]", p)
 			}
 
 		default:
-			b.inline(c)
+			b.inline(c, p)
 		}
 	}
+}
+
+// text is the text of a node as a reader sees it. goldmark keeps the source
+// ("\\*", "&amp;") and leaves resolving it to the renderer, so its own writer does
+// it here; the HTML escaping that writer adds is taken off again.
+func (b *builder) text(t *ast.Text) string {
+	raw := t.Segment.Value(b.src)
+	if t.IsRaw() {
+		return string(raw)
+	}
+	var out strings.Builder
+	w := bufio.NewWriter(&out)
+	mdhtml.DefaultWriter.Write(w, raw)
+	w.Flush()
+	return html.UnescapeString(out.String())
 }
 
 // altText is the description of an image, which goldmark keeps as child text.
-func altText(img *ast.Image, src []byte) string {
+func (b *builder) altText(img ast.Node) string {
 	var out strings.Builder
 	for c := img.FirstChild(); c != nil; c = c.NextSibling() {
 		if t, ok := c.(*ast.Text); ok {
-			out.Write(t.Segment.Value(src))
+			out.WriteString(b.text(t))
+			if t.SoftLineBreak() {
+				out.WriteString(" ")
+			}
+			continue
 		}
+		out.WriteString(b.altText(c))
 	}
 	return out.String()
-}
-
-// emphasis writes bold and italic the way Word keeps them: a run property, not
-// a character.
-func (b *builder) emphasis(e *ast.Emphasis) {
-	// Level 1 is italic, level 2 is bold; writing both for a strong run is how
-	// **fett** turned into ***fett*** on the way back out.
-	bold := e.Level >= 2
-	for c := e.FirstChild(); c != nil; c = c.NextSibling() {
-		switch v := c.(type) {
-		case *ast.Text:
-			b.run(string(v.Segment.Value(b.src)), runProps{bold: bold, italic: !bold})
-		case *ast.CodeSpan:
-			b.spanCode(v)
-		case *ast.Emphasis:
-			b.emphasis(v)
-		default:
-			b.inline(c)
-		}
-	}
 }
 
 // spanCode writes inline code in the Code style.
@@ -464,6 +509,11 @@ func (b *builder) run(s string, p runProps) {
 func escape(s string) string {
 	var out strings.Builder
 	for _, r := range s {
+		// XML 1.0 has no way to write these at all, not even as a reference: one
+		// escape sequence from a pasted log and Word refuses the file.
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+			continue
+		}
 		switch r {
 		case '&':
 			out.WriteString("&amp;")
@@ -542,7 +592,7 @@ func documentRels(links []string, images []imagePart) string {
 			escape(target) + `" TargetMode="External"/>`)
 	}
 	for i, img := range images {
-		b.WriteString(`<Relationship Id="rId` + strconv.Itoa(linkBase+len(links)+i) +
+		b.WriteString(`<Relationship Id="rIdImg` + strconv.Itoa(i+1) +
 			`" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="` +
 			img.name + `"/>`)
 	}
@@ -578,9 +628,25 @@ const headingStyles = `<w:style w:type="paragraph" w:styleId="Heading1"><w:name 
 	`<w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:rPr><w:b/><w:i/><w:sz w:val="22"/></w:rPr></w:style>`
 
 // numberingXML defines the two lists: numId 2 is the bullet list, numId 3 the
-// numbered one. Every abstractNum has to come before the first w:num, or Word
-// reports the numbering part as damaged.
-var numberingXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+// first numbered one. Every abstractNum has to come before the first w:num, or
+// Word reports the numbering part as damaged.
+func numberingXML(starts [][2]int) string {
+	var nums strings.Builder
+	for i, start := range starts {
+		nums.WriteString(`<w:num w:numId="` + strconv.Itoa(firstOrderedNum+i) + `"><w:abstractNumId w:val="1"/>`)
+		for l := range 9 {
+			n := 1
+			if l == start[0] {
+				n = start[1]
+			}
+			nums.WriteString(`<w:lvlOverride w:ilvl="` + strconv.Itoa(l) + `"><w:startOverride w:val="` + strconv.Itoa(n) + `"/></w:lvlOverride>`)
+		}
+		nums.WriteString(`</w:num>`)
+	}
+	return numberingHead + nums.String() + `</w:numbering>`
+}
+
+var numberingHead = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
 	`<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
 	`<w:abstractNum w:abstractNumId="0">` +
 	bulletLevels +
@@ -588,9 +654,7 @@ var numberingXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
 	`<w:abstractNum w:abstractNumId="1">` +
 	decimalLevels +
 	`</w:abstractNum>` +
-	`<w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>` +
-	`<w:num w:numId="3"><w:abstractNumId w:val="1"/></w:num>` +
-	`</w:numbering>`
+	`<w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>`
 
 // bulletLevels is nine levels of bullets. The bullet character comes from the
 // Symbol font as U+F0B7, which is what Word itself writes.

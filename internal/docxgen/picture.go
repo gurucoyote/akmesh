@@ -36,7 +36,9 @@ func (b *builder) picture(raw, alt string) bool {
 	}
 	name := "media/bild" + strconv.Itoa(len(b.images)+1) + "." + img.Format
 	b.images = append(b.images, imagePart{name: name, data: img.Data, ext: img.Format})
-	id := "rId" + strconv.Itoa(b.imageBase()+len(b.images)-1)
+	// A name of its own: links and pictures alternate in a document, so a number
+	// counted from the links written so far would soon belong to a link.
+	id := "rIdImg" + strconv.Itoa(len(b.images))
 
 	wEmu := int64(img.Width) * emuPerPx
 	hEmu := int64(img.Height) * emuPerPx

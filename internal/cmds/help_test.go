@@ -162,10 +162,10 @@ func TestDashHIsHelpOnlyWhereTheOriginalSaysSo(t *testing.T) {
 		t.Errorf("touch -h: exit %d, stderr %q; want the missing-operand error", code, stderr)
 	}
 
-	// basename and echo print the word itself, which is what GNU does with -h.
-	stdout, _, _ = runThroughDispatcher(t, "basename", "-h")
-	if stdout != "-h\n" {
-		t.Errorf("basename -h: stdout %q, want %q", stdout, "-h\n")
+	// basename has no -h either, in GNU it is an invalid option.
+	_, stderr, code = runThroughDispatcher(t, "basename", "-h")
+	if code == 0 || !strings.Contains(stderr, `"-h"`) {
+		t.Errorf("basename -h: exit %d, stderr %q; want an unknown option", code, stderr)
 	}
 }
 

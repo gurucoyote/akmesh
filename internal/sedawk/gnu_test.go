@@ -144,3 +144,19 @@ func TestSedWriteFileStartsEmpty(t *testing.T) {
 	}
 	wantFile(t, f[0], "a\nb\n")
 }
+
+// TestAwkFailuresAndOptions: a run time error ended with status 0, -v kept its
+// escapes, and "--" was refused.
+func TestAwkFailuresAndOptions(t *testing.T) {
+	for _, args := range [][]string{
+		{"{print}", filepath.Join(t.TempDir(), "missing")},
+		{"BEGIN{print 1/0}"},
+	} {
+		if _, errText, code := runHere(t, "awk", args, ""); code != 2 || errText == "" {
+			t.Errorf("awk %q: exit %d, %q; want 2 and a message", args, code, errText)
+		}
+	}
+	if out, _, code := runHere(t, "awk", []string{"-v", `x=a\tb`, "--", "BEGIN{print x; exit 3}"}, ""); code != 3 || out != "a\tb\n" {
+		t.Errorf("-v and --: exit %d, %q", code, out)
+	}
+}

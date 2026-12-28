@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/benhoyt/goawk/interp"
+	"github.com/benhoyt/goawk/lexer"
 	"github.com/benhoyt/goawk/parser"
 	"github.com/rwtodd/Go.Sed/sed"
 )
@@ -317,6 +318,10 @@ func runAwk(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" && len(positional) == 0 {
+			positional = args[i+1:]
+			break
+		}
 		attached := ""
 		if len(a) > 2 && (a[:2] == "-F" || a[:2] == "-v" || a[:2] == "-f") {
 			a, attached = a[:2], a[2:]
@@ -345,6 +350,9 @@ func runAwk(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			if !ok {
 				fmt.Fprintf(stderr, "awk: -v wants name=value, got %q\n", attached)
 				return 2
+			}
+			if s, err := lexer.Unescape(value); err == nil { // POSIX: -v reads \t and the like
+				value = s
 			}
 			vars = append(vars, name, value)
 		case "-f":
@@ -398,6 +406,7 @@ func runAwk(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	status, err := interp.ExecProgram(prog, cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "awk: %v\n", err)
+		return 2 // the library leaves status at 0
 	}
 	return status
 }

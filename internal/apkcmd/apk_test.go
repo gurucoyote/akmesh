@@ -97,6 +97,7 @@ func writeRepo(t *testing.T, dir string, specs []pkgSpec) {
 // newRoot prepares an empty target tree.
 func newRoot(t *testing.T) string {
 	t.Helper()
+	t.Setenv("AKMESH_APK_ARCH", "x86_64") // what writeRepo writes, on any host
 	root := t.TempDir()
 	for _, d := range []string{"etc/apk", "lib/apk/db"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {

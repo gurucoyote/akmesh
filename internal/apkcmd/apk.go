@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -148,6 +149,8 @@ func arch() string {
 	switch {
 	case os.Getenv("AKMESH_APK_ARCH") != "":
 		return os.Getenv("AKMESH_APK_ARCH")
+	case runtime.GOARCH == "arm64":
+		return "aarch64"
 	default:
 		return "x86_64"
 	}

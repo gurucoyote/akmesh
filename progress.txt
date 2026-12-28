@@ -473,3 +473,5 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
             sshd (Anmeldung mit den Rechten des Servers), scp, Paketsignaturen,
             Policy, Datenverlust bei sed -i, split, md2pdf. Die Shell als /bin/sh
             installiert 19 Debian-Pakete mit derselben Ausgabe wie dash.
+2026-12-28  Windows-Batterie: tracedeps-Test erwartet jetzt die Meldung mit
+            linux/amd64 und linux/arm64, 424 Pruefungen 0 Fehler.

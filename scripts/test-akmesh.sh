@@ -936,7 +936,7 @@ case "$BIN" in
 esac
 case "$BIN" in
 *.exe)
-  check tracedeps-says-no-windows "ja" "$(run tracedeps ls 2>&1 | grep -q 'linux/amd64 only' && echo ja)"
+  check tracedeps-says-no-windows "ja" "$(run tracedeps ls 2>&1 | grep -q 'linux/amd64 and linux/arm64 only' && echo ja)"
   ;;
 esac
 

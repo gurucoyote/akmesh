@@ -67,11 +67,19 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 // files0From reads a NUL-separated list of names, as "find -print0" writes it.
-func files0From(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
+func files0From(path string, stdin io.Reader) ([]string, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -125,22 +133,32 @@ func (c *cmd) run() error {
 	}
 
 	if len(c.args) == 0 {
-		res := c.count(c.stdin, "")
+		res, err := c.count(c.stdin)
 		c.report([]row{{res, ""}})
-		return nil
+		return err
 	}
 
 	var errs error
 	var rows []row
 
 	for _, v := range c.args {
-		f, err := os.Open(v)
-		if err != nil {
-			errs = errors.Join(errs, err)
-			continue
+		in := c.stdin
+		var f *os.File
+		if v != "-" {
+			var err error
+			if f, err = os.Open(v); err != nil {
+				errs = errors.Join(errs, err)
+				continue
+			}
+			in = f
 		}
-		res := c.count(f, v)
-		f.Close()
+		res, err := c.count(in)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("%s: %w", v, err))
+		}
+		if f != nil {
+			f.Close()
+		}
 		totals.lines += res.lines
 		totals.words += res.words
 		totals.runes += res.runes
@@ -185,7 +203,10 @@ func invalidCount(p []byte) (n int64) {
 	return
 }
 
-func (c *cmd) count(in io.Reader, fname string) cnt {
+func (c *cmd) count(in io.Reader) (cnt, error) {
+	if !c.words && !c.runes && !c.broken && !c.maxLine {
+		return countBytes(in)
+	}
 	b := bufio.NewReaderSize(in, 8192)
 	counted := false
 	count := cnt{}
@@ -195,8 +216,7 @@ func (c *cmd) count(in io.Reader, fname string) cnt {
 			if err == io.EOF {
 				counted = true
 			} else {
-				fmt.Fprintf(c.stderr, "wc: %s: %v\n", fname, err)
-				return cnt{} // no partial counts; should perhaps quit altogether?
+				return count, err
 			}
 		}
 		if !counted {
@@ -210,14 +230,31 @@ func (c *cmd) count(in io.Reader, fname string) cnt {
 		count.chars += int64(len(line))
 		count.badRunes += invalidCount(line)
 	}
-	return count
+	return count, nil
+}
+
+// countBytes counts lines and bytes only. It needs no whole line in memory, and
+// a binary file may be one single line.
+func countBytes(in io.Reader) (count cnt, err error) {
+	buf := make([]byte, 64*1024)
+	for {
+		n, err := in.Read(buf)
+		count.chars += int64(n)
+		count.lines += int64(bytes.Count(buf[:n], []byte{'\n'}))
+		if err == io.EOF {
+			return count, nil
+		}
+		if err != nil {
+			return count, err
+		}
+	}
 }
 
 // report prints the collected rows. GNU pads every number column to one width,
 // and that width is taken from the largest of all counters across all files and
 // the total row, not only from the counters this call prints: measured
 // 23.11.2026, "wc -l a.txt z5k.txt" pads the line column to 4 because z5k.txt
-// has 5000 bytes (acmesh-154). A single input shows no padding.
+// has 5000 bytes (acmesh-154). A single number shows no padding.
 func (c *cmd) report(rows []row) {
 	cols := []struct {
 		on  bool
@@ -230,8 +267,17 @@ func (c *cmd) report(rows []row) {
 		{c.chars, func(n cnt) int64 { return n.chars }},
 		{c.maxLine, func(n cnt) int64 { return n.maxLine }},
 	}
+	on := 0
+	for _, col := range cols {
+		if col.on {
+			on++
+		}
+	}
 	wide := 1
 	for _, r := range rows {
+		if len(rows) == 1 && on == 1 {
+			break // one bare number, for [ "$(wc -l < f)" = 3 ]
+		}
 		for _, v := range []int64{r.c.lines, r.c.words, r.c.runes, r.c.badRunes, r.c.chars, r.c.maxLine} {
 			if w := len(strconv.FormatInt(v, 10)); w > wide {
 				wide = w
@@ -333,16 +379,25 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if files0 != "" {
-		names, err := files0From(files0)
+		if len(rest) > 0 {
+			fmt.Fprintf(stderr, "wc: extra operand '%s'\nfile operands cannot be combined with --files0-from\n", rest[0])
+			return 1
+		}
+		names, err := files0From(files0, stdin)
 		if err != nil {
 			fmt.Fprintf(stderr, "wc: %v\n", err)
 			return 1
 		}
-		rest = append(rest, names...)
+		if len(names) == 0 {
+			return 0 // no names is not the same as no operand, which reads stdin
+		}
+		rest = names
 	}
-	if err := command(stdin, stdout, stderr, p, rest).run(); err != nil {
+	out := bufio.NewWriter(stdout)
+	code := 0
+	if err := command(stdin, out, stderr, p, rest).run(); err != nil {
 		fmt.Fprintf(stderr, "wc: %v\n", err)
-		return 1
+		code = 1
 	}
-	return 0
+	return textout.Finish(out, "wc", stderr, code, 1)
 }

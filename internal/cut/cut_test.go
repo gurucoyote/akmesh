@@ -202,3 +202,49 @@ func TestFileArgumentAndBadList(t *testing.T) {
 		t.Fatalf("cut -f x = %d, %q, want a refusal", code, errOut)
 	}
 }
+
+// TestMatchesGNU: the values are the output of GNU cut 9.4.
+func TestMatchesGNU(t *testing.T) {
+	cases := []struct {
+		args     []string
+		in, want string
+	}{
+		// the output delimiter stands between ranges, not between characters
+		{[]string{"-c1-2,4", "--output-delimiter=:"}, "abcde\n", "ab:d\n"},
+		{[]string{"-c1-2,3-4", "--output-delimiter=:"}, "abcde\n", "ab:cd\n"},
+		{[]string{"-b1,3", "--output-delimiter=:"}, "abcde\n", "a:c\n"},
+		{[]string{"-b2-3", "--complement", "--output-delimiter=:"}, "abcde\n", "a:de\n"},
+		{[]string{"-c1-3"}, "a\xffbc\n", "a\xffb\n"},
+		{[]string{"-d,", "-f2"}, "a,b\r\nc,d\r\n", "b\r\nd\r\n"},
+	}
+	for _, c := range cases {
+		if out, errOut, code := runCut(t, c.args, c.in); code != 0 || out != c.want {
+			t.Errorf("cut %q on %q = %d, %q, %s; want %q", c.args, c.in, code, out, errOut, c.want)
+		}
+	}
+	if out, _, code := runCut(t, []string{"-c1", filepath.Join(t.TempDir(), "missing"), "-"}, "ab\n"); code != 1 || out != "a\n" {
+		t.Errorf("missing file: %d, %q; the other file has to come out", code, out)
+	}
+	if _, _, code := runCut(t, []string{"-f1", "-f2"}, "a\n"); code != 1 {
+		t.Errorf("two lists: exit %d", code)
+	}
+}
+
+// TestWriteErrorFails: output that is lost must not end with status 0.
+func TestWriteErrorFails(t *testing.T) {
+	readOnly, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readOnly.Close()
+	in, err := os.CreateTemp(t.TempDir(), "in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	in.WriteString("a\n")
+	in.Seek(0, 0)
+	if code := Run([]string{"-c1"}, in, readOnly, readOnly); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+}

@@ -5,12 +5,14 @@ package cut
 import (
 	"bufio"
 	"fmt"
-	"github.com/gurucoyote/akmesh/internal/shared"
+	"github.com/gurucoyote/akmesh/internal/textout"
 	akusage "github.com/gurucoyote/akmesh/internal/usage"
+	"io"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // badUsage prints the message in GNU's shape and returns its exit status. cut
@@ -36,7 +38,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	onlyDelimited := false
 	bytesMode := false
 	complement := false
-	outDelim := ""
+	outDelim, outSet := "", false
 	var files []string
 	getValue := func(i *int, attached string) (string, bool) {
 		if attached != "" {
@@ -60,6 +62,9 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			a, attached = "-c", strings.TrimPrefix(a, "--characters=")
 		case strings.HasPrefix(a, "--bytes="):
 			a, attached = "-b", strings.TrimPrefix(a, "--bytes=")
+		case a == "--output-delimiter=":
+			outDelim, outSet = "\x00", true // as in GNU cut
+			continue
 		case strings.HasPrefix(a, "--output-delimiter="):
 			a, attached = "-o", strings.TrimPrefix(a, "--output-delimiter=")
 		case strings.HasPrefix(a, "--delimiter"):
@@ -75,7 +80,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		case "-d":
 			v, ok := getValue(&i, attached)
 			if !ok {
-				return 2
+				return badUsage(stderr, "option requires an argument -- '"+a[1:]+"'")
 			}
 			delim = v
 			if len([]rune(delim)) != 1 {
@@ -84,13 +89,16 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		case "-f":
 			v, ok := getValue(&i, attached)
 			if !ok {
-				return 2
+				return badUsage(stderr, "option requires an argument -- '"+a[1:]+"'")
+			}
+			if fields != "" {
+				return badUsage(stderr, "only one list may be specified")
 			}
 			fields = v
 		case "-c", "-b":
 			v, ok := getValue(&i, attached)
 			if !ok {
-				return 2
+				return badUsage(stderr, "option requires an argument -- '"+a[1:]+"'")
 			}
 			if chars != "" {
 				// GNU refuses two kinds of list instead of letting the last win.
@@ -101,9 +109,9 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		case "-o":
 			v, ok := getValue(&i, attached)
 			if !ok {
-				return 2
+				return badUsage(stderr, "option requires an argument -- '"+a[1:]+"'")
 			}
-			outDelim = v
+			outDelim, outSet = v, true
 		case "--complement":
 			complement = true
 		case "-s", "--only-delimited":
@@ -133,84 +141,109 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		delim = "\t"
 	}
 
-	readers, code := shared.OpenInputs(files, stdin, stderr, "cut")
-	if code != 0 {
-		return code
+	join := delim
+	if outSet {
+		join = outDelim
 	}
-	defer shared.CloseInputs(readers)
+	// selected reports whether unit n (counted from 1) is printed, and whether
+	// a new range starts there; -c and -b put the output delimiter between
+	// ranges, not between characters.
+	selected := func(n int) (in, starts bool) {
+		for _, sp := range ranges {
+			if n >= sp.from && n <= sp.to {
+				in, starts = true, n == sp.from
+				break
+			}
+		}
+		if complement {
+			return !in, !in && (n == 1 || inSpans(ranges, n-1))
+		}
+		return in, starts
+	}
 	w := bufio.NewWriter(stdout)
-	defer w.Flush()
-	for _, r := range readers {
-		lines, err := shared.ReadAllLines(r)
-		if err != nil {
-			fmt.Fprintf(stderr, "cut: %v\n", err)
-			return 1
-		}
-		join := delim
-		if outDelim != "" {
-			join = outDelim
-		}
-		for _, line := range lines {
-			if fields != "" {
-				parts := strings.Split(line, delim)
-				if len(parts) == 1 {
-					if onlyDelimited {
-						continue
-					}
-					// A line without the delimiter is printed whole, as GNU
-					// does, instead of leaving an empty line behind.
-					fmt.Fprintln(w, line)
+	cutLine := func(line string) {
+		if fields != "" {
+			parts := strings.Split(line, delim)
+			if len(parts) == 1 {
+				// A line without the delimiter is printed whole, as GNU
+				// does, instead of leaving an empty line behind.
+				if !onlyDelimited {
+					w.WriteString(line)
+					w.WriteByte('\n')
+				}
+				return
+			}
+			first := true
+			for n, part := range parts {
+				if inSpans(ranges, n+1) == complement {
 					continue
 				}
-				var out []string
-				if complement {
-					for n := 1; n <= len(parts); n++ {
-						if !inSpans(ranges, n) {
-							out = append(out, parts[n-1])
-						}
-					}
-				} else {
-					for _, sp := range ranges {
-						for n := sp.from; n <= sp.to; n++ {
-							if n >= 1 && n <= len(parts) {
-								out = append(out, parts[n-1])
-							}
-						}
-					}
+				if !first {
+					w.WriteString(join)
 				}
-				fmt.Fprintln(w, strings.Join(out, join))
+				first = false
+				w.WriteString(part)
+			}
+			w.WriteByte('\n')
+			return
+		}
+		// -c counts characters, -b counts bytes. Pieces of the line keep the
+		// bytes as they are, also those that are no valid UTF-8.
+		first := true
+		for n := 1; line != ""; n++ {
+			size := 1
+			if !bytesMode {
+				_, size = utf8.DecodeRuneInString(line)
+			}
+			if in, starts := selected(n); in {
+				if starts && !first {
+					w.WriteString(outDelim)
+				}
+				first = false
+				w.WriteString(line[:size])
+			}
+			line = line[size:]
+		}
+		w.WriteByte('\n')
+	}
+
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	code := 0
+	for _, name := range files {
+		in := stdin
+		if name != "-" {
+			f, err := os.Open(name)
+			if err != nil {
+				fmt.Fprintf(stderr, "cut: %v\n", err)
+				code = 1
 				continue
 			}
-			// -c counts characters, -b counts bytes. A byte slice keeps the
-			// bytes as they are: turning them into one-rune strings and back
-			// would re-encode each of them as UTF-8 (two bytes became four).
-			if bytesMode {
-				b := []byte(line)
-				out := make([]byte, 0, len(b))
-				for n := 1; n <= len(b); n++ {
-					if inSpans(ranges, n) != complement {
-						out = append(out, b[n-1])
-					}
+			in = f
+		}
+		r := bufio.NewReaderSize(in, 64*1024)
+		for {
+			line, err := r.ReadString('\n')
+			if line != "" {
+				cutLine(strings.TrimSuffix(line, "\n"))
+			}
+			if err != nil {
+				if err != io.EOF {
+					fmt.Fprintf(stderr, "cut: %v\n", err)
+					code = 1
 				}
-				w.Write(out)
-				w.WriteByte('\n')
-				continue
+				break
 			}
-			runes := []rune(line)
-			var chunks []string
-			for n := 1; n <= len(runes); n++ {
-				if inSpans(ranges, n) != complement {
-					chunks = append(chunks, string(runes[n-1]))
-				}
+			if _, err := w.Write(nil); err != nil {
+				break // Finish reports it
 			}
-			if complement || len(ranges) > 1 {
-				fmt.Fprintln(w, strings.Join(chunks, outDelim))
-				continue
-			}
-			fmt.Fprintln(w, strings.Join(chunks, ""))
+		}
+		if in != stdin {
+			in.Close()
 		}
 	}
-	return 0
+	return textout.Finish(w, "cut", stderr, code, 1)
 }
 
 type span struct {
@@ -271,7 +304,7 @@ func parseList(list string) ([]span, error) {
 	merged := []span{spans[0]}
 	for _, sp := range spans[1:] {
 		last := &merged[len(merged)-1]
-		if sp.from <= last.to+1 {
+		if sp.from <= last.to {
 			if sp.to > last.to {
 				last.to = sp.to
 			}

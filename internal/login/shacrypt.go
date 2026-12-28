@@ -20,6 +20,11 @@ const cryptAlphabet = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrs
 // shaCrypt computes the hash for password using the setting (for example
 // "$6$saltstring" or "$6$rounds=10000$salt$").
 func shaCrypt(password, setting string) (string, error) {
+	// The scheme hashes the password length-of-password times: 100 KB took 10 GB
+	// of memory. 512 is the limit of libxcrypt.
+	if len(password) > 512 {
+		return "", errors.New("password is longer than 512 bytes")
+	}
 	is512 := strings.HasPrefix(setting, "$6$")
 	if !is512 && !strings.HasPrefix(setting, "$5$") {
 		return "", errors.New("not a SHA-crypt setting")

@@ -25,7 +25,7 @@ func fakeSystem(t *testing.T, passwd string) (ids *[]int, exec *[][]string, env 
 	gotExec := [][]string{}
 	gotEnv := []string{}
 	passwdFile = file
-	setIDs = func(u, g int) error { *idArgs = []int{u, g}; return nil }
+	setIDs = func(a Account) error { *idArgs = []int{a.UID, a.GID}; return nil }
 	execShell = func(path string, argv, e []string) error {
 		_ = path
 		gotExec = append(gotExec, argv)

@@ -14,9 +14,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/gurucoyote/akmesh/internal/userdb"
 )
 
 // The paths and the two system calls are variables so that a test can point
@@ -26,7 +29,10 @@ import (
 var (
 	passwdFile = "/etc/passwd"
 	setIDs     = setIDsReal
-	execShell  = syscall.Exec
+	// getuid is who called: in a set-uid binary the effective id is root for
+	// everybody, so what root may do without a password goes by the real one.
+	getuid    = os.Getuid
+	execShell = syscall.Exec
 )
 
 // Account is one line of /etc/passwd, the five fields a login needs.
@@ -67,6 +73,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	if name == "" {
 		fmt.Fprintln(stderr, "login: name the user: login [-f] USER")
+		return 1
+	}
+	if force && getuid() != 0 && os.Geteuid() == 0 {
+		fmt.Fprintln(stderr, "login: only root may use -f")
 		return 1
 	}
 	acct, lookupErr := lookup(name)
@@ -131,7 +141,7 @@ func lookup(name string) (Account, error) {
 
 // start switches to the account and hands the process to its shell.
 func start(a Account, stdout, stderr io.Writer) error {
-	if err := setIDs(a.UID, a.GID); err != nil {
+	if err := setIDs(a); err != nil {
 		return err
 	}
 	home := a.Home
@@ -206,20 +216,34 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "/etc/profile and ~/.profile are read.")
 }
 
-// setIDsReal drops root: group first, then supplementary groups (dropped), then
-// the user. The order matters; a gid set after the uid cannot succeed.
-func setIDsReal(uid, gid int) error {
+// setIDsReal drops root: the caller's supplementary groups are replaced by the
+// account's, then the group, then the user. The order matters; a gid set after
+// the uid cannot succeed.
+func setIDsReal(a Account) error {
 	if os.Geteuid() != 0 {
-		if os.Geteuid() == uid && os.Getegid() == gid {
+		if os.Geteuid() == a.UID && os.Getegid() == a.GID {
 			return nil
 		}
-		return fmt.Errorf("must be root to change to uid %d", uid)
+		return fmt.Errorf("must be root to change to uid %d", a.UID)
 	}
-	if err := syscall.Setgroups([]int{gid}); err != nil {
+	if err := syscall.Setgroups(groupsOf(a)); err != nil {
 		return err
 	}
-	if err := syscall.Setgid(gid); err != nil {
+	if err := syscall.Setgid(a.GID); err != nil {
 		return err
 	}
-	return syscall.Setuid(uid)
+	return syscall.Setuid(a.UID)
+}
+
+// groupsOf is initgroups(3): the primary group and every group that lists the
+// account. A broken line in /etc/group costs the groups after it, not the login.
+func groupsOf(a Account) []int {
+	gids := []int{a.GID}
+	groups, _ := userdb.Groups()
+	for _, g := range groups {
+		if g.GID != a.GID && slices.Contains(g.Members, a.Name) {
+			gids = append(gids, g.GID)
+		}
+	}
+	return gids
 }

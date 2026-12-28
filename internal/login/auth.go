@@ -73,11 +73,19 @@ func readPassword(stdin io.Reader) (string, error) {
 		}
 		return string(b), nil
 	}
-	line, err := bufio.NewReader(stdin).ReadString('\n')
-	if err != nil && line == "" {
-		return "", err
+	// Byte by byte: what follows the line belongs to the next reader - the new
+	// password in passwd, the session in login and su. A buffered reader took it.
+	var line []byte
+	for buf := make([]byte, 1); ; {
+		n, err := stdin.Read(buf)
+		if n > 0 && buf[0] == '\n' || err != nil && len(line) > 0 {
+			return strings.TrimRight(string(line), "\r"), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		line = append(line, buf[:n]...)
 	}
-	return strings.TrimRight(line, "\r\n"), nil
 }
 
 // openShadow opens the shadow database. Kept here so that the path stays one

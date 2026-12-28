@@ -9,9 +9,11 @@ import (
 
 	"golang.org/x/term"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/gurucoyote/akmesh/internal/userdb"
 )
 
 // RunPasswd sets a password: it reads the new one twice, hashes it with SHA-512
@@ -37,7 +39,7 @@ func RunPasswd(cmd string, args []string, stdin io.Reader, stdout, stderr io.Wri
 	if len(rest) == 1 {
 		name = rest[0]
 	} else {
-		n, err := lookupUID(os.Geteuid())
+		n, err := lookupUID(getuid())
 		if err != nil {
 			fmt.Fprintf(stderr, "passwd: %v\n", err)
 			return 1
@@ -49,13 +51,13 @@ func RunPasswd(cmd string, args []string, stdin io.Reader, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "passwd: %v\n", err)
 		return 1
 	}
-	if acct.UID != os.Geteuid() && os.Geteuid() != 0 {
+	if acct.UID != getuid() && getuid() != 0 {
 		fmt.Fprintln(stderr, "passwd: only root can change another user's password")
 		return 1
 	}
 	// The current password is asked for when a user changes their own; root is
 	// not asked, which is what every passwd does.
-	if acct.UID == os.Geteuid() && os.Geteuid() != 0 {
+	if acct.UID == getuid() && getuid() != 0 {
 		if err := authenticate(acct.Name, stdin, stderr); err != nil {
 			fmt.Fprintln(stderr, "passwd: Authentication failure")
 			return 1
@@ -92,11 +94,15 @@ func RunPasswd(cmd string, args []string, stdin io.Reader, stdout, stderr io.Wri
 	return 0
 }
 
-// writeShadowHash replaces the second field of one shadow line and leaves every
-// other byte alone. The new file is written next to the old one and renamed, so
-// an interrupted write cannot leave a half shadow file behind - that would lock
-// every account out.
+// writeShadowHash replaces the hash of one shadow line and the day it was
+// changed - an account whose password had aged out would stay expired otherwise -
+// and leaves every other byte alone.
 func writeShadowHash(name, hash string) error {
+	unlock, err := userdb.Lock(shadowFile)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	data, err := os.ReadFile(shadowFile)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %v", shadowFile, err)
@@ -112,6 +118,9 @@ func writeShadowHash(name, hash string) error {
 			continue
 		}
 		f[1] = hash
+		if len(f) > 2 {
+			f[2] = strconv.FormatInt(userdb.DaysSinceEpoch(time.Now()), 10)
+		}
 		lines[i] = strings.Join(f, ":")
 		found = true
 		break
@@ -119,25 +128,7 @@ func writeShadowHash(name, hash string) error {
 	if !found {
 		return fmt.Errorf("no shadow entry for %q", name)
 	}
-	dir := filepath.Dir(shadowFile)
-	tmp, err := os.CreateTemp(dir, ".shadow-")
-	if err != nil {
-		return fmt.Errorf("cannot write in %s: %v", dir, err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op after the rename succeeded
-	if _, err := tmp.WriteString(strings.Join(lines, "\n")); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, shadowFile)
+	return userdb.Replace(shadowFile, []byte(strings.Join(lines, "\n")))
 }
 
 // lookupUID finds the account name for a numeric uid, for the case where passwd

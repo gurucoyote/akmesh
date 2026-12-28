@@ -50,7 +50,7 @@ func readShadow(name string) (shadowEntry, error) {
 			e.State = "no-password"
 		case strings.HasPrefix(e.Hash, "!") || strings.HasPrefix(e.Hash, "*"):
 			e.State = "locked"
-		case e.Expires >= 0 && int(time.Now().Unix()/86400) > e.Expires:
+		case e.Expires >= 0 && int(time.Now().Unix()/86400) >= e.Expires:
 			e.State = "expired"
 		default:
 			e.State = "ok"

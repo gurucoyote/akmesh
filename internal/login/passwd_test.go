@@ -6,9 +6,19 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+// asUID makes the package believe that uid called it.
+func asUID(t *testing.T, uid int) {
+	t.Helper()
+	old := getuid
+	getuid = func() int { return uid }
+	t.Cleanup(func() { getuid = old })
+}
 
 // TestAskTwiceReadsBothLines: both answers have to survive on one pipe, which is
 // how an agent feeds passwd. Two readers swallowed the second line once and
@@ -56,8 +66,8 @@ func TestRunMkpasswdRefusesOtherMethods(t *testing.T) {
 	}
 }
 
-// TestPasswdRewritesOnlyTheHash: the line keeps its other fields and the file
-// keeps its other lines.
+// TestPasswdRewritesOnlyTheHash: the line keeps its other fields, except for the
+// day of the change, and the file keeps its other lines.
 func TestPasswdRewritesOnlyTheHash(t *testing.T) {
 	dir := t.TempDir()
 	shadow := filepath.Join(dir, "shadow")
@@ -68,6 +78,7 @@ func TestPasswdRewritesOnlyTheHash(t *testing.T) {
 	old := shadowFile
 	shadowFile = shadow
 	defer func() { shadowFile = old }()
+	asUID(t, 0)
 
 	var out, errb bytes.Buffer
 	if code := RunPasswd("passwd", []string{"root"}, strings.NewReader("geheim\ngeheim\n"), &out, &errb); code != 0 {
@@ -84,8 +95,11 @@ func TestPasswdRewritesOnlyTheHash(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "root:$6$") {
 		t.Fatalf("root line was not rewritten: %q", lines[0])
 	}
-	if !strings.HasSuffix(lines[0], ":19000:0:99999:7:::") {
-		t.Fatalf("the fields after the hash changed: %q", lines[0])
+	// The day of the change moves with the hash; an account that had to change
+	// its password would be asked for ever otherwise.
+	today := strconv.FormatInt(time.Now().UTC().Unix()/86400, 10)
+	if !strings.HasSuffix(lines[0], ":"+today+":0:99999:7:::") {
+		t.Fatalf("the fields after the hash: %q", lines[0])
 	}
 	if lines[1] != "anderer:$6$alt$hash:19000:0:99999:7:::" {
 		t.Fatalf("the other account was touched: %q", lines[1])
@@ -106,6 +120,7 @@ func TestPasswdRejectsMismatch(t *testing.T) {
 	old := shadowFile
 	shadowFile = shadow
 	defer func() { shadowFile = old }()
+	asUID(t, 0)
 
 	var out, errb bytes.Buffer
 	if code := RunPasswd("passwd", []string{"root"}, strings.NewReader("eins\nzwei\n"), &out, &errb); code != 1 {
@@ -114,5 +129,41 @@ func TestPasswdRejectsMismatch(t *testing.T) {
 	data, _ := os.ReadFile(shadow)
 	if !strings.Contains(string(data), "root:!") {
 		t.Fatalf("the file was changed although the passwords differed: %q", data)
+	}
+}
+
+// TestPasswdReadsThreeLinesFromOnePipe: the current password and the new one
+// twice. A buffered reader swallowed the new one with the first line.
+func TestPasswdReadsThreeLinesFromOnePipe(t *testing.T) {
+	h := hashCases[0]
+	fakeSystem(t, "martin:x:1000:1000::/:/bin/sh\n")
+	withShadow(t, "martin:"+h.hash+":19000:0:99999:7:::\n")
+	asUID(t, 1000)
+	var out, errb bytes.Buffer
+	if code := RunPasswd("passwd", nil, strings.NewReader(h.password+"\nneu\nneu\n"), &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if err := authenticate("martin", strings.NewReader("neu\n"), &errb); err != nil {
+		t.Fatalf("the new password does not work: %v", err)
+	}
+}
+
+// TestLongPasswordIsRefused: SHA-crypt hashes the password as often as it is
+// long, so an unlimited one is a way to exhaust the memory.
+func TestLongPasswordIsRefused(t *testing.T) {
+	if _, err := shaCrypt(strings.Repeat("x", 513), "$6$salz"); err == nil {
+		t.Fatal("513 bytes accepted")
+	}
+	if _, err := shaCrypt(strings.Repeat("x", 512), "$6$salz"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMkpasswdRefusesASaltThatBreaksTheHash(t *testing.T) {
+	for _, salt := range []string{"a$b", "a:b", "a\nb"} {
+		var out, errb bytes.Buffer
+		if code := RunMkpasswd("mkpasswd", []string{"-s", salt, "geheim"}, nil, &out, &errb); code == 0 {
+			t.Errorf("salt %q accepted: %s", salt, out.String())
+		}
 	}
 }

@@ -62,6 +62,11 @@ func RunMkpasswd(cmd string, args []string, stdin io.Reader, stdout, stderr io.W
 		fmt.Fprintf(stderr, "mkpasswd: %v\n", err)
 		return 1
 	}
+	if strings.ContainsAny(salt, "$:\n") {
+		// They end the salt or the shadow field: the hash would match nothing.
+		fmt.Fprintf(stderr, "mkpasswd: illegal character in salt %q\n", salt)
+		return 1
+	}
 	if salt == "" {
 		salt, err = randomSalt(16)
 		if err != nil {

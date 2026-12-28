@@ -468,6 +468,7 @@ type ptyRequest struct {
 func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o *options, stderr io.Writer) {
 	defer ch.Close()
 	var (
+		tty  bool // a client without TERM still asked for a terminal
 		term string
 		win  pty.Winsize
 	)
@@ -479,7 +480,7 @@ func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o 
 				_ = req.Reply(false, nil)
 				continue
 			}
-			term = p.Term
+			tty, term = true, p.Term
 			win = pty.Winsize{Cols: uint16(p.Cols), Rows: uint16(p.Rows)}
 			_ = req.Reply(true, nil)
 		case "window-change":
@@ -510,7 +511,7 @@ func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o 
 				cmdline = payload.Command
 			}
 			_ = req.Reply(true, nil)
-			code := runCommand(sconn, ch, reqs, cmdline, term, win, o, stderr)
+			code := runCommand(sconn, ch, reqs, cmdline, tty, term, win, o, stderr)
 			status := struct{ Status uint32 }{uint32(code)}
 			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(&status))
 			return
@@ -523,7 +524,7 @@ func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o 
 // runCommand starts the command as the user who logged in and shovels bytes until
 // it ends. Without a pty-req there is no terminal: stdin, stdout and stderr are
 // the channel, as in OpenSSH.
-func runCommand(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, cmdline, term string, win pty.Winsize, o *options, stderr io.Writer) int {
+func runCommand(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, cmdline string, wantTTY bool, term string, win pty.Winsize, o *options, stderr io.Writer) int {
 	u, err := user.Lookup(sconn.User())
 	if err != nil {
 		fmt.Fprintf(ch.Stderr(), "sshd: %v\r\n", err)
@@ -546,9 +547,9 @@ func runCommand(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request,
 		fmt.Fprintf(ch.Stderr(), "sshd: no home directory %s, starting in /\r\n", u.HomeDir)
 		cmd.Dir = "/"
 	}
-	o.logf(stderr, "sshd: %s@%s runs %q (pty=%v term=%s)", sconn.User(), sconn.RemoteAddr(), cmdline, term != "", term)
+	o.logf(stderr, "sshd: %s@%s runs %q (pty=%v term=%s)", sconn.User(), sconn.RemoteAddr(), cmdline, wantTTY, term)
 
-	if term == "" {
+	if !wantTTY {
 		cmd.Stdout = ch
 		cmd.Stderr = ch.Stderr()
 		// A pipe, not cmd.Stdin: Wait would wait for the client to close its

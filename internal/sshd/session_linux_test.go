@@ -75,13 +75,13 @@ func TestExecEndsWithOpenStdin(t *testing.T) {
 	}
 }
 
-// TestRequestsDuringTheCommand: the new window size and the signal arrive, and
+// TestRequestsDuringTheCommand (from a client without TERM): the new window size and the signal arrive, and
 // more requests than the queue holds do not block the connection.
 func TestRequestsDuringTheCommand(t *testing.T) {
 	sess := openSession(t)
 	var out bytes.Buffer
 	sess.Stdout = &out
-	if err := sess.RequestPty("xterm", 24, 80, nil); err != nil {
+	if err := sess.RequestPty("", 24, 80, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := sess.Start(`trap 'stty size; exit 5' TERM; while :; do sleep 0.1; done`); err != nil {

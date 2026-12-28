@@ -68,7 +68,7 @@ const flagList = "-ascii -bail -batch -box -cmd -column -csv -echo -header -help
 	"-nofollow -nullvalue -quote -readonly -separator -table -tabs -version"
 
 // parseOptions reads the arguments up to the database name. Everything after
-// the name is SQL, joined with spaces like the C shell does.
+// the name is SQL or a dot command, one per argument.
 func parseOptions(args []string) (*options, int, string) {
 	o := defaultOptions()
 	var positional []string
@@ -216,34 +216,26 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	if len(o.sql) > 0 {
-		// Leading dot commands are executed one argument at a time; the rest
-		// is SQL, joined like the C shell does.
-		i := 0
-		last := 0
-		for ; i < len(o.sql); i++ {
-			arg := strings.TrimSpace(o.sql[i])
-			if !strings.HasPrefix(arg, ".") {
-				break
+		// Every argument is run on its own, and the first failure ends the
+		// call, as in the C shell (measured against 3.50.2).
+		for _, arg := range o.sql {
+			if o.echo {
+				p.w.WriteString(arg + "\n")
 			}
-			code, stop := p.dot(arg, stderr)
-			if stop {
-				return code
-			}
-			if code != 0 {
-				last = code
-				if o.bail {
+			var code int
+			if strings.HasPrefix(arg, ".") {
+				var stop bool
+				if code, stop = p.dot(arg, stderr); stop {
 					return code
 				}
+			} else {
+				code = p.runSQL(arg, 0, true, stderr)
+			}
+			if code != 0 {
+				return code
 			}
 		}
-		if i < len(o.sql) {
-			sql := strings.Join(o.sql[i:], " ")
-			if o.echo {
-				p.w.WriteString(sql + "\n")
-			}
-			return p.runSQL(sql, 0, true, stderr)
-		}
-		return last
+		return 0
 	}
 	return p.runScriptReader(stdin, stderr)
 }

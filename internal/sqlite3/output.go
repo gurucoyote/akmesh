@@ -59,8 +59,8 @@ func (p *printer) row(cells []cell) {
 	p.writeRow(cells)
 }
 
-// endStatement closes the result set: it flushes buffered rows, ends a JSON
-// array and returns a .once redirection to stdout.
+// endStatement closes the result set: it flushes buffered rows and ends a JSON
+// array.
 func (p *printer) endStatement() {
 	switch {
 	case p.explainMode():
@@ -72,10 +72,6 @@ func (p *printer) endStatement() {
 		p.flushTable()
 	}
 	p.buf = nil
-	if p.oneShot {
-		p.oneShot = false
-		p.switchOutput(nil)
-	}
 }
 
 // flushTable computes the widths of one result set and prints it.

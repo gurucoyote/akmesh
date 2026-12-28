@@ -30,8 +30,9 @@ einzelnen Experimenten.
 
     sqlite3 [OPTIONS] FILENAME [SQL...]
 
-- Ohne FILENAME :memory:. Mehrere SQL-Argumente werden mit Leerzeichen
-  verbunden, wie beim Original.
+- Ohne FILENAME :memory:. Jedes weitere Argument ist eine eigene
+  SQL-Anweisung oder ein Dot-Befehl; der erste Fehler beendet den Aufruf, wie
+  beim Original (3.50.2).
 - Flags: -csv, -header, -noheader, -separator, -nullvalue, -cmd, -init, -bail,
   -echo, -batch, -interactive, -readonly, -nofollow, -version, -help/--help.
 - Ausgabe byte-gleich zu sqlite3 3.50.2, soweit die Engine es zulässt.

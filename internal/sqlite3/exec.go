@@ -52,18 +52,19 @@ Output modes: ` + supportedModes + `
 
 // printer writes result rows and dot command answers.
 type printer struct {
-	w           *bufio.Writer
-	stdout      io.Writer
-	file        *os.File
-	o           *options
-	e           *engine
-	cols        []string
-	lineFirst   bool
-	buf         [][]cell
-	jsonOpen    bool
-	oneShot     bool
-	pendingOnce *os.File
-	rowsDone    int
+	w         *bufio.Writer
+	stdout    io.Writer
+	file      *os.File
+	o         *options
+	e         *engine
+	cols      []string
+	lineFirst bool
+	buf       [][]cell
+	jsonOpen  bool
+	// onceLeft counts down to the end of a .once redirection: the command that
+	// set it and the next one still write to the file.
+	onceLeft int
+	rowsDone int
 	// explainRender marks one statement that is drawn in explain form while
 	// the mode stays what it was ("explain: auto").
 	explainRender bool
@@ -93,10 +94,6 @@ func (p *printer) switchOutput(f *os.File) {
 
 // closeOutput flushes the last writer; Run calls it before returning.
 func (p *printer) closeOutput() {
-	if p.pendingOnce != nil {
-		p.pendingOnce.Close()
-		p.pendingOnce = nil
-	}
 	p.w.Flush()
 	if p.file != nil {
 		p.file.Close()
@@ -104,8 +101,18 @@ func (p *printer) closeOutput() {
 	}
 }
 
-// parseLines feeds text line by line through the same path as stdin, so that
-// a script file and a pipe behave identically.
+// endOnce returns a .once redirection to stdout when its one command is done.
+func (p *printer) endOnce() {
+	if p.onceLeft > 0 {
+		p.onceLeft--
+		if p.onceLeft == 0 {
+			p.switchOutput(nil)
+		}
+	}
+}
+
+// runScriptReader feeds text line by line through the same path as stdin, so
+// that a script file and a pipe behave identically.
 func (p *printer) runScriptReader(r io.Reader, stderr io.Writer) int {
 	br := bufio.NewReader(r)
 	var buf strings.Builder
@@ -149,13 +156,15 @@ func (p *printer) runScriptReader(r io.Reader, stderr io.Writer) int {
 			buf.WriteString("\n")
 		}
 
-		if buf.Len() > 0 && p.e.complete(buf.String()) {
-			if p.pendingOnce != nil {
-				p.switchOutput(p.pendingOnce)
-				p.pendingOnce = nil
-				p.oneShot = true
+		// Only a line with one of these can finish a statement; asking SQLite
+		// after every line made a long INSERT quadratic.
+		if buf.Len() > 0 && (strings.Contains(text, ";") || strings.Contains(text, "*/")) && p.e.complete(buf.String()) {
+			code := p.runSQL(buf.String(), startLine, false, stderr)
+			if p.onceLeft > 0 {
+				p.onceLeft = 1
+				p.endOnce()
 			}
-			if code := p.runSQL(buf.String(), startLine, false, stderr); code != 0 {
+			if code != 0 {
 				exit = code
 				if p.o.bail {
 					return exit
@@ -304,13 +313,12 @@ func (p *printer) runSQL(sql string, lineNo int, argv bool, stderr io.Writer) in
 			p.stopTimer()
 		}
 
-		if strings.TrimSpace(tail) == "" {
+		// A failed statement ends its group: the ones behind it on the same line
+		// may rely on it (measured, with and without -bail).
+		if exit != 0 || strings.TrimSpace(tail) == "" {
 			break
 		}
 		sql = tail
-		if exit != 0 && p.o.bail {
-			return exit
-		}
 	}
 	return exit
 }
@@ -362,6 +370,7 @@ func (p *printer) report(stderr io.Writer, argv bool, lineNo int, phase, msg str
 
 // dot runs one dot command. stop reports that the program must end with code.
 func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
+	defer p.endOnce()
 	fields := splitArgs(line)
 	name := strings.TrimPrefix(fields[0], ".")
 	args := fields[1:]
@@ -427,6 +436,7 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 		p.w.WriteString("\n")
 		return 0, false
 	case "output":
+		p.onceLeft = 0
 		if len(args) == 0 || args[0] == "stdout" || args[0] == "off" {
 			p.switchOutput(nil)
 			return 0, false
@@ -504,9 +514,11 @@ func (p *printer) dot(line string, stderr io.Writer) (code int, stop bool) {
 			fmt.Fprintf(stderr, "Error: cannot write %q: %v\n", args[0], err)
 			return 1, false
 		}
-		// .once applies to the next statement from a script or stdin, not to
-		// -cmd statements (measured: golden case 037).
-		p.pendingOnce = f
+		// .once lasts until the next dot command or the next statement from a
+		// script or stdin is done; -cmd and argument statements do not end it
+		// (measured: golden case 037).
+		p.switchOutput(f)
+		p.onceLeft = 2
 		return 0, false
 	default:
 		fmt.Fprintf(stderr, ".%s: not supported by akmesh sqlite3 (supported: %s)\n", name, supportedDots)

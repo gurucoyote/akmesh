@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/gurucoyote/akmesh/internal/shared"
 )
 
 // Run starts PROG in a new session and waits, like the util-linux setsid.
@@ -17,10 +19,9 @@ import (
 //	setsid [-c] [-w] PROG [ARGS...]
 //
 // -w waits for the program and returns its exit code (default when not
-// detached); -c keeps the current working directory, which is the default here
-// anyway - the flag is accepted so that scripts do not fail on it.
+// detached); -c makes the terminal on stdin the session's own.
 func Run(cmd string, args []string, stdin *os.File, stdout, stderr *os.File) int {
-	wait := true
+	wait, ctty := true, false
 	var rest []string
 	for i, a := range args {
 		switch a {
@@ -28,6 +29,7 @@ func Run(cmd string, args []string, stdin *os.File, stdout, stderr *os.File) int
 			wait = true
 			continue
 		case "-c", "--ctty":
+			ctty = true
 			continue
 		case "-f", "--fork":
 			wait = false
@@ -45,20 +47,13 @@ func Run(cmd string, args []string, stdin *os.File, stdout, stderr *os.File) int
 	}
 	child := exec.Command(rest[0], rest[1:]...)
 	child.Stdin, child.Stdout, child.Stderr = stdin, stdout, stderr
-	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: ctty}
 	if err := child.Start(); err != nil {
 		fmt.Fprintf(stderr, "setsid: %v\n", err)
-		return 127
+		return shared.ChildStatus(err)
 	}
 	if !wait {
 		return 0
 	}
-	if err := child.Wait(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		fmt.Fprintf(stderr, "setsid: %v\n", err)
-		return 1
-	}
-	return 0
+	return shared.ChildStatus(child.Wait())
 }

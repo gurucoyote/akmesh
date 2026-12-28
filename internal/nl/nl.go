@@ -7,8 +7,8 @@
 //
 // Numbered lines get the number right aligned in -w columns (or left aligned
 // with -n ln, zero padded with -n rz) followed by the separator -s. Lines that
-// are not numbered are indented by one column more than the width, so the text
-// lines up, as GNU does.
+// are not numbered are indented by the width and the length of the separator, so
+// the text lines up, as GNU does.
 package nl
 
 import (
@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 type options struct {
@@ -32,6 +34,7 @@ type options struct {
 	sep                  string
 	start                int64
 	increment            int64
+	keepCounting         bool // -p: do not start again at a new section
 }
 
 func defaults() options {
@@ -52,7 +55,8 @@ func (o options) formatNumber(n int64) string {
 	case "ln":
 		return s + strings.Repeat(" ", o.width-len(s))
 	case "rz":
-		return strings.Repeat("0", o.width-len(s)) + s
+		digits := strings.TrimPrefix(s, "-")
+		return s[:len(s)-len(digits)] + strings.Repeat("0", o.width-len(s)) + digits
 	default:
 		return strings.Repeat(" ", o.width-len(s)) + s
 	}
@@ -152,9 +156,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				rest = rest[1:]
 				switch c {
 				case 'p':
-					// Told apart from -b pREGEX below; -p alone means "no
-					// renumbering over page breaks", which never happens here.
-					continue
+					o.keepCounting = true
 				case 'b', 'h', 'f', 'd', 'l', 'w', 's', 'n', 'v', 'i':
 					v, err := take(&i, rest, string(c))
 					if err != nil {
@@ -168,6 +170,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 						}
 					case 'd':
 						o.delim = v
+						if len(v) == 1 {
+							o.delim += ":" // GNU: the second character stays
+						}
 					case 'l':
 						n, err := strconv.Atoi(v)
 						if err != nil || n < 1 {
@@ -212,11 +217,13 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	if len(files) == 0 {
-		return number(o, stdin, stdout, stderr)
+		files = []string{"-"}
 	}
 	status := 0
+	w := bufio.NewWriter(stdout)
+	n := numberer{options: o, w: w, section: 'B', next: o.start}
 	for _, name := range files {
-		var r io.Reader = stdin
+		in := stdin
 		var f io.Closer
 		if name != "-" {
 			file, err := openFile(name)
@@ -225,72 +232,84 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				status = 1
 				continue
 			}
-			r, f = file, file
+			in, f = file, file
 		}
-		if rc := number(o, r, stdout, stderr); rc != 0 {
-			status = rc
+		if err := n.number(in); err != nil {
+			fmt.Fprintf(stderr, "nl: %s: %s\n", name, sentence(err))
+			status = 1
 		}
 		if f != nil {
 			f.Close()
 		}
 	}
-	return status
+	return textout.Finish(w, "nl", stderr, status, 1)
+}
+
+// numberer keeps the state between files: GNU nl numbers them as one text.
+type numberer struct {
+	options
+	w       *bufio.Writer
+	section byte
+	next    int64
+	blanks  int // empty lines since the last number, for -l
 }
 
 // number writes the numbered stream. Sections switch at a line that is exactly
-// the delimiter (header), twice (body) and three times (footer).
-func number(o options, in io.Reader, out io.Writer, stderr io.Writer) int {
+// the delimiter three times (header), twice (body) or once (footer).
+func (n *numberer) number(in io.Reader) error {
 	r := bufio.NewReader(in)
-	w := bufio.NewWriter(out)
-	defer w.Flush()
-	section := byte('B')
-	delimCount := 0
-	next := o.start
-	blankRun := 0
+	indent := strings.Repeat(" ", n.width+len(n.sep))
 	for {
 		line, err := r.ReadString('\n')
 		if line != "" {
-			trimmed := strings.TrimSuffix(line, "\n")
-			if trimmed == o.delim {
-				delimCount++
-				switch delimCount {
-				case 1:
-					section = 'H'
-				case 2:
-					section = 'B'
-				case 3:
-					section = 'F'
+			line = strings.TrimSuffix(line, "\n")
+			if section := n.sectionAt(line); section != 0 {
+				n.section = section
+				if !n.keepCounting {
+					n.next = n.start
 				}
 				// A delimiter line prints as an empty line, as GNU does.
-				fmt.Fprint(w, "\n")
-				if err != nil {
-					break
-				}
-				continue
-			}
-			if trimmed == "" {
-				blankRun++
+				n.w.WriteString("\n")
 			} else {
-				blankRun = 0
-			}
-			// A group of blank lines takes one number per -l lines.
-			if trimmed == "" && blankRun > 1 && blankRun%o.joinBlank != 0 {
-				fmt.Fprint(w, strings.Repeat(" ", o.width+1)+line)
-				if err != nil {
-					break
+				numbered := n.matches(n.section, line)
+				if numbered && line == "" && n.joinBlank > 1 {
+					n.blanks++
+					numbered = n.blanks == n.joinBlank
 				}
-				continue
+				if numbered {
+					n.blanks = 0
+					n.w.WriteString(n.formatNumber(n.next) + n.sep)
+					n.next += n.increment
+				} else {
+					n.w.WriteString(indent)
+				}
+				n.w.WriteString(line + "\n")
 			}
-			if o.matches(section, trimmed) {
-				fmt.Fprint(w, o.formatNumber(next)+o.sep+line)
-				next += o.increment
-			} else {
-				fmt.Fprint(w, strings.Repeat(" ", o.width+1)+line)
-			}
+		}
+		if err == io.EOF {
+			return nil
 		}
 		if err != nil {
-			break
+			return err
 		}
+		if _, err := n.w.Write(nil); err != nil {
+			return nil // Finish reports it
+		}
+	}
+}
+
+// sectionAt returns the section a delimiter line starts, or 0.
+func (n *numberer) sectionAt(line string) byte {
+	if n.delim == "" {
+		return 0
+	}
+	switch line {
+	case strings.Repeat(n.delim, 3):
+		return 'H'
+	case strings.Repeat(n.delim, 2):
+		return 'B'
+	case n.delim:
+		return 'F'
 	}
 	return 0
 }
@@ -309,5 +328,6 @@ Write each FILE to standard output, with line numbers added.
   -n FORMAT  ln left, rn right (default), rz right with leading zeros
   -v N       first number (default 1)
   -i N       increment (default 1)
+  -p         do not reset the numbers at a new section
 `)
 }

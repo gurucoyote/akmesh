@@ -55,7 +55,7 @@ func (p Prog) Main() int {
 func (p Prog) Run(argv []string, stdin, stdout, stderr *os.File) int {
 	name := p.Name
 	if len(argv) > 0 && argv[0] != "" {
-		name = filepath.Base(argv[0])
+		name = strings.TrimSuffix(filepath.Base(argv[0]), ".exe") // a link on Windows
 	}
 	var args []string
 	if len(argv) > 1 {

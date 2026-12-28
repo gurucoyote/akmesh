@@ -147,3 +147,13 @@ func TestVersionFlagAnswersInACut(t *testing.T) {
 		}
 	}
 }
+
+// TestDispatchByWindowsName: the link is called eins.exe there.
+func TestDispatchByWindowsName(t *testing.T) {
+	defer func(old []string) { os.Args = old }(os.Args)
+	in, out, errOut, read := streams(t)
+	code := prog().Run([]string{"/bin/eins.exe", "x"}, in, out, errOut)
+	if stdout, stderr := read(); code != 0 || stdout != "eins:x\n" {
+		t.Fatalf("exit %d, %q, %q", code, stdout, stderr)
+	}
+}

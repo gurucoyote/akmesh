@@ -401,18 +401,23 @@ func (p *printer) dotImport(args []string, stderr io.Writer) int {
 	if ascii {
 		sep, rowSep = "\x1f", "\x1e"
 	}
-	rows, err := readSeparated(f, sep, rowSep)
+	// Quotes mean something in every mode but ascii.
+	rows, lines, err := readSeparated(f, sep, rowSep, !ascii && p.o.mode != "ascii")
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
-	for i := 0; i < skip && i < len(rows); i++ {
-		rows = rows[1:]
-	}
-	if len(rows) == 0 {
-		return 0
+	for i := 0; i < skip && len(rows) > 0; i++ {
+		rows, lines = rows[1:], lines[1:]
 	}
 	exists := p.tableExists(table)
+	if len(rows) == 0 {
+		if !exists {
+			fmt.Fprintf(stderr, "%s: empty file\n", file)
+			return 1
+		}
+		return 0
+	}
 	if !exists {
 		cols := rows[0]
 		var b strings.Builder
@@ -428,29 +433,51 @@ func (p *printer) dotImport(args []string, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "Error: %v\n", err)
 			return 1
 		}
-		rows = rows[1:]
+		rows, lines = rows[1:], lines[1:]
 	}
-	if len(rows) == 0 {
-		return 0
+	// The table says how many columns a row has, not the first line of the file.
+	info, err := p.queryStrings("PRAGMA table_info(" + sqlQuoteIdent(table) + ")")
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
 	}
-	ncols := len(rows[0])
+	ncols := len(info)
 	insert := "INSERT INTO " + sqlQuoteIdent(table) + " VALUES(" + strings.TrimSuffix(strings.Repeat("?,", ncols), ",") + ")"
-	for _, row := range rows {
-		if len(row) != ncols {
-			fmt.Fprintf(stderr, "Error: expected %d columns but found %d - filling the rest with NULL\n", ncols, len(row))
-			for len(row) < ncols {
-				row = append(row, "")
-			}
-		}
-		if err := p.insertRow(insert, row); err != nil {
+	// One transaction for the file, unless the caller has one open: a commit
+	// per row costs a disk flush each.
+	own := sqlite.Xsqlite3_get_autocommit(p.e.tls, p.e.db) != 0
+	if own {
+		if _, err := p.execSQL("BEGIN"); err != nil {
 			fmt.Fprintf(stderr, "Error: %v\n", err)
 			return 1
+		}
+	}
+	code := 0
+	for i, row := range rows {
+		if len(row) < ncols {
+			fmt.Fprintf(stderr, "%s:%d: expected %d columns but found %d - filling the rest with NULL\n", file, lines[i], ncols, len(row))
+		} else if len(row) > ncols {
+			fmt.Fprintf(stderr, "%s:%d: expected %d columns but found %d - extras ignored\n", file, lines[i], ncols, len(row))
+			row = row[:ncols]
+		}
+		// A row the table refuses is reported and the others are still
+		// imported, as in the C shell; the exit code tells that one is missing.
+		if err := p.insertRow(insert, row); err != nil {
+			fmt.Fprintf(stderr, "%s:%d: INSERT failed: %v\n", file, lines[i], err)
+			code = 1
+		}
+	}
+	if own {
+		if _, err := p.execSQL("COMMIT"); err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			p.execSQL("ROLLBACK")
+			code = 1
 		}
 	}
 	// Measured: after .import the shell prints later rows with LF even when
 	// the csv mode was in force before.
 	p.o.rowSep = "\n"
-	return 0
+	return code
 }
 
 // tableExists reports whether name is a table or view in the main schema.
@@ -480,7 +507,8 @@ func (p *printer) execSQL(sql string) (int, error) {
 	}
 }
 
-// insertRow binds text values to placeholders and runs the insert.
+// insertRow binds text values to placeholders and runs the insert. A
+// placeholder without a value stays NULL.
 func (p *printer) insertRow(sql string, vals []string) error {
 	stmt, _, rc := p.e.prepare(sql)
 	if rc != resOK || stmt == 0 {
@@ -510,15 +538,15 @@ func (p *printer) insertRow(sql string, vals []string) error {
 	return nil
 }
 
-// readSeparated reads separated text into rows, honouring double quotes.
-func readSeparated(r io.Reader, colSep, rowSep string) ([][]string, error) {
+// readSeparated reads separated text into rows and the line each one starts on.
+// With quotes set, a field that starts with a double quote runs to the closing
+// one; a quote anywhere else is an ordinary character (5" pipe).
+func readSeparated(r io.Reader, colSep, rowSep string, quotes bool) (rows [][]string, lines []int, err error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if rowSep == "\r\n" {
-		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-	}
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	rs := byte('\n')
 	if len(rowSep) > 0 && !strings.Contains(rowSep, "\n") {
 		rs = rowSep[0]
@@ -527,49 +555,57 @@ func readSeparated(r io.Reader, colSep, rowSep string) ([][]string, error) {
 	if len(colSep) > 0 {
 		cs = colSep[0]
 	}
-	var rows [][]string
 	var row []string
-	var field strings.Builder
+	var field []byte
 	inQuotes := false
+	quoted := -1 // length of the field at its closing quote, -1 without one
+	line, start := 1, 1
 	flushField := func() {
-		row = append(row, field.String())
-		field.Reset()
+		row = append(row, string(field))
+		field, quoted = field[:0], -1
 	}
 	flushRow := func() {
+		// The CR of a CRLF line end is not data, one inside the quotes is.
+		if n := len(field); rs == '\n' && n > 0 && n > quoted && field[n-1] == '\r' {
+			field = field[:n-1]
+		}
 		flushField()
-		rows = append(rows, row)
+		rows, lines = append(rows, row), append(lines, start)
 		row = nil
 	}
 	for i := 0; i < len(data); i++ {
 		c := data[i]
+		if c == '\n' {
+			line++
+		}
 		if inQuotes {
-			if c == '"' {
-				if i+1 < len(data) && data[i+1] == '"' {
-					field.WriteByte('"')
-					i++
-					continue
-				}
+			if c != '"' {
+				field = append(field, c)
+			} else if i+1 < len(data) && data[i+1] == '"' {
+				field = append(field, '"')
+				i++
+			} else {
 				inQuotes = false
-				continue
+				quoted = len(field)
 			}
-			field.WriteByte(c)
 			continue
 		}
-		switch c {
-		case '"':
+		switch {
+		case quotes && c == '"' && len(field) == 0 && quoted < 0:
 			inQuotes = true
-		case cs:
+		case c == cs:
 			flushField()
-		case rs:
+		case c == rs:
 			flushRow()
+			start = line
 		default:
-			field.WriteByte(c)
+			field = append(field, c)
 		}
 	}
-	if field.Len() > 0 || len(row) > 0 {
+	if len(field) > 0 || len(row) > 0 || quoted >= 0 {
 		flushRow()
 	}
-	return rows, nil
+	return rows, lines, nil
 }
 
 // backupArgs reads the "?DB? FILE" of .backup and .restore.

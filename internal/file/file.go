@@ -86,6 +86,17 @@ func describePath(name string) (kind, mimeType string, err error) {
 	head := make([]byte, 8192)
 	n, _ := f.Read(head)
 	head = head[:n]
+	if n == cap(head) {
+		// The cut may fall into a character; UTF-8 text would count as Latin-1.
+		for i := 1; i < utf8.UTFMax; i++ {
+			if utf8.RuneStart(head[n-i]) {
+				if !utf8.FullRune(head[n-i:]) {
+					head = head[:n-i]
+				}
+				break
+			}
+		}
+	}
 	return describeBytes(head)
 }
 
@@ -123,6 +134,9 @@ func describeBytes(head []byte) (string, string, error) {
 	}
 	for _, m := range signatures {
 		if bytes.HasPrefix(head, m.prefix) {
+			if m.mime == "image/bmp" && (len(head) < 10 || !bytes.Equal(head[6:10], make([]byte, 4))) {
+				continue // two letters are not enough: "BMW" is text
+			}
 			if len(m.prefix) == 4 && bytes.Equal(m.prefix, []byte{0x7F, 'E', 'L', 'F'}) {
 				return describeELF(head), m.mime, nil
 			}

@@ -124,3 +124,21 @@ func describe(t *testing.T, path string) string {
 	data, _ := os.ReadFile(out.Name())
 	return string(data)
 }
+
+// TestTextIsText: the first 8 KiB may end inside a character, and a text may
+// begin with the letters of a signature.
+func TestTextIsText(t *testing.T) {
+	for body, want := range map[string]string{
+		"x" + strings.Repeat("ä", 5000):  "UTF-8 Unicode text",
+		"xx" + strings.Repeat("€", 5000): "UTF-8 Unicode text",
+		"BMW cars\nare text\n":           "ASCII text",
+	} {
+		path := filepath.Join(t.TempDir(), "f")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if kind, _, err := describePath(path); err != nil || kind != want {
+			t.Errorf("%.10q: %q %v, want %q", body, kind, err, want)
+		}
+	}
+}

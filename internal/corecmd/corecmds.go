@@ -13,23 +13,17 @@ import (
 // backslash sequence in a script into a newline and silently changes output.
 func runEcho(args []string, _ *os.File, stdout, _ *os.File) int {
 	noNewline, escapes := false, false
-	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
-		rest := args[0][1:]
-		ok := true
-		for i := 0; i < len(rest); i++ {
-			switch rest[i] {
+	// A word with any other letter is text as a whole: echo -nx prints -nx.
+	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' && strings.Trim(args[0][1:], "neE") == "" {
+		for _, c := range args[0][1:] {
+			switch c {
 			case 'n':
 				noNewline = true
 			case 'e':
 				escapes = true
 			case 'E':
 				escapes = false
-			default:
-				ok = false
 			}
-		}
-		if !ok {
-			break
 		}
 		args = args[1:]
 	}
@@ -81,19 +75,18 @@ func expandEscapes(s string) (string, bool) {
 			b.WriteByte(11)
 		case '\\':
 			b.WriteByte('\\')
-		case '0':
-			// \0NNN is an octal byte, one to three digits.
-			j := i + 1
-			for j < len(s) && j <= i+3 && s[j] >= '0' && s[j] <= '7' {
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			// \NNN and \0NNN are an octal byte, NNN up to three digits.
+			if s[i] == '0' {
+				i++
+			}
+			j := i
+			for j < len(s) && j < i+3 && s[j] >= '0' && s[j] <= '7' {
 				j++
 			}
-			if v, err := strconv.ParseUint(s[i+1:j], 8, 8); err == nil {
-				b.WriteByte(byte(v))
-				i = j - 1
-			} else {
-				b.WriteByte('\\')
-				b.WriteByte(s[i])
-			}
+			v, _ := strconv.ParseUint("0"+s[i:j], 8, 16)
+			b.WriteByte(byte(v))
+			i = j - 1
 		case 'x':
 			j := i + 1
 			for j < len(s) && j <= i+2 && hexDigitByte(s[j]) {
@@ -119,10 +112,11 @@ func hexDigitByte(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
-// runPwd prints the working directory. -P resolves symlinks, -L keeps the
-// logical path from the environment, which is also the default as in GNU.
+// runPwd prints the working directory. -P resolves symlinks and is the
+// default, as in GNU; -L keeps the logical path from the environment. (The
+// shell's own pwd is logical by default.)
 func runPwd(args []string, _ *os.File, stdout, _ *os.File) int {
-	physical := false
+	physical := true
 	for _, a := range args {
 		switch a {
 		case "-P":

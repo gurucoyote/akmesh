@@ -26,6 +26,8 @@ func TestEchoMatchesGNU(t *testing.T) {
 		{"escape-hex", []string{"-e", `x\x41y`}, "", "xAy\n"},
 		{"stop-with-c", []string{"-e", `a\cb`}, "", "a"},
 		{"E-after-e", []string{"-e", "-E", `a\nb`}, "", `a\nb` + "\n"},
+		{"octal-forms", []string{"-e", `\0|\101|\0777|\0128`}, "", "\x00|A|\xff|\n8\n"},
+		{"not-an-option", []string{"-nx", "a"}, "", "-nx a\n"},
 		{"dashdash-operand", []string{"-e", "-"}, "", "-\n"},
 	}
 	for _, c := range cases {

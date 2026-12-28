@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 type options struct {
@@ -215,12 +217,12 @@ Write each FILE to standard output, last line first.
 		if err != nil {
 			return bad(err)
 		}
-		fmt.Fprint(stdout, reverse(o, data))
-		return 0
+		w := bufio.NewWriter(stdout)
+		w.WriteString(reverse(o, data))
+		return textout.Finish(w, "tac", stderr, 0, 1)
 	}
 	status := 0
 	w := bufio.NewWriter(stdout)
-	defer w.Flush()
 	for _, name := range files {
 		var data []byte
 		var err error
@@ -236,7 +238,7 @@ Write each FILE to standard output, last line first.
 		}
 		w.WriteString(reverse(o, data))
 	}
-	return status
+	return textout.Finish(w, "tac", stderr, status, 1)
 }
 
 // sentence is the system's reason with glibc's capital letter.

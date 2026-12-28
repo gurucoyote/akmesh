@@ -197,11 +197,14 @@ func runKillall(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	return 0
 }
 
-// matchesName compares without a trailing .exe and case-insensitively.
+// matchesName compares without a trailing .exe and case-insensitively. The
+// kernel cuts Comm at 15 characters on Linux, so a longer name is only found
+// through the file name of the command line, as BusyBox does.
 func matchesName(p procInfo, names []string) bool {
 	candidates := []string{p.Comm}
 	if p.CmdLine != "" {
-		candidates = append(candidates, firstWord(p.CmdLine))
+		word := firstWord(p.CmdLine)
+		candidates = append(candidates, word, word[strings.LastIndexAny(word, `/\`)+1:])
 	}
 	for _, cand := range candidates {
 		base := strings.ToLower(trimExe(cand))

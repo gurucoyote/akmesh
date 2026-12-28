@@ -182,6 +182,15 @@ func TestMatchesName(t *testing.T) {
 	if !matchesName(q, []string{"sleep"}) {
 		t.Fatalf("sleep should match itself")
 	}
+
+	// Linux cuts the name at 15 characters; the command line has all of it.
+	long := procInfo{Comm: "QS_ServiceSyncB", CmdLine: "./QS_ServiceSyncBefundsammler -v"}
+	if !matchesName(long, []string{"QS_ServiceSyncBefundsammler"}) {
+		t.Fatalf("a name longer than 15 characters should match")
+	}
+	if matchesName(long, []string{"QS_ServiceSyncBefund"}) {
+		t.Fatalf("part of a name must not match")
+	}
 }
 
 // TestPrintTableAlignment checks that columns line up and numbers are right

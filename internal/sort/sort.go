@@ -11,6 +11,7 @@
 package sortcmd
 
 import (
+	"bufio"
 	"crypto/rand"
 	"fmt"
 	"hash/fnv"
@@ -19,6 +20,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 // options is one sort invocation.
@@ -72,16 +75,24 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			return 2
 		}
 	}
-	if len(operands) == 0 {
-		operands = []string{"-"}
-	}
 	if o.files0 != "" {
-		names, err := readFiles0(o.files0)
+		if len(operands) > 0 {
+			fmt.Fprintf(stderr, "sort: extra operand '%s'\nfile operands cannot be combined with --files0-from\n", operands[0])
+			return 2
+		}
+		names, err := readFiles0(o.files0, stdin)
 		if err != nil {
 			fmt.Fprintf(stderr, "sort: %s: %v\n", o.files0, err)
 			return 2
 		}
-		operands = append(names, operands...)
+		if len(names) == 0 {
+			fmt.Fprintf(stderr, "sort: no input from '%s'\n", o.files0)
+			return 2
+		}
+		operands = names
+	}
+	if len(operands) == 0 {
+		operands = []string{"-"}
 	}
 	if o.randSource != "" {
 		if err := s.loadSeed(); err != nil {
@@ -280,11 +291,9 @@ func (s *sorter) sortFiles(operands []string, stdin *os.File, stdout, stderr *os
 		}
 		return 0
 	}
-	if _, err := stdout.Write(buf); err != nil {
-		fmt.Fprintf(stderr, "sort: write failed: %v\n", err)
-		return 2
-	}
-	return 0
+	out := bufio.NewWriter(stdout)
+	out.Write(buf) // Finish reports the error
+	return textout.Finish(out, "sort", stderr, 0, 2)
 }
 
 // check implements -c/-C. The report follows GNU's wording so that an agent
@@ -308,8 +317,14 @@ func (s *sorter) check(operands []string, stdin *os.File, stdout, stderr *os.Fil
 	return 0
 }
 
-func readFiles0(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
+func readFiles0(path string, stdin io.Reader) ([]string, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -578,8 +593,9 @@ func parseArgs(args []string) (*options, []string, string) {
 					}
 					o.output = v
 					j = len(a)
-				case 'T':
-					if _, e := takeArg(&i, rest, "T"); e != "" {
+				case 'T', 'S':
+					// Accepted like the long forms: this build sorts in memory.
+					if _, e := takeArg(&i, rest, string(c)); e != "" {
 						return nil, nil, e
 					}
 					j = len(a)

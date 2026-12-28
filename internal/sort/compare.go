@@ -18,6 +18,7 @@ package sortcmd
 //   - textKeyCompare composes -d, -f, and -i for bytewise text keys.
 
 import (
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -242,7 +243,7 @@ func compareFraction(a, b string) int {
 func verOrder(c byte) int {
 	switch {
 	case c == '~':
-		return -1
+		return -2
 	case c >= '0' && c <= '9':
 		return 0
 	case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
@@ -259,11 +260,11 @@ func verrevcmp(s1, s2 string) int {
 	for i < len(s1) || j < len(s2) {
 		firstDiff := 0
 		for (i < len(s1) && !isDigit(s1[i])) || (j < len(s2) && !isDigit(s2[j])) {
-			c1 := 0
+			c1 := -1 // the end sorts before everything but '~'
 			if i < len(s1) {
 				c1 = verOrder(s1[i])
 			}
-			c2 := 0
+			c2 := -1
 			if j < len(s2) {
 				c2 = verOrder(s2[j])
 			}
@@ -299,41 +300,51 @@ func verrevcmp(s1, s2 string) int {
 	return 0
 }
 
-// filevercmp orders as gnulib does: the empty string first, then "." and "..",
-// then verrevcmp. The suffix table of gnulib is not reproduced; every case in
-// the differential test against GNU sort -V agrees without it.
+// filevercmp orders as gnulib does: the empty string first, then ".", "..", the
+// other names with a leading dot, then the rest. File suffixes count only when
+// the names are equal without them, so "a.txt" comes before "a-1.txt".
 func filevercmp(a, b string) int {
-	if a == b {
-		return 0
-	}
-	if a == "" {
-		return -1
-	}
-	if b == "" {
-		return 1
-	}
-	if a == "." {
-		if b == ".." {
-			return -1
-		}
-		if b[0] == '.' {
+	rank := func(s string) int {
+		switch {
+		case s == "":
+			return 0
+		case s == ".":
 			return 1
+		case s == "..":
+			return 2
+		case s[0] == '.':
+			return 3
 		}
-		return -1
+		return 4
 	}
-	if b == "." {
-		return -filevercmp(b, a)
+	if d := rank(a) - rank(b); d != 0 {
+		return d
 	}
-	if a == ".." {
-		if b[0] == '.' && b != ".." {
-			return 1
-		}
-		return -1
-	}
-	if b == ".." {
-		return -filevercmp(b, a)
+	if d := verrevcmp(withoutSuffix(a), withoutSuffix(b)); d != 0 {
+		return d
 	}
 	return verrevcmp(a, b)
+}
+
+// withoutSuffix cuts what matches (\.[A-Za-z~][A-Za-z0-9~]*)*$ but never the
+// first character.
+func withoutSuffix(s string) string {
+	end := len(s)
+	for end > 0 {
+		i := end
+		for i > 0 && s[i-1] != '.' {
+			c := s[i-1]
+			if !isDigit(c) && c != '~' && (upperByte(c) < 'A' || upperByte(c) > 'Z') {
+				return s[:end]
+			}
+			i--
+		}
+		if i < 2 || i == end || isDigit(s[i]) {
+			break
+		}
+		end = i - 1
+	}
+	return s[:end]
 }
 
 func versionCompare(a, b string) int {
@@ -375,7 +386,7 @@ func generalNumParse(s string) (float64, bool) {
 		text += "p0"
 	}
 	v, err := strconv.ParseFloat(text, 64)
-	if err != nil {
+	if err != nil && !errors.Is(err, strconv.ErrRange) { // out of range is ±Inf
 		return 0, false
 	}
 	return v, true

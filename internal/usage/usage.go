@@ -798,8 +798,14 @@ func init() {
 // touch -h is a missing operand), which is what the originals do.
 var dashH = map[string]bool{"hostname": true}
 
+// runsCommand names the commands whose operands are another command line: from
+// the first operand on, "--help" belongs to the program they start ("timeout 5
+// ls --help"), or in awk's case to the program text's ARGV.
+var runsCommand = map[string]bool{"awk": true, "env": true, "narwal": true, "setsid": true, "timeout": true}
+
 // Wanted reports whether this call asks for help. --help counts in any
-// position, as getopt would read it; -h only for the names in dashH.
+// position before a "--", as getopt would read it; -h only for the names in
+// dashH, and nothing after the first operand for the names in runsCommand.
 //
 // echo is the exception the measurement forces: GNU /usr/bin/echo prints usage
 // only when --help is the sole argument and echoes "--help foo" otherwise, so
@@ -817,6 +823,9 @@ func Wanted(name string, args []string) bool {
 		}
 		if a == "-h" && dashH[name] {
 			return true
+		}
+		if a == "--" || runsCommand[name] && !strings.HasPrefix(a, "-") {
+			return false
 		}
 	}
 	return false

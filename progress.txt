@@ -469,3 +469,7 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
             auf Signale, Dateideskriptoren ab 3, printf mit Praezision, ulimit,
             sh -c mit Optionen und $0; killall findet Namen ueber 15 Zeichen.
             Gegen dash verglichen (121 Aufrufe), Rest sind bash-Eigenheiten.
+2026-12-28  Durchsicht aller Module gegen die Originale: rund 125 Commits, darunter
+            sshd (Anmeldung mit den Rechten des Servers), scp, Paketsignaturen,
+            Policy, Datenverlust bei sed -i, split, md2pdf. Die Shell als /bin/sh
+            installiert 19 Debian-Pakete mit derselben Ausgabe wie dash.

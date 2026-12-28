@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -393,6 +395,30 @@ func TestUpgradeRespectsWorld(t *testing.T) {
 	}
 	if world, _ := apkcore.ReadWorld(root); strings.Join(world, " ") != "pinned=1-r0 app" {
 		t.Fatalf("world: %q", world)
+	}
+}
+
+// TestUpdateRefreshesTheIndex: the cached index was read before the repository
+// was asked, by "apk update" as well, so a client never saw a new version again.
+func TestUpdateRefreshesTheIndex(t *testing.T) {
+	repo, root := t.TempDir(), newRoot(t)
+	srv := httptest.NewServer(http.FileServer(http.Dir(repo)))
+	defer srv.Close()
+	run := func(args ...string) string {
+		t.Helper()
+		code, out, errText := runApk(t, root, append([]string{"-X", srv.URL, "--allow-untrusted"}, args...)...)
+		if code != 0 {
+			t.Fatal(errText)
+		}
+		return out
+	}
+	files := map[string]string{"usr/p": "x"}
+	writeRepo(t, repo, []pkgSpec{{name: "p", version: "1-r0", files: files}})
+	run("add", "p")
+	writeRepo(t, repo, []pkgSpec{{name: "p", version: "2-r0", files: files}})
+	run("update")
+	if out := run("upgrade"); !strings.Contains(out, "(1-r0 -> 2-r0)") {
+		t.Fatalf("upgrade after update: %q", out)
 	}
 }
 

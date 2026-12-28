@@ -551,7 +551,8 @@ func update(cmd string, c *apkcore.Client, o options, args []string, stdout, std
 		}
 	}
 	repos := requireRepos(cmd, o, stderr, c)
-	indexes, code := loadIndexes(cmd, c, options{root: o.root, allowUntr: o.allowUntr, verbose: o.verbose, noCache: true}, repos, stderr)
+	c.Fresh = true
+	indexes, code := loadIndexes(cmd, c, o, repos, stderr)
 	if code != 0 {
 		return code
 	}

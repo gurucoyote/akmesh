@@ -20,6 +20,7 @@ type Client struct {
 	Keys   []*Key
 	HTTP   *http.Client
 	Cache  string   // directory for downloaded indexes, empty means no cache
+	Fresh  bool     // ask the repository even when the cache has an index ("apk update")
 	Repos  []string // repositories from -X or the repositories file
 	Parser *Version
 }
@@ -65,11 +66,30 @@ func (c *Client) Index(repo string) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := c.get(repo+"/"+c.Arch+"/APKINDEX.tar.gz", c.cacheName(repo, "index"))
+	url := repo + "/" + c.Arch + "/APKINDEX.tar.gz"
+	cachePath := c.cacheName(url, "index")
+	if cachePath != "" && !c.Fresh {
+		// A copy that does not verify any more is no reason to fail: ask again.
+		if data, err := os.ReadFile(cachePath); err == nil {
+			if idx, err := ParseIndex(data, repo, c.Keys); err == nil {
+				return idx, nil
+			}
+		}
+	}
+	data, err := c.get(url)
 	if err != nil {
 		return nil, err
 	}
-	return ParseIndex(data, repo, c.Keys)
+	idx, err := ParseIndex(data, repo, c.Keys)
+	if err != nil {
+		return nil, err
+	}
+	if cachePath != "" {
+		if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err == nil {
+			_ = writeFileAtomic(cachePath, data, 0o644)
+		}
+	}
+	return idx, nil
 }
 
 // PackageData fetches the .apk of one package and checks its Q1 hash.
@@ -86,7 +106,7 @@ func (c *Client) PackageData(p *Package) ([]byte, error) {
 // a cache-busting query tells a stale edge copy from a real mismatch
 // (acmesh-ld2p); a local file gets no second chance, because there is no CDN.
 func (c *Client) fetchVerified(url string, verify func([]byte) error) ([]byte, error) {
-	data, err := c.get(url, "")
+	data, err := c.get(url)
 	if err != nil {
 		return nil, err
 	}
@@ -102,30 +122,12 @@ func (c *Client) fetchVerified(url string, verify func([]byte) error) ([]byte, e
 	return data, nil
 }
 
-// get reads a URL or a file. cachePath, when set, keeps a copy and is read
-// first, the way /var/cache/apk works for indexes.
-func (c *Client) get(url, cachePath string) ([]byte, error) {
-	if cachePath != "" {
-		if data, err := os.ReadFile(cachePath); err == nil {
-			return data, nil
-		}
-	}
-	var data []byte
-	var err error
+// get reads a URL or a file.
+func (c *Client) get(url string) ([]byte, error) {
 	if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
-		data, err = c.fetchHTTP(url)
-	} else {
-		data, err = os.ReadFile(url)
+		return c.fetchHTTP(url)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if cachePath != "" {
-		if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err == nil {
-			_ = os.WriteFile(cachePath, data, 0o644)
-		}
-	}
-	return data, nil
+	return os.ReadFile(url)
 }
 
 func (c *Client) fetchHTTP(url string) ([]byte, error) {
@@ -145,12 +147,12 @@ func (c *Client) fetchHTTP(url string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
-// cacheName turns a repository URL into a stable cache file name.
-func (c *Client) cacheName(repo, kind string) string {
-	if c.Cache == "" {
+// cacheName turns an index URL into a stable cache file name. A local directory
+// needs no copy; it would only hide what was added there since.
+func (c *Client) cacheName(url, kind string) string {
+	if c.Cache == "" || !strings.Contains(url, "://") {
 		return ""
 	}
-	sum := sha1.Sum([]byte(repo))
-	name := fmt.Sprintf("%s-%x.%s", kind, sum[:6], "tar.gz")
-	return filepath.Join(c.Cache, name)
+	sum := sha1.Sum([]byte(url))
+	return filepath.Join(c.Cache, fmt.Sprintf("%s-%x.tar.gz", kind, sum[:6]))
 }

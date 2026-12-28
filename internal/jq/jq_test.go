@@ -1,11 +1,13 @@
 package jq
 
 import (
+	"bufio"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // captureIn runs a command with the given stdin text and returns stdout plus
@@ -156,4 +158,72 @@ func TestJqFiles(t *testing.T) {
 	if !strings.Contains(got, "[]") {
 		t.Fatalf("empty array gave %q", got)
 	}
+}
+
+// TestJqInputs: what reaches the filter, and what a failing input costs. The
+// expected values are jq 1.7's.
+func TestJqInputs(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	two := file("two", "{\"a\":1}\n{\"a\":2}\n")
+	missing := filepath.Join(dir, "missing")
+	long := strings.Repeat("x", 9<<20)
+	for _, c := range []struct {
+		name  string
+		args  []string
+		input string
+		want  string
+		code  int
+	}{
+		{"numbers as written", []string{"-c", "."}, `[12345678901234567890,1.10,1e1000]`, "[12345678901234567890,1.10,1e1000]\n", 0},
+		{"argjson number", []string{"-n", "--argjson", "x", "9007199254740993", "$x"}, "", "9007199254740993\n", 0},
+		{"raw keeps CR", []string{"-R", "."}, "x\r\ny", "\"x\\r\"\n\"y\"\n", 0},
+		{"raw without input", []string{"-R", "."}, "", "", 0},
+		{"raw long line", []string{"-R", "length"}, long, "9437184\n", 0},
+		{"error costs one input", []string{".+1"}, `1 "x" 3`, "2\n4\n", 5},
+		{"values before broken JSON", []string{"."}, "1 2 {bad", "1\n2\n", 2},
+		{"missing file", []string{"-c", ".", missing, two}, "", "{\"a\":1}\n{\"a\":2}\n", 2},
+		{"file before -f", []string{two, "-f", file("p.jq", ".a")}, "", "1\n2\n", 0},
+		{"inputs", []string{"-nc", "[inputs.a]", two}, "", "[1,2]\n", 0},
+		{"input", []string{"-c", "[.a,input.a]", two}, "", "[1,2]\n", 0},
+		{"halt", []string{"-n", "1,halt,2"}, "", "1\n", 0},
+		{"halt_error", []string{"-n", `"x"|halt_error(3)`}, "", "", 3},
+	} {
+		if got, code := captureIn(t, Run, c.args, c.input); got != c.want || code != c.code {
+			t.Errorf("%s: code %d, %.80q, want %d, %.80q", c.name, code, got, c.code, c.want)
+		}
+	}
+	t.Setenv("AKMESH_JQ_TEST", "da")
+	if got, _ := captureIn(t, Run, []string{"-n", "env.AKMESH_JQ_TEST, $ENV.AKMESH_JQ_TEST"}, ""); got != "\"da\"\n\"da\"\n" {
+		t.Errorf("env: %q", got)
+	}
+}
+
+// TestJqStreams: a value is answered when it arrives, not at the end of input.
+func TestJqStreams(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int)
+	go func() { done <- Run([]string{"-c", "."}, inR, outW, os.Stderr) }()
+	inW.WriteString("{\"a\":1}\n")
+	outR.SetReadDeadline(time.Now().Add(10 * time.Second))
+	line, err := bufio.NewReader(outR).ReadString('\n')
+	if err != nil || line != "{\"a\":1}\n" {
+		t.Errorf("before the end of input: %q, %v", line, err)
+	}
+	inW.Close()
+	go io.Copy(io.Discard, outR)
+	<-done
 }

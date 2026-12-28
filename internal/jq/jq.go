@@ -98,8 +98,8 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			if !ok {
 				return 2
 			}
-			var parsed any
-			if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+			parsed, err := parseJSON(text)
+			if err != nil {
 				fmt.Fprintf(stderr, "jq: invalid JSON for --argjson %s: %v\n", name, err)
 				return 2
 			}
@@ -157,6 +157,10 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	}
 
 	if progFile != "" {
+		if haveProg {
+			// "jq FILE -f PROG": the operand came before -f was seen.
+			files = append([]string{program}, files...)
+		}
 		data, err := os.ReadFile(progFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "jq: %v\n", err)
@@ -174,7 +178,16 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "jq: error: %v\n", err)
 		return jqExitCompile
 	}
-	opts := []gojq.CompilerOption{}
+	in := &inputs{files: files, stdin: stdin, stderr: stderr}
+	switch {
+	case rawInput:
+		in.lines = bufio.NewReader(in)
+	default:
+		in.values = json.NewDecoder(in)
+		in.values.UseNumber()
+	}
+	in.slurp = slurp
+	opts := []gojq.CompilerOption{gojq.WithEnvironLoader(os.Environ), gojq.WithInputIter(in)}
 	if len(varNames) > 0 {
 		opts = append(opts, gojq.WithVariables(varNames))
 	}
@@ -184,25 +197,36 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		return jqExitCompile
 	}
 
-	inputs, cleanup, err := collectInputs(files, rawInput, slurp, nullInput, stdin)
-	if err != nil {
-		fmt.Fprintf(stderr, "jq: %v\n", err)
-		return 2
-	}
-	defer cleanup()
-
 	lastOutput := false
 	hadOutput := false
-	for _, input := range inputs {
+	exit := 0
+	for {
+		var input any
+		if !nullInput {
+			v, ok := in.Next()
+			if !ok {
+				break
+			}
+			if err, isErr := v.(error); isErr {
+				fmt.Fprintf(stderr, "jq: %v\n", err)
+				return 2
+			}
+			input = v
+		}
 		iter := code.Run(input, varValues...)
 		for {
 			v, ok := iter.Next()
 			if !ok {
 				break
 			}
+			if halt, isHalt := v.(*gojq.HaltError); isHalt {
+				return writeHalt(stderr, halt)
+			}
 			if e, isErr := v.(error); isErr {
+				// The next input still gets its turn, as in jq.
 				fmt.Fprintf(stderr, "jq: error: %v\n", e)
-				return jqExitRuntime
+				exit = jqExitRuntime
+				break
 			}
 			hadOutput = true
 			lastOutput = v != nil && v != false
@@ -211,6 +235,15 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				return 5
 			}
 		}
+		if nullInput {
+			break
+		}
+	}
+	if in.missing {
+		return 2
+	}
+	if exit != 0 {
+		return exit
 	}
 	if exitStat {
 		switch {
@@ -261,62 +294,141 @@ func writeJqValue(stdout *os.File, v any, raw, compact, join bool) error {
 	return err
 }
 
-// collectInputs gathers the input values: JSON documents from files or stdin,
-// one string per line with -R, an array with -s, a single null with -n.
-func collectInputs(files []string, raw, slurp, nullInput bool, stdin *os.File) ([]any, func(), error) {
-	cleanup := func() {}
-	if nullInput {
-		return []any{nil}, cleanup, nil
+// writeHalt ends the program for halt and halt_error: a string goes to stderr
+// as it stands, any other value as JSON.
+func writeHalt(stderr *os.File, halt *gojq.HaltError) int {
+	switch v := halt.Value().(type) {
+	case nil:
+	case string:
+		stderr.WriteString(v)
+	default:
+		if data, err := gojq.Marshal(v); err == nil {
+			fmt.Fprintf(stderr, "%s\n", data)
+		}
 	}
-	var reader io.Reader = stdin
-	if len(files) > 0 {
-		var bufs []string
-		for _, f := range files {
-			data, err := os.ReadFile(f)
-			if err != nil {
-				return nil, cleanup, err
-			}
-			bufs = append(bufs, string(data))
-		}
-		reader = strings.NewReader(strings.Join(bufs, "\n"))
-	}
-	if raw {
-		data, err := io.ReadAll(reader)
-		if err != nil {
-			return nil, cleanup, err
-		}
-		if slurp {
-			return []any{string(data)}, cleanup, nil
-		}
-		var out []any
-		scanner := bufio.NewScanner(bytes.NewReader(data))
-		scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-		for scanner.Scan() {
-			out = append(out, scanner.Text())
-		}
-		if len(out) == 0 {
-			out = append(out, "")
-		}
-		return out, cleanup, nil
-	}
-	dec := json.NewDecoder(reader)
-	dec.UseNumber()
-	var out []any
+	return halt.ExitCode()
+}
+
+// inputs hands out the input values one at a time, to the main loop and to
+// input/inputs alike: JSON documents from files or stdin, one string per line
+// with -R, everything as one value with -s. Reading ahead would keep the output
+// of "tail -f log | jq ." back until the end of the input.
+type inputs struct {
+	files   []string
+	stdin   *os.File
+	stderr  io.Writer
+	cur     io.Reader
+	started bool
+	missing bool // a file could not be read; the others still are
+	values  *json.Decoder
+	lines   *bufio.Reader
+	slurp   bool
+	done    bool
+}
+
+// Read joins the files. Between JSON files a newline keeps the last number of
+// one from running into the next.
+func (in *inputs) Read(p []byte) (int, error) {
 	for {
-		var v any
-		err := dec.Decode(&v)
+		if in.cur != nil {
+			n, err := in.cur.Read(p)
+			if n > 0 || err == nil {
+				return n, nil
+			}
+			if err != io.EOF {
+				return 0, err
+			}
+			if f, ok := in.cur.(*os.File); ok && f != in.stdin {
+				f.Close()
+				in.cur = nil
+				if in.values != nil {
+					in.cur = strings.NewReader("\n")
+				}
+				continue
+			}
+			in.cur = nil
+		}
+		if len(in.files) == 0 {
+			if in.started {
+				return 0, io.EOF
+			}
+			in.started, in.cur = true, in.stdin
+			continue
+		}
+		in.started = true
+		f, err := os.Open(in.files[0])
+		in.files = in.files[1:]
+		if err != nil {
+			fmt.Fprintf(in.stderr, "jq: %v\n", err)
+			in.missing = true
+			continue
+		}
+		in.cur = f
+	}
+}
+
+// Next returns the next input value, or an error as the value and then nothing.
+func (in *inputs) Next() (any, bool) {
+	if in.done {
+		return nil, false
+	}
+	if !in.slurp {
+		v, err := in.one()
+		if err != nil {
+			in.done = true
+			return err, err != io.EOF
+		}
+		return v, true
+	}
+	in.done = true
+	if in.lines != nil {
+		data, err := io.ReadAll(in.lines)
+		if err != nil {
+			return err, true
+		}
+		return string(data), true
+	}
+	all := []any{}
+	for {
+		v, err := in.one()
 		if err == io.EOF {
-			break
+			return all, true
 		}
 		if err != nil {
-			return nil, cleanup, fmt.Errorf("invalid JSON: %v", err)
+			return err, true
 		}
-		out = append(out, normalizeNumbers(v))
+		all = append(all, v)
 	}
-	if slurp {
-		return []any{out}, cleanup, nil
+}
+
+func (in *inputs) one() (any, error) {
+	if in.lines != nil {
+		line, err := in.lines.ReadString('\n')
+		if err != nil && (err != io.EOF || line == "") {
+			return nil, err
+		}
+		return strings.TrimSuffix(line, "\n"), nil
 	}
-	return out, cleanup, nil
+	var v any
+	err := in.values.Decode(&v)
+	if err != nil && err != io.EOF {
+		err = fmt.Errorf("invalid JSON: %v", err)
+	}
+	return v, err
+}
+
+// parseJSON reads exactly one JSON value and keeps its numbers as written:
+// gojq computes with json.Number and prints an untouched one unchanged.
+func parseJSON(text string) (any, error) {
+	if !json.Valid([]byte(text)) {
+		var v any
+		return nil, json.Unmarshal([]byte(text), &v)
+	}
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	var v any
+	err := dec.Decode(&v)
+	return v, err
 }
 
 // readJSONValues reads every JSON value in a file, for --slurpfile.
@@ -337,35 +449,9 @@ func readJSONValues(path string) ([]any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: invalid JSON: %v", path, err)
 		}
-		out = append(out, normalizeNumbers(v))
+		out = append(out, v)
 	}
 	return out, nil
-}
-
-// normalizeNumbers turns json.Number into int or float64, which is what gojq
-// accepts and what jq prints.
-func normalizeNumbers(v any) any {
-	switch x := v.(type) {
-	case map[string]any:
-		for k, item := range x {
-			x[k] = normalizeNumbers(item)
-		}
-		return x
-	case []any:
-		for i, item := range x {
-			x[i] = normalizeNumbers(item)
-		}
-		return x
-	case json.Number:
-		if n, err := x.Int64(); err == nil {
-			return int(n)
-		}
-		if f, err := x.Float64(); err == nil {
-			return f
-		}
-		return x.String()
-	}
-	return v
 }
 
 func printJqHelp(stdout *os.File) {

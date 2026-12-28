@@ -175,11 +175,12 @@ func TestCurlCookieJar(t *testing.T) {
 	if !strings.Contains(out, "cookie=abc123") {
 		t.Fatalf("cookie not sent: %q", out)
 	}
+	// curl writes the file, but only received cookies go into it.
 	data, err := os.ReadFile(jar)
 	if err != nil {
 		t.Fatalf("jar not written: %v", err)
 	}
-	if !strings.Contains(string(data), "sitzung") {
+	if strings.Contains(string(data), "sitzung") {
 		t.Fatalf("jar content: %q", data)
 	}
 }

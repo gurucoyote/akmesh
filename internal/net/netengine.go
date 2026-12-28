@@ -3,7 +3,6 @@
 package net
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -40,31 +39,35 @@ const (
 // netOptions is the shared request description. curl and wget both fill it, so
 // redirects, cookies, timeouts and error texts cannot drift apart.
 type netOptions struct {
-	Method      string
-	URL         string
-	Headers     []string
-	Data        []string
-	DataRaw     string
-	DataFile    string
-	Form        []string
-	User        string
-	UserAgent   string
-	Referer     string
-	Head        bool
-	Include     bool
-	Silent      bool
-	ShowError   bool
-	Fail        bool
-	Follow      bool
-	MaxRedirs   int
-	Output      string
-	Remote      bool
-	Insecure    bool
-	Proxy       string
-	MaxTime     time.Duration
-	Connect     time.Duration
-	Cookies     []string
+	Method    string
+	URL       string
+	Headers   []string
+	Data      []string
+	DataRaw   string
+	DataFile  string
+	Form      []string
+	User      string
+	UserAgent string
+	Referer   string
+	Head      bool
+	Include   bool
+	Silent    bool
+	ShowError bool
+	Fail      bool
+	Follow    bool
+	MaxRedirs int
+	Output    string
+	Remote    bool
+	Insecure  bool
+	Proxy     string
+	MaxTime   time.Duration
+	Connect   time.Duration
+	Cookies   []string
+	// CookieFiles are read (-b FILE), JarFile is written (-c FILE).
+	CookieFiles []string
 	JarFile     string
+	// cookies outlives one request, so several URLs share what they were given.
+	cookies     *cookieStore
 	Range       string
 	Upload      string
 	AsGet       bool
@@ -169,6 +172,18 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 		contentType = ""
 	}
 
+	if opts.cookies == nil {
+		opts.cookies = openCookies(opts, stderr)
+	}
+	if opts.JarFile != "" && opts.cookies != nil {
+		// Also after a failed request: a login page may answer 401 and still
+		// hand out the session.
+		defer func() {
+			if err := opts.cookies.save(opts.JarFile); err != nil {
+				fmt.Fprintf(stderr, "cookie jar: %v\n", err)
+			}
+		}()
+	}
 	client, err := buildClient(opts, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
@@ -209,6 +224,10 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 	if opts.User != "" {
 		user, pass, _ := strings.Cut(opts.User, ":")
 		req.SetBasicAuth(user, pass)
+	}
+	if len(opts.Cookies) > 0 {
+		// As typed: "a=1; b=2" is two cookies, and none of them go into the jar.
+		req.Header.Set("Cookie", strings.Join(opts.Cookies, "; "))
 	}
 	if opts.Range != "" {
 		r := opts.Range
@@ -302,11 +321,6 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 			vars.url = resp.Request.URL.String()
 		}
 		fmt.Fprint(stdout, expandWriteOut(opts.WriteOut, vars, stderr))
-	}
-	if opts.JarFile != "" {
-		if err := writeCookieFile(opts.JarFile, client, opts.URL); err != nil {
-			fmt.Fprintf(stderr, "cookie jar: %v\n", err)
-		}
 	}
 	return exitOK
 }
@@ -430,8 +444,10 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 	// The jar comes from a helper: TinyGo's standard library has no
 	// net/http/cookiejar, so a build tag swaps in nil and cookie options then
 	// report themselves as unsupported instead of breaking the build.
-	jar := newCookieJar()
-	client := &http.Client{Transport: transport, Jar: jar}
+	client := &http.Client{Transport: transport}
+	if opts.cookies != nil {
+		client.Jar = opts.cookies
+	}
 	if opts.MaxTime > 0 {
 		client.Timeout = opts.MaxTime
 	}
@@ -473,32 +489,6 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 	} else {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
-		}
-	}
-	if len(opts.Cookies) > 0 {
-		if jar == nil {
-			fmt.Fprintln(stderr, "curl: cookies are not supported in this build")
-		}
-	}
-	if len(opts.Cookies) > 0 && jar != nil {
-		u, err := url.Parse(opts.URL)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range opts.Cookies {
-			name, value, ok := strings.Cut(c, "=")
-			if !ok {
-				continue
-			}
-			jar.SetCookies(u, []*http.Cookie{{Name: strings.TrimSpace(name), Value: strings.TrimSpace(value)}})
-		}
-	}
-	if opts.JarFile != "" && jar != nil {
-		if cookies, err := readCookieFile(opts.JarFile); err == nil {
-			u, err := url.Parse(opts.URL)
-			if err == nil {
-				jar.SetCookies(u, cookies)
-			}
 		}
 	}
 	return client, nil
@@ -585,66 +575,7 @@ func openOutput(opts netOptions, requestURL string, stdout *os.File) (io.Writer,
 	if err != nil {
 		return nil, nil, err
 	}
-	if opts.JarFile != "" {
-		// written after the transfer in the caller's defer is too late for the
-		// jar, so the caller re-reads it; nothing to do here.
-	}
 	return f, func() { f.Close() }, nil
-}
-
-// readCookieFile reads a Netscape style cookies.txt. Only the fields we write
-// ourselves are used; anything else is ignored.
-func readCookieFile(path string) ([]*http.Cookie, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var cookies []*http.Cookie
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Split(line, "\t")
-		if len(fields) < 7 {
-			continue
-		}
-		cookies = append(cookies, &http.Cookie{
-			Domain: fields[0],
-			Path:   fields[2],
-			Name:   fields[5],
-			Value:  fields[6],
-		})
-	}
-	return cookies, scanner.Err()
-}
-
-// writeCookieFile stores the jar in the same simple format.
-func writeCookieFile(path string, client *http.Client, rawURL string) error {
-	if client.Jar == nil {
-		return nil
-	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return err
-	}
-	cookies := client.Jar.Cookies(u)
-	if len(cookies) == 0 {
-		return nil
-	}
-	var b strings.Builder
-	b.WriteString("# Netscape HTTP Cookie File\n")
-	for _, c := range cookies {
-		domain := c.Domain
-		if domain == "" {
-			domain = u.Hostname()
-		}
-		expiry := max(c.Expires.Unix(), 0)
-		fmt.Fprintf(&b, "%s\tFALSE\t/\tFALSE\t%d\t%s\t%s\n", domain, expiry, c.Name, c.Value)
-	}
-	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
 // parseSeconds accepts "10", "10s" and Go durations.

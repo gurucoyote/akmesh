@@ -227,7 +227,7 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				if strings.Contains(v, "=") {
 					opts.Cookies = append(opts.Cookies, v)
 				} else {
-					opts.JarFile = v
+					opts.CookieFiles = append(opts.CookieFiles, v)
 				}
 			case "cookie-jar":
 				v, ok := takeValue()
@@ -326,7 +326,7 @@ func applyCurlShort(ch byte, value string, opts *netOptions, stderr *os.File) in
 		if strings.Contains(value, "=") {
 			opts.Cookies = append(opts.Cookies, value)
 		} else {
-			opts.JarFile = value
+			opts.CookieFiles = append(opts.CookieFiles, value)
 		}
 	case 'c':
 		opts.JarFile = value

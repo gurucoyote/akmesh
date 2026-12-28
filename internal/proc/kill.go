@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,9 +21,21 @@ import (
 func runKill(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	sigName := "TERM"
 	var pids []int
+	given := false // after a signal or --, a negative number is a process group
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case a == "--":
+			given = true
+			continue
+		case given && len(a) > 1 && a[0] == '-' && isNumber(a[1:]):
+			pid, err := strconv.Atoi(a)
+			if err != nil {
+				fmt.Fprintf(stderr, "kill: bad pid %q\n", a)
+				return 2
+			}
+			pids = append(pids, pid)
+			continue
 		case a == "-l" || a == "--list":
 			return runKillList(args[i+1:], stdout, stderr)
 		case a == "-s" || a == "--signal":
@@ -47,7 +60,9 @@ func runKill(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				return 2
 			}
 			pids = append(pids, pid)
+			continue
 		}
+		given = true
 	}
 	if len(pids) == 0 {
 		fmt.Fprintln(stderr, "usage: kill [-SIGNAL] PID...")
@@ -159,12 +174,13 @@ func runKillall(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	}
 	self := os.Getpid()
 	reader := bufio.NewReader(stdin)
-	killed := 0
+	killed := map[string]bool{} // by the name asked for
 	for _, p := range procs {
 		if p.PID == self {
 			continue
 		}
-		if !matchesName(p, names) {
+		i := slices.IndexFunc(names, func(name string) bool { return matchesName(p, []string{name}) })
+		if i < 0 {
 			continue
 		}
 		if interactive {
@@ -181,20 +197,24 @@ func runKillall(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			}
 			continue
 		}
-		killed++
+		killed[names[i]] = true
 		if wait && !waitGone(p.PID, 30*time.Second) {
 			if !quiet {
 				fmt.Fprintf(stderr, "killall: %s(%d) did not exit within 30s\n", p.Comm, p.PID)
 			}
 		}
 	}
-	if killed == 0 {
-		if !quiet {
-			fmt.Fprintf(stderr, "killall: no process found for %s\n", strings.Join(names, ", "))
+	code := 0
+	for _, name := range names {
+		if killed[name] {
+			continue
 		}
-		return 1
+		code = 1
+		if !quiet {
+			fmt.Fprintf(stderr, "killall: no process found for %s\n", name)
+		}
 	}
-	return 0
+	return code
 }
 
 // matchesName compares without a trailing .exe and case-insensitively. The

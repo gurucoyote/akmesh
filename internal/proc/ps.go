@@ -4,6 +4,7 @@ import (
 	"github.com/gurucoyote/akmesh/internal/shared"
 	"slices"
 
+	"cmp"
 	"fmt"
 	"os"
 	"strconv"
@@ -18,6 +19,7 @@ type procInfo struct {
 	PID     int
 	PPID    int
 	User    string
+	UID     string
 	Stat    string
 	CPUTime time.Duration
 	Elapsed time.Duration
@@ -52,7 +54,7 @@ var psFields = []psField{
 	{"pid", "PID", true, func(p procInfo) string { return strconv.Itoa(p.PID) }},
 	{"ppid", "PPID", true, func(p procInfo) string { return strconv.Itoa(p.PPID) }},
 	{"user", "USER", false, func(p procInfo) string { return orDash(p.User) }},
-	{"uid", "UID", false, func(p procInfo) string { return orDash(p.User) }},
+	{"uid", "UID", true, func(p procInfo) string { return orDash(cmp.Or(p.UID, p.User)) }},
 	{"stat", "STAT", false, func(p procInfo) string { return orDash(p.Stat) }},
 	{"time", "TIME", true, func(p procInfo) string { return formatCPUTime(p.CPUTime) }},
 	{"etime", "ELAPSED", true, func(p procInfo) string { return formatElapsed(p.Elapsed) }},
@@ -81,6 +83,7 @@ var (
 	auxCommand = psField{"cmd", "COMMAND", false, func(p procInfo) string {
 		return orDash(p.command())
 	}}
+	fullUID = psField{"uid", "UID", false, func(p procInfo) string { return orDash(p.User) }}
 	// cmdComm is CMD as the default layout prints it: the command name, not the
 	// whole command line. procps shows "sh" there and the full line only under
 	// -f, -o cmd or aux (acmesh-rmx).
@@ -237,8 +240,9 @@ func (r psRequest) columnsFor() []psField {
 		cols := byName("user", "pid", "pcpu", "pmem", "vsz", "rss", "tty", "stat")
 		return append(cols, auxStart, auxTime, auxCommand)
 	case r.full:
-		// UID PID PPID C STIME TTY TIME CMD, as ps -f and ps -ef.
-		return byName("uid", "pid", "ppid", "c", "stime", "tty", "time", "cmd")
+		// UID PID PPID C STIME TTY TIME CMD, as ps -f and ps -ef, where UID is
+		// the name; only -o uid is the number.
+		return append([]psField{fullUID}, byName("pid", "ppid", "c", "stime", "tty", "time", "cmd")...)
 	}
 	// procps prints the command NAME in the default layout, and the full
 	// command line only in -f, -o cmd and aux.
@@ -294,7 +298,7 @@ func parsePS(args []string) (psRequest, error) {
 			if err != nil {
 				return req, err
 			}
-			req.fields = fields
+			req.fields = append(req.fields, fields...)
 			req.defaults = false
 			req.full = false
 		case strings.HasPrefix(a, "-eo="):
@@ -302,7 +306,7 @@ func parsePS(args []string) (psRequest, error) {
 			if err != nil {
 				return req, err
 			}
-			req.fields = fields
+			req.fields = append(req.fields, fields...)
 			req.defaults, req.full = false, false
 		case a == "-p" || a == "--pid":
 			if i+1 >= len(args) {
@@ -453,6 +457,9 @@ func runPS(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	}
 	selected := selectProcs(procs, req)
 	printTable(stdout, req.columnsFor(), selected)
+	if len(selected) == 0 {
+		return 1 // "ps -p PID" is how a script asks whether it still runs
+	}
 	return 0
 }
 
@@ -486,8 +493,8 @@ func commWanted(p procInfo, comms []string) bool {
 	return slices.Contains(comms, p.Comm)
 }
 
-// selectProcs applies the filters of the request; several selectors at once are
-// combined with AND, as procps does.
+// selectProcs applies the filters of the request; several selectors at once add
+// up, as in procps.
 func selectProcs(procs []procInfo, req psRequest) []procInfo {
 	// -e/-A selects everything and wins over a filter, as in procps: "ps -e -u
 	// root" lists all processes, not root's only (acmesh-rmx).
@@ -506,19 +513,9 @@ func selectProcs(procs []procInfo, req psRequest) []procInfo {
 		byUID := shared.ReadPasswd()
 		var out []procInfo
 		for _, p := range procs {
-			if req.hasPID && !want[p.PID] {
-				continue
+			if want[p.PID] || parents[p.PPID] || userWanted(p, req.users, byUID) || commWanted(p, req.comms) {
+				out = append(out, p)
 			}
-			if len(req.users) > 0 && !userWanted(p, req.users, byUID) {
-				continue
-			}
-			if req.hasPPID && !parents[p.PPID] {
-				continue
-			}
-			if len(req.comms) > 0 && !commWanted(p, req.comms) {
-				continue
-			}
-			out = append(out, p)
 		}
 		return out
 	}

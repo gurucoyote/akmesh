@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/user"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 type pgrepOpts struct {
 	full    bool   // -f: match the whole command line, not the name
 	exact   bool   // -x: the whole name has to match, not a part
-	user    string // -u: only processes of this user
+	user    string // -u: only processes of these users, by comma
 	ppid    int    // -P: only children of this pid
 	newest  bool   // -n: only the youngest match
 	oldest  bool   // -o: only the oldest match
@@ -117,7 +118,9 @@ func parsePgrepArgs(args []string, allowSignal bool) (pgrepOpts, string, error) 
 func pgrepSelect(procs []procInfo, o pgrepOpts) []procInfo {
 	var out []procInfo
 	for _, p := range procs {
-		if o.user != "" && !sameUser(p.User, o.user) {
+		if o.user != "" && !slices.ContainsFunc(splitList(o.user), func(want string) bool {
+			return sameUser(p.User, resolveUser(want))
+		}) {
 			continue
 		}
 		if o.ppid != 0 && p.PPID != o.ppid {
@@ -215,7 +218,6 @@ func sameUser(have, want string) bool {
 // runPgrep prints the pids of the processes that match, one per line.
 func runPgrep(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	o, _, err := parsePgrepArgs(args, false)
-	o.user = resolveUser(o.user)
 	if err != nil {
 		fmt.Fprintf(stderr, "pgrep: %v\nusage: pgrep [-flxancv] [-u USER] [-P PPID] [-d SEP] PATTERN\n", err)
 		return 2
@@ -225,12 +227,14 @@ func runPgrep(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "pgrep: %v\n", err)
 		return 1
 	}
-	found := pgrepSelect(procs, o)
+	found := pkillTargets(procs, o, os.Getpid())
+	if o.count {
+		fmt.Fprintf(stdout, "%d\n", len(found))
+	}
 	if len(found) == 0 {
 		return 1
 	}
 	if o.count {
-		fmt.Fprintf(stdout, "%d\n", len(found))
 		return 0
 	}
 	var b strings.Builder
@@ -258,7 +262,6 @@ func runPgrep(args []string, stdin *os.File, stdout, stderr *os.File) int {
 // shell.
 func runPkill(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	o, sigName, err := parsePgrepArgs(args, true)
-	o.user = resolveUser(o.user)
 	if err != nil {
 		fmt.Fprintf(stderr, "pkill: %v\nusage: pkill [-SIGNAL] [-f] [-x] [-u USER] [-P PPID] PATTERN\n", err)
 		return 2
@@ -292,19 +295,12 @@ func runPkill(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	return 0
 }
 
-// pkillTargets is what pkill signals: every match except the caller itself.
-// A separate function so that the exclusion can be tested without sending a
+// pkillTargets is what pgrep prints and pkill signals: every match except the
+// caller itself, whose own command line always holds the pattern. A separate function so that the exclusion can be tested without sending a
 // signal to anything - the first version of that test really did run
 // "pkill -f .*" and took the whole process group down.
 func pkillTargets(procs []procInfo, o pgrepOpts, self int) []procInfo {
-	var out []procInfo
-	for _, p := range pgrepSelect(procs, o) {
-		if p.PID == self {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
+	return pgrepSelect(slices.DeleteFunc(slices.Clone(procs), func(p procInfo) bool { return p.PID == self }), o)
 }
 
 // waitGone waits until no process with this pid is left, so that killall -w

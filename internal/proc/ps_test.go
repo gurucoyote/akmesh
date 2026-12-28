@@ -333,13 +333,13 @@ func TestSelectByUserPpidAndComm(t *testing.T) {
 		t.Fatalf("ps -C sh = %v, want 10 21", pidsOf(got))
 	}
 
-	// Two selectors together are AND, as in procps.
-	req, err = parsePS([]string{"-u", "martin", "-C", "cursor"})
+	// Two selectors together add up, as in procps.
+	req, err = parsePS([]string{"-u", "martin", "-C", "init"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := selectProcs(procs, req); !same(got, 20) {
-		t.Fatalf("ps -u martin -C cursor = %v, want 20", pidsOf(got))
+	if got := selectProcs(procs, req); !same(got, 1, 20, 21) {
+		t.Fatalf("ps -u martin -C init = %v, want 1 20 21", pidsOf(got))
 	}
 
 	// -e selects everything and wins over a filter, as procps does.

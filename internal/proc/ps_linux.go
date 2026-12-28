@@ -154,11 +154,12 @@ func readProc(pid int, bootTime time.Time, users map[string]string, now time.Tim
 				continue
 			}
 			vals := strings.Fields(strings.TrimPrefix(line, "Uid:"))
-			if len(vals) > 0 {
-				if name, ok := users[vals[0]]; ok {
+			if len(vals) > 1 { // real, effective
+				info.UID = vals[1]
+				if name, ok := users[info.UID]; ok {
 					info.User = name
 				} else {
-					info.User = vals[0]
+					info.User = info.UID
 				}
 			}
 			break

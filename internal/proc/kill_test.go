@@ -2,9 +2,13 @@ package proc
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runProc(t *testing.T, cmd string, args []string) (string, string, int) {
@@ -71,5 +75,68 @@ func TestKillallWithoutMatchSaysSo(t *testing.T) {
 	}
 	if errText == "" {
 		t.Errorf("no message on stderr")
+	}
+}
+
+// TestKillReachesAProcessGroup: after a signal or -- a negative number is a
+// group, as in every kill.
+func TestKillReachesAProcessGroup(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("process groups")
+	}
+	for _, args := range [][]string{{"-9"}, {"--"}, {"-s", "TERM", "--"}} {
+		// setsid: the group is its own, so nothing else can be hit.
+		cmd := exec.Command("setsid", "sleep", "20")
+		if err := cmd.Start(); err != nil {
+			t.Skip(err)
+		}
+		pid := cmd.Process.Pid
+		for range 200 { // until the group exists
+			if out, _, _ := runProc(t, "ps", []string{"-o", "comm=", "-p", strconv.Itoa(pid)}); strings.TrimSpace(out) == "sleep" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		_, errText, code := runProc(t, "kill", append(args, "-"+strconv.Itoa(pid)))
+		if code != 0 {
+			_ = cmd.Process.Kill()
+			t.Errorf("kill %q -%d: exit %d (%s)", args, pid, code, errText)
+		}
+		_ = cmd.Wait()
+	}
+}
+
+// TestNothingSelected: the exit code is how a script asks whether a process is
+// still there.
+func TestNothingSelected(t *testing.T) {
+	if _, _, code := runProc(t, "ps", []string{"-p", "99999999"}); code != 1 {
+		t.Errorf("ps -p with a dead pid: exit %d, want 1", code)
+	}
+	if out, _, code := runProc(t, "pgrep", []string{"-c", "no-such-program"}); out != "0\n" || code != 1 {
+		t.Errorf("pgrep -c without a match: %q, exit %d, want 0 and 1", out, code)
+	}
+	self := strconv.Itoa(os.Getpid())
+	if out, _, _ := runProc(t, "pgrep", []string{"-f", "."}); strings.Contains("\n"+out, "\n"+self+"\n") {
+		t.Error("pgrep lists itself")
+	}
+}
+
+// TestPSFieldsAddUp: -o may be given more than once.
+func TestPSFieldsAddUp(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs /proc")
+	}
+	self := strconv.Itoa(os.Getpid())
+	out, _, _ := runProc(t, "ps", []string{"-o", "pid=", "-o", "uid=", "-p", self})
+	if got := strings.Fields(out); len(got) != 2 || got[0] != self || got[1] != strconv.Itoa(os.Geteuid()) {
+		t.Errorf("ps -o pid= -o uid=: %q", out)
+	}
+}
+
+// TestPgrepUserList: -u takes several users.
+func TestPgrepUserList(t *testing.T) {
+	procs := []procInfo{{PID: 1, User: "root", Comm: "a"}, {PID: 2, User: "x", Comm: "a"}, {PID: 3, User: "y", Comm: "a"}}
+	if got := pgrepSelect(procs, pgrepOpts{user: "0,x"}); len(got) != 2 {
+		t.Errorf("-u 0,x: %v", got)
 	}
 }

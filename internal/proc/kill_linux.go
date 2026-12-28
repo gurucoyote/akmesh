@@ -51,6 +51,15 @@ var signalTable = map[string]syscall.Signal{
 	"TSTP": syscall.SIGTSTP,
 	"TTIN": syscall.SIGTTIN,
 	"TTOU": syscall.SIGTTOU,
+	"URG":  syscall.SIGURG,
+	"XCPU": syscall.SIGXCPU,
+	"XFSZ": syscall.SIGXFSZ,
+
+	"VTALRM": syscall.SIGVTALRM,
+	"PROF":   syscall.SIGPROF,
+	"WINCH":  syscall.SIGWINCH,
+	"IO":     syscall.SIGIO,
+	"SYS":    syscall.SIGSYS,
 }
 
 func signalProcess(pid int, name string) error {

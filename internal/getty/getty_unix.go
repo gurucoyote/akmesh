@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/gurucoyote/akmesh/internal/login"
 )
 
@@ -68,8 +70,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		case strings.HasPrefix(a, "-"):
 			fmt.Fprintf(stderr, "getty: unknown option %q\n", a)
 			return 2
-		default:
+		case ttyPath == "" && strings.Trim(a, "0123456789,") != "":
 			ttyPath = a
+		default:
+			// "getty 38400 tty1 vt100": the baud rate and the terminal type are
+			// not the terminal.
 		}
 	}
 
@@ -146,8 +151,26 @@ func openSession(ttyPath string, stdin io.Reader, stdout, stderr io.Writer) (*se
 	return &session{in: f, out: f, err: f, file: f}, nil
 }
 
+// openTerminal makes the tty the terminal of this process: the controlling one
+// of an own session, and descriptors 0 to 2. login replaces this process with the
+// shell, which inherits those three and nothing else - it read init's /dev/null.
 func openTerminal(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDWR, 0)
+	if !strings.HasPrefix(path, "/") {
+		path = "/dev/" + path // inittab says "getty 38400 tty1"
+	}
+	_, _ = unix.Setsid() // fails when init already gave us a session
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	_ = unix.IoctlSetInt(int(f.Fd()), unix.TIOCSCTTY, 0)
+	for fd := range 3 {
+		if err := unix.Dup2(int(f.Fd()), fd); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
 }
 
 // readLine reads one line without a terminal library: getty only needs the name,
@@ -206,5 +229,6 @@ func expandIssue(text, host, tty string, at time.Time) string {
 
 // defaultLogin runs the session in this process.
 func defaultLogin(name string, in io.Reader, out, err io.Writer) int {
-	return login.Run([]string{name}, in, out, err)
+	// "--": the name comes from whoever sits at the terminal, "-f" is not theirs.
+	return login.Run([]string{"--", name}, in, out, err)
 }

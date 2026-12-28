@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,12 +55,24 @@ func TestMaxRedirsCountsAsCurl(t *testing.T) {
 }
 
 // TestPolicyHoldsForEveryHop: an allowed host must not be a way to a forbidden
-// one, neither by redirect nor by --resolve or --proxy.
+// one, neither by redirect nor by --resolve or --proxy. A policy holds for a
+// whole process and for good, so curl runs in a child: this test binary again.
 func TestPolicyHoldsForEveryHop(t *testing.T) {
+	const argsEnv = "AKMESH_TEST_CURL_ARGS"
+	if args := os.Getenv(argsEnv); args != "" {
+		os.Exit(runCurl(strings.Fields(args), os.Stdin, os.Stdout, os.Stderr))
+	}
+	if ok, why := policy.Supported(); !ok {
+		t.Skip(why)
+	}
 	hits := 0
 	forbidden := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
 	defer forbidden.Close()
-	allowed := httptest.NewServer(http.RedirectHandler(forbidden.URL, http.StatusFound))
+	allowed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/away" {
+			http.Redirect(w, r, forbidden.URL, http.StatusFound)
+		}
+	}))
 	defer allowed.Close()
 
 	file := filepath.Join(t.TempDir(), "policy.json")
@@ -67,25 +80,18 @@ func TestPolicyHoldsForEveryHop(t *testing.T) {
 	if err := os.WriteFile(file, []byte(rules), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// AKMESH_CONFINED skips Landlock: only the host list is under test.
-	t.Setenv("AKMESH_POLICY", file)
-	t.Setenv("AKMESH_CONFINED", "1")
-	if err := policy.InitFromEnv(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		os.Unsetenv("AKMESH_POLICY")
-		policy.InitFromEnv()
-	}()
-
 	port := forbidden.URL[strings.LastIndex(forbidden.URL, ":")+1:]
-	for _, args := range [][]string{
-		{"-sL", allowed.URL},
-		{"-s", "--resolve", "name.test:" + port + ":127.0.0.1", "http://name.test:" + port},
-		{"-s", "--proxy", forbidden.URL, "http://name.test/"},
+	for args, wantOK := range map[string]bool{
+		"-sS " + allowed.URL:            true,
+		"-sSL " + allowed.URL + "/away": false,
+		"-sS --resolve name.test:" + port + ":127.0.0.1 http://name.test:" + port: false,
+		"-sS --proxy " + forbidden.URL + " http://name.test/":                     false,
 	} {
-		if _, code := capture(t, runCurl, args); code == 0 {
-			t.Errorf("%v succeeded", args)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestPolicyHoldsForEveryHop$")
+		cmd.Env = append(os.Environ(), "AKMESH_POLICY="+file, argsEnv+"="+args)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != wantOK || !wantOK && !strings.Contains(string(out), "policy") {
+			t.Errorf("curl %s: %v, output %q", args, err, out)
 		}
 	}
 	if hits != 0 {

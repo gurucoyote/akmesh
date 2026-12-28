@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -45,9 +46,8 @@ func usage(w io.Writer) {
 
 // entry is what the expression is evaluated against.
 type entry struct {
-	path  string // the path as printed, with the "./" prefix under the root "."
+	path  string // the path as printed: the start path as given, then the names
 	name  string // base name
-	root  string
 	depth int
 	info  os.FileInfo
 }
@@ -61,16 +61,25 @@ type runner struct {
 	now    time.Time
 	quit   bool
 	code   int
-	// -exec CMD {} + collects its matches and runs once at the end.
-	plusCmd []string
-	plus    []string
-	dev     uint64
-	hasDev  bool
+	dev    uint64
+	hasDev bool
 }
+
+// batch collects the matches of one "-exec CMD {} +". Every such action has its
+// own: "-name a -exec rm {} + -o -name b -exec ls {} +" must not mix them.
+type batch struct {
+	argv  []string
+	paths []string
+	size  int
+}
+
+// maxBatchBytes keeps a command line below the kernel's limit; 128 KiB is what
+// GNU uses.
+const maxBatchBytes = 128 << 10
 
 // printf writes one entry formatted with -printf.
 func (r *runner) printf(format string, e *entry) {
-	fmt.Fprint(r.out, printfFormat(unescapeFormat(format), e.info, e.path))
+	fmt.Fprint(r.out, printfFormat(unescapeFormat(format), e))
 }
 
 func (r *runner) print(e *entry, nul bool) {
@@ -92,77 +101,94 @@ func (r *runner) isEmpty(e *entry) bool {
 		names, err := f.Readdirnames(1)
 		return err != nil || len(names) == 0
 	}
-	return e.info.Size() == 0
+	return e.info.Mode().IsRegular() && e.info.Size() == 0
 }
 
-func (r *runner) delete(e *entry) {
+func (r *runner) delete(e *entry) bool {
+	if e.path == "." {
+		// No system can remove ".", and GNU skips it without a word.
+		return true
+	}
 	if err := os.Remove(e.path); err != nil {
 		fmt.Fprintf(r.errOut, "find: %v\n", err)
 		r.code = 1
+		return false
 	}
+	return true
 }
 
-// exec runs a command once per match, with {} replaced by the path.
-func (r *runner) exec(argv []string, e *entry) {
+// exec runs a command once per match, with {} replaced by the path. It is true
+// when the command succeeded, so "-exec test ... ; -delete" deletes only what
+// passed the test.
+func (r *runner) exec(argv []string, e *entry) bool {
 	replaced := make([]string, len(argv))
 	for i, a := range argv {
 		replaced[i] = strings.ReplaceAll(a, "{}", e.path)
 	}
-	cmd := exec.Command(replaced[0], replaced[1:]...)
+	err := r.command(replaced)
+	if err == nil {
+		return true
+	}
+	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+		fmt.Fprintf(r.errOut, "find: %v\n", err)
+		r.code = 1
+	}
+	return false
+}
+
+func (r *runner) command(argv []string) error {
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = r.stdin, r.out, r.errOut
-	if err := cmd.Run(); err != nil {
-		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
-			fmt.Fprintf(r.errOut, "find: %v\n", err)
-			r.code = 1
-		}
-	}
+	return cmd.Run()
 }
 
-// execPlus collects the matches for one run at the end, which is what
-// "-exec CMD {} +" means.
-func (r *runner) execPlus(argv []string, e *entry) {
-	if r.plusCmd == nil {
-		r.plusCmd = argv
+// add collects one match and runs the command when the line is long enough.
+func (r *runner) add(b *batch, e *entry) {
+	if b.size+len(e.path) > maxBatchBytes {
+		r.runBatch(b)
 	}
-	r.plus = append(r.plus, e.path)
+	b.paths = append(b.paths, e.path)
+	b.size += len(e.path) + 1
 }
 
-func (r *runner) runPlus() {
-	if r.plusCmd == nil || len(r.plus) == 0 {
+// runBatch runs what was collected. Unlike with ";", a failing command makes
+// find itself fail.
+func (r *runner) runBatch(b *batch) {
+	if len(b.paths) == 0 {
 		return
 	}
-	var args []string
-	for _, a := range r.plusCmd {
-		// The placeholder carries the paths, so it is dropped here and the
-		// matches are appended after the fixed arguments.
-		if a == "{}" {
-			continue
-		}
-		args = append(args, a)
-	}
-	args = append(args, r.plus...)
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = r.stdin, r.out, r.errOut
-	if err := cmd.Run(); err != nil {
+	if err := r.command(append(slices.Clone(b.argv), b.paths...)); err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
 			fmt.Fprintf(r.errOut, "find: %v\n", err)
-			r.code = 1
 		}
+		r.code = 1
 	}
+	b.paths, b.size = nil, 0
 }
 
 // walk evaluates the expression over one path and, for a directory, over its
 // contents. The order comes from Readdirnames, which does not sort, and that is
-// the order GNU prints.
-func (r *runner) walk(path, name, root string, depth int, expr node, info os.FileInfo) {
-	e := &entry{path: path, name: name, root: root, depth: depth, info: info}
+// the order GNU prints. parents are the directories above, for -L only: a
+// symlink that leads back into one of them would never end.
+func (r *runner) walk(path, name string, depth int, expr node, info os.FileInfo, parents []os.FileInfo) {
+	e := &entry{path: path, name: name, depth: depth, info: info}
+	if r.opts.follow && info.IsDir() {
+		for _, p := range parents {
+			if os.SameFile(p, info) {
+				fmt.Fprintf(r.errOut, "find: File system loop detected at %s\n", path)
+				r.code = 1
+				return
+			}
+		}
+		parents = append(slices.Clip(parents), info)
+	}
 	if depth >= r.opts.minDepth && !r.opts.depthAlt {
 		expr.eval(r, e)
 		if r.quit {
 			return
 		}
 	}
-	if info.IsDir() && (r.opts.maxDepth < 0 || depth < r.opts.maxDepth) {
+	if info.IsDir() && (r.opts.maxDepth < 0 || depth < r.opts.maxDepth) && !r.otherDevice(info) {
 		f, err := os.Open(path)
 		if err != nil {
 			fmt.Fprintf(r.errOut, "find: %v\n", err)
@@ -182,24 +208,19 @@ func (r *runner) walk(path, name, root string, depth int, expr node, info os.Fil
 			if r.quit {
 				break
 			}
-			childPath := filepath.Join(path, child)
+			childPath := join(path, child)
 			childInfo, cerr := os.Lstat(childPath)
 			if cerr != nil {
 				fmt.Fprintf(r.errOut, "find: %v\n", cerr)
 				r.code = 1
 				continue
 			}
-			if r.opts.xdev {
-				if dev, ok := devOf(childInfo); ok && r.hasDev && dev != r.dev {
-					continue
-				}
-			}
 			if r.opts.follow && childInfo.Mode()&os.ModeSymlink != 0 {
 				if followed, ferr := os.Stat(childPath); ferr == nil {
 					childInfo = followed
 				}
 			}
-			r.walk(display(root, childPath), child, root, depth+1, expr, childInfo)
+			r.walk(childPath, child, depth+1, expr, childInfo, parents)
 		}
 	}
 	r.finish(e, expr)
@@ -215,16 +236,23 @@ func (r *runner) finish(e *entry, expr node) {
 	}
 }
 
-// display keeps the "./" prefix of the start path ".", because agents compare
-// that text with GNU's output.
-func display(root, path string) string {
-	if root != "." {
-		return path
+// otherDevice reports a mount point under -xdev: it is listed, not entered.
+func (r *runner) otherDevice(info os.FileInfo) bool {
+	dev, ok := devOf(info)
+	return r.opts.xdev && ok && r.hasDev && dev != r.dev
+}
+
+// join appends a name without cleaning the path: "./a" and "a/" keep their
+// spelling in everything below them, because agents compare that text with
+// GNU's output.
+func join(path, name string) string {
+	switch {
+	case path == ".":
+		return "./" + name
+	case os.IsPathSeparator(path[len(path)-1]):
+		return path + name
 	}
-	if path == "." || filepath.IsAbs(path) || strings.HasPrefix(path, "./") {
-		return path
-	}
-	return "./" + path
+	return path + string(os.PathSeparator) + name
 }
 
 // Run implements find for the akmesh dispatcher.
@@ -236,7 +264,6 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	r := &runner{out: stdout, errOut: stderr, stdin: stdin, opts: p.opts, now: time.Now()}
-	r.opts.maxDepth = p.opts.maxDepth
 	// -delete works on a directory only after its contents, so GNU turns
 	// -depth on for it.
 	if usesDelete(expr) {
@@ -244,8 +271,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	for _, root := range p.roots {
 		info, lerr := os.Lstat(root)
-		if lerr != nil && r.opts.follow {
-			info, lerr = os.Stat(root)
+		if lerr == nil && (r.opts.follow || r.opts.followRoots) {
+			if followed, serr := os.Stat(root); serr == nil {
+				info = followed
+			}
 		}
 		if lerr != nil {
 			fmt.Fprintf(stderr, "find: %v\n", lerr)
@@ -255,12 +284,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if dev, ok := devOf(info); ok {
 			r.dev, r.hasDev = dev, true
 		}
-		r.walk(display(root, root), root, root, 0, expr, info)
+		r.walk(root, filepath.Base(root), 0, expr, info, nil)
 		if r.quit {
 			break
 		}
 	}
-	r.runPlus()
+	for _, b := range p.batches {
+		r.runBatch(b)
+	}
 	return r.code
 }
 

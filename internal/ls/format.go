@@ -35,7 +35,7 @@ func (l lister) longText(e entry, w widths) string {
 	if l.o.inode {
 		fmt.Fprintf(&b, "%-*d ", w.inode, e.inode())
 	}
-	b.WriteString(modeString(e.mode))
+	b.WriteString(ModeString(e.mode))
 	b.WriteString(" ")
 	fmt.Fprintf(&b, "%*d ", w.links, e.links())
 	owner, group := l.ownerName(e), l.groupName(e)
@@ -53,9 +53,9 @@ func (l lister) longText(e entry, w widths) string {
 	return b.String()
 }
 
-// modeString is the ten-character mode: type letter, then rwx with the setuid,
+// ModeString is the ten-character mode: type letter, then rwx with the setuid,
 // setgid and sticky variants.
-func modeString(m os.FileMode) string {
+func ModeString(m os.FileMode) string {
 	var b [10]byte
 	switch {
 	case m&os.ModeSymlink != 0:

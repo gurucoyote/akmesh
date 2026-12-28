@@ -11,6 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gurucoyote/akmesh/internal/ls"
+
+	"mvdan.cc/sh/v3/pattern"
 )
 
 // atoiNonNegative parses a depth value.
@@ -22,14 +26,64 @@ func atoiNonNegative(s string) (int, error) {
 	return n, nil
 }
 
-// pathMatch is filepath.Match with the Unix separator, so the same pattern
-// works on Windows.
-func pathMatch(pattern, name string) (bool, error) {
-	return filepath.Match(pattern, name)
+// globCheck builds the test for -name and -path. It is fnmatch without
+// FNM_PATHNAME, as in GNU: "*" crosses a slash, so -path './.git/*' covers the
+// whole tree below, and [!a] negates.
+func globCheck(pat string, fold bool) (func(string) bool, error) {
+	pat = filepath.ToSlash(pat)
+	if !fold && !strings.ContainsAny(pat, "*?[\\") {
+		return func(s string) bool { return filepath.ToSlash(s) == pat }, nil
+	}
+	mode := pattern.EntireString
+	if fold {
+		mode |= pattern.NoGlobCase
+	}
+	expr, err := pattern.Regexp(pat, mode)
+	if err != nil {
+		return nil, err
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, err
+	}
+	return func(s string) bool { return re.MatchString(filepath.ToSlash(s)) }, nil
 }
 
-func compileRegex(pattern string) (*regexp.Regexp, error) {
-	return regexp.Compile(pattern)
+// compileRegex reads GNU find's default syntax, Emacs: groups and alternation
+// carry a backslash, the bare characters are literal. The whole path has to
+// match.
+func compileRegex(pat string) (*regexp.Regexp, error) {
+	var b strings.Builder
+	for i := 0; i < len(pat); i++ {
+		switch c := pat[i]; {
+		case c == '\\' && i+1 < len(pat):
+			i++
+			if !strings.ContainsRune("()|", rune(pat[i])) {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(pat[i])
+		case c == '[':
+			// A bracket expression is copied as it is; "]" right after the
+			// opening (or "[^") belongs to it.
+			end := i + 1
+			if end < len(pat) && pat[end] == '^' {
+				end++
+			}
+			if n := strings.IndexByte(pat[min(end+1, len(pat)):], ']'); n >= 0 {
+				end += 1 + n
+				b.WriteString(pat[i : end+1])
+				i = end
+			} else {
+				b.WriteByte(c)
+			}
+		case strings.ContainsRune("(){}|", rune(c)):
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return regexp.Compile(`(?s)^(?:` + b.String() + `)$`)
 }
 
 func statTime(file string) (time.Time, error) {
@@ -62,7 +116,6 @@ func typeCheck(letters string) (func(os.FileInfo) bool, error) {
 }
 
 func singleType(letter string) (func(os.FileInfo) bool, error) {
-	mode := info0Mode()
 	switch letter {
 	case "f":
 		return func(info os.FileInfo) bool { return info.Mode().IsRegular() }, nil
@@ -75,16 +128,14 @@ func singleType(letter string) (func(os.FileInfo) bool, error) {
 	case "p":
 		return func(info os.FileInfo) bool { return info.Mode()&os.ModeNamedPipe != 0 }, nil
 	case "b":
-		return func(info os.FileInfo) bool { return info.Mode()&os.ModeDevice != 0 && mode&os.ModeCharDevice == 0 }, nil
+		return func(info os.FileInfo) bool {
+			return info.Mode()&os.ModeDevice != 0 && info.Mode()&os.ModeCharDevice == 0
+		}, nil
 	case "c":
 		return func(info os.FileInfo) bool { return info.Mode()&os.ModeCharDevice != 0 }, nil
 	}
 	return nil, fmt.Errorf("not a valid file type: %q", letter)
 }
-
-// info0Mode keeps the compiler from folding the char/block test above; it is
-// zero and carries no meaning.
-func info0Mode() os.FileMode { return 0 }
 
 // numberCompare parses GNU's "+N", "-N" and "N" and returns a test for a value
 // already in the right unit.
@@ -196,16 +247,33 @@ func permCheck(kind, spec string) (func(os.FileInfo) bool, error) {
 		return nil, fmt.Errorf("%s: %v", kind, err)
 	}
 	return func(info os.FileInfo) bool {
-		got := uint32(info.Mode().Perm())
+		got := unixPerm(info.Mode())
 		switch {
 		case any:
-			return got&mode != 0
+			// "/000" names no bit and matches everything, as in GNU.
+			return mode == 0 || got&mode != 0
 		case mask:
 			return got&mode == mode
 		default:
 			return got == mode
 		}
 	}, nil
+}
+
+// unixPerm is the permission word with setuid, setgid and sticky, which Go keeps
+// outside of Perm().
+func unixPerm(m os.FileMode) uint32 {
+	bits := uint32(m.Perm())
+	if m&os.ModeSetuid != 0 {
+		bits |= 0o4000
+	}
+	if m&os.ModeSetgid != 0 {
+		bits |= 0o2000
+	}
+	if m&os.ModeSticky != 0 {
+		bits |= 0o1000
+	}
+	return bits
 }
 
 // parsePerm returns the bits, whether all of them have to be set, and whether
@@ -246,13 +314,13 @@ func symbolicPerm(spec string) (uint32, error) {
 		for _, c := range who {
 			switch c {
 			case 'u':
-				whoBits |= 0o700
+				whoBits |= 0o4700
 			case 'g':
-				whoBits |= 0o070
+				whoBits |= 0o2070
 			case 'o':
-				whoBits |= 0o007
+				whoBits |= 0o1007
 			case 'a':
-				whoBits |= 0o777
+				whoBits |= 0o7777
 			default:
 				return 0, fmt.Errorf("invalid mode %q", spec)
 			}
@@ -266,9 +334,10 @@ func symbolicPerm(spec string) (uint32, error) {
 				bits |= 0o222
 			case 'x', 'X':
 				bits |= 0o111
-			case 's', 't':
-				// setuid, setgid and sticky are not part of the permission
-				// bits find compares here; ignore them rather than fail.
+			case 's':
+				bits |= 0o6000
+			case 't':
+				bits |= 0o1000
 			default:
 				return 0, fmt.Errorf("invalid mode %q", spec)
 			}
@@ -315,14 +384,21 @@ func unescapeFormat(format string) string {
 		}
 		i++
 		switch format[i] {
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			// up to three octal digits; \0 alone is NUL
+			n := 0
+			end := i
+			for ; end < len(format) && end < i+3 && format[end] >= '0' && format[end] <= '7'; end++ {
+				n = n*8 + int(format[end]-'0')
+			}
+			b.WriteByte(byte(n))
+			i = end - 1
 		case 'n':
 			b.WriteByte('\n')
 		case 't':
 			b.WriteByte('\t')
 		case 'r':
 			b.WriteByte('\r')
-		case '0':
-			b.WriteByte(0)
 		case '\\':
 			b.WriteByte('\\')
 		case 'a':
@@ -342,7 +418,8 @@ func unescapeFormat(format string) string {
 }
 
 // printfFormat expands GNU's -printf directives for one entry.
-func printfFormat(format string, info os.FileInfo, path string) string {
+func printfFormat(format string, e *entry) string {
+	info, path := e.info, e.path
 	var b strings.Builder
 	for i := 0; i < len(format); i++ {
 		if format[i] != '%' || i+1 >= len(format) {
@@ -360,13 +437,13 @@ func printfFormat(format string, info os.FileInfo, path string) string {
 		case 'y':
 			b.WriteString(typeLetter(info))
 		case 'm':
-			b.WriteString(strconv.FormatUint(uint64(info.Mode().Perm()), 8))
+			b.WriteString(strconv.FormatUint(uint64(unixPerm(info.Mode())), 8))
 		case 'M':
-			b.WriteString(info.Mode().String())
+			b.WriteString(ls.ModeString(info.Mode()))
 		case 'd':
-			b.WriteString(strconv.Itoa(strings.Count(path, "/")))
+			b.WriteString(strconv.Itoa(e.depth))
 		case 'h':
-			b.WriteString(filepath.Dir(path))
+			b.WriteString(dirOf(path))
 		case 'l':
 			if target, err := os.Readlink(path); err == nil {
 				b.WriteString(target)
@@ -376,6 +453,18 @@ func printfFormat(format string, info os.FileInfo, path string) string {
 		}
 	}
 	return b.String()
+}
+
+// dirOf is the path in front of the last name, with its spelling kept.
+func dirOf(path string) string {
+	i := len(path) - 1
+	for i >= 0 && !os.IsPathSeparator(path[i]) {
+		i--
+	}
+	if i < 0 {
+		return "."
+	}
+	return path[:max(i, 1)]
 }
 
 // typeLetter is GNU's letter for the file type.

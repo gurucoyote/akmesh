@@ -5,7 +5,6 @@ package find
 import (
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -80,8 +79,8 @@ func (n *defaultPrintNode) eval(r *runner, e *entry) bool {
 
 func (n *defaultPrintNode) hasAction() bool { return true }
 
-// options are the switches that steer the walk; they are pulled out of the
-// argument list before the expression is parsed, because the walk needs them
+// options are the switches that steer the walk. They stand inside the expression
+// and are always true there; the parser collects them, so the walk knows them
 // before the first entry is evaluated.
 type options struct {
 	maxDepth int
@@ -89,6 +88,8 @@ type options struct {
 	depthAlt bool
 	xdev     bool
 	follow   bool
+	// followRoots is -H: only a symlink given as a start path is followed.
+	followRoots bool
 }
 
 type parser struct {
@@ -96,6 +97,8 @@ type parser struct {
 	i     int
 	roots []string
 	opts  options
+	// batches are the "-exec ... +" actions, run once more at the end.
+	batches []*batch
 }
 
 // parse reads the start paths, then the expression.
@@ -104,6 +107,10 @@ func parse(args []string) (*parser, node, error) {
 	// the start path alone.
 	p := &parser{opts: options{maxDepth: -1}}
 	i := 0
+	// -H, -L and -P stand before the start paths.
+	for i < len(args) && p.walkOption(args[i]) {
+		i++
+	}
 	for i < len(args) {
 		a := args[i]
 		if strings.HasPrefix(a, "-") || a == "!" || a == "(" || a == ")" {
@@ -123,9 +130,6 @@ func parse(args []string) (*parser, node, error) {
 		p.roots = []string{"."}
 	}
 	p.args = args[i:]
-	if err := p.pullOptions(); err != nil {
-		return nil, nil, err
-	}
 	if len(p.args) == 0 {
 		// No expression at all prints every path, like GNU.
 		return p, &actionNode{fn: func(r *runner, e *entry) bool { r.print(e, false); return true }}, nil
@@ -143,45 +147,23 @@ func parse(args []string) (*parser, node, error) {
 	return p, expr, nil
 }
 
-// pullOptions removes the walk switches from the expression argument list.
-func (p *parser) pullOptions() error {
-	kept := make([]string, 0, len(p.args))
-	for i := 0; i < len(p.args); i++ {
-		a := p.args[i]
-		switch a {
-		case "-maxdepth", "-mindepth":
-			if i+1 >= len(p.args) {
-				return fmt.Errorf("%s needs a number", a)
-			}
-			n, err := atoiNonNegative(p.args[i+1])
-			if err != nil {
-				return fmt.Errorf("%s: invalid number %q", a, p.args[i+1])
-			}
-			if a == "-maxdepth" {
-				p.opts.maxDepth = n
-			} else {
-				p.opts.minDepth = n
-			}
-			i++
-		case "-depth":
-			p.opts.depthAlt = true
-		case "-xdev", "-mount":
-			p.opts.xdev = true
-		case "-follow", "-L":
-			p.opts.follow = true
-		case "-P":
-			// never follow, which is already the default
-		case "-H":
-			// following only the start paths differs from -L only for a
-			// symlink given on the command line; treated as -L here and
-			// documented in the usage text
-			p.opts.follow = true
-		default:
-			kept = append(kept, a)
-		}
+// walkOption takes a switch without a value that steers the walk.
+func (p *parser) walkOption(a string) bool {
+	switch a {
+	case "-depth":
+		p.opts.depthAlt = true
+	case "-xdev", "-mount":
+		p.opts.xdev = true
+	case "-follow", "-L":
+		p.opts.follow = true
+	case "-H":
+		p.opts.followRoots = true
+	case "-P":
+		// never follow, which is already the default
+	default:
+		return false
 	}
-	p.args = kept
-	return nil
+	return true
 }
 
 func (p *parser) parseOr() (node, error) {
@@ -263,30 +245,38 @@ func (p *parser) parsePrimary() (node, error) {
 		p.i++
 		return v, nil
 	}
+	if p.walkOption(a) {
+		return &testNode{fn: func(*runner, *entry) bool { return true }}, nil
+	}
 	switch a {
-	case "-name", "-iname":
+	case "-maxdepth", "-mindepth":
+		v, err := value()
+		if err != nil {
+			return nil, err
+		}
+		n, err := atoiNonNegative(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s: invalid number %q", a, v)
+		}
+		if a == "-maxdepth" {
+			p.opts.maxDepth = n
+		} else {
+			p.opts.minDepth = n
+		}
+		return &testNode{fn: func(*runner, *entry) bool { return true }}, nil
+	case "-name", "-iname", "-path", "-ipath":
 		pat, err := value()
 		if err != nil {
 			return nil, err
 		}
-		fold := a == "-iname"
-		if !fold && !strings.ContainsAny(pat, "*?[") && !strings.Contains(pat, "\\") {
-			return &testNode{fn: func(_ *runner, e *entry) bool { return e.name == pat }}, nil
-		}
-		return &testNode{fn: func(_ *runner, e *entry) bool {
-			ok, _ := match(lowerIf(pat, fold), lowerIf(e.name, fold))
-			return ok
-		}}, nil
-	case "-path", "-ipath":
-		pat, err := value()
+		match, err := globCheck(pat, a == "-iname" || a == "-ipath")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s %q: %v", a, pat, err)
 		}
-		fold := a == "-ipath"
-		return &testNode{fn: func(_ *runner, e *entry) bool {
-			ok, _ := match(lowerIf(pat, fold), lowerIf(e.path, fold))
-			return ok
-		}}, nil
+		if a == "-name" || a == "-iname" {
+			return &testNode{fn: func(_ *runner, e *entry) bool { return match(e.name) }}, nil
+		}
+		return &testNode{fn: func(_ *runner, e *entry) bool { return match(e.path) }}, nil
 	case "-regex":
 		pat, err := value()
 		if err != nil {
@@ -380,7 +370,7 @@ func (p *parser) parsePrimary() (node, error) {
 	case "-print0":
 		return &actionNode{fn: func(r *runner, e *entry) bool { r.print(e, true); return true }}, nil
 	case "-delete":
-		return &actionNode{deletes: true, fn: func(r *runner, e *entry) bool { r.delete(e); return true }}, nil
+		return &actionNode{deletes: true, fn: func(r *runner, e *entry) bool { return r.delete(e) }}, nil
 	case "-quit":
 		return &actionNode{fn: func(r *runner, e *entry) bool { r.quit = true; return true }}, nil
 	case "-exec":
@@ -395,7 +385,8 @@ func (p *parser) parsePrimary() (node, error) {
 			if v == ";" {
 				break
 			}
-			if v == "+" {
+			// "+" ends the command only behind "{}"; elsewhere it is an argument.
+			if v == "+" && len(argv) > 0 && argv[len(argv)-1] == "{}" {
 				plus = true
 				break
 			}
@@ -405,29 +396,14 @@ func (p *parser) parsePrimary() (node, error) {
 			return nil, errors.New("-exec needs a command")
 		}
 		if plus {
-			return &actionNode{fn: func(r *runner, e *entry) bool { r.execPlus(argv, e); return true }}, nil
+			if len(argv) == 1 {
+				return nil, errors.New("-exec needs a command")
+			}
+			b := &batch{argv: argv[:len(argv)-1]}
+			p.batches = append(p.batches, b)
+			return &actionNode{fn: func(r *runner, e *entry) bool { r.add(b, e); return true }}, nil
 		}
-		return &actionNode{fn: func(r *runner, e *entry) bool { r.exec(argv, e); return true }}, nil
+		return &actionNode{fn: func(r *runner, e *entry) bool { return r.exec(argv, e) }}, nil
 	}
 	return nil, fmt.Errorf("unknown predicate %q", a)
 }
-
-func lowerIf(s string, fold bool) string {
-	if fold {
-		return strings.ToLower(s)
-	}
-	return s
-}
-
-// match is filepath.Match, but a pattern without wildcards also has to match a
-// name that contains no special characters at all (GNU compares literally when
-// the pattern has no metacharacter, which filepath.Match already does).
-func match(pattern, name string) (bool, error) {
-	ok, err := pathMatch(pattern, name)
-	if err != nil {
-		return false, err
-	}
-	return ok, nil
-}
-
-var _ = exec.Command

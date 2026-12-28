@@ -45,6 +45,9 @@ type daemon struct {
 	// Shell builds the argument list for one job; tests replace it.
 	Shell func(command string) []string
 
+	// booted says that the @reboot jobs ran: a reload is not a reboot.
+	booted bool
+
 	mu      sync.Mutex
 	running map[string]bool
 	pids    map[int]bool
@@ -100,7 +103,9 @@ func (d *daemon) start() (*cron.Cron, int, error) {
 	for _, j := range tab.Jobs {
 		job := j
 		if job.Spec == "@reboot" {
-			go d.runJob(job)
+			if !d.booted {
+				go d.runJob(job)
+			}
 			continue
 		}
 		if _, err := sched.AddFunc(job.Spec, func() { d.runJob(job) }); err != nil {
@@ -110,6 +115,7 @@ func (d *daemon) start() (*cron.Cron, int, error) {
 			bad++
 		}
 	}
+	d.booted = true
 	sched.Start()
 	return sched, len(tab.Jobs), nil
 }
@@ -154,9 +160,13 @@ func (d *daemon) runJob(j Job) {
 	cmd := exec.Command(words[0], words[1:]...)
 	cmd.Env = append(os.Environ(), j.Env...)
 	cmd.SysProcAttr = jobProcAttr()
-	sess, err := supervise.Start(cmd, supervise.Config{
+	pipes, err := supervise.Attach(cmd, supervise.Config{
 		Mode: d.mode(), Sink: d.sink(), Tag: jobTag(j.Command), Out: d.Stdout, Err: d.Stderr,
 	})
+	if err == nil {
+		err = cmd.Start()
+		pipes.AfterStart()
+	}
 	if err != nil {
 		fmt.Fprintf(d.Stderr, "crond: cannot start %q: %v\n", j.Command, err)
 		return
@@ -164,7 +174,19 @@ func (d *daemon) runJob(j Job) {
 	d.mu.Lock()
 	d.pids[cmd.Process.Pid] = true
 	d.mu.Unlock()
-	code, dropped := sess.Wait()
+	_ = cmd.Wait() // the status is in ProcessState
+	// The output ends with the last process that holds the pipe. A daemon the job
+	// restarted holds it for good, and the job would count as running for ever.
+	read := make(chan struct{})
+	go func() {
+		pipes.Wait()
+		close(read)
+	}()
+	select {
+	case <-read:
+	case <-time.After(500 * time.Millisecond):
+	}
+	code, dropped := cmd.ProcessState.ExitCode(), pipes.Dropped()
 	d.mu.Lock()
 	delete(d.pids, cmd.Process.Pid)
 	d.mu.Unlock()
@@ -187,6 +209,9 @@ func (d *daemon) mode() supervise.Mode {
 }
 
 func (d *daemon) sink() supervise.Sink {
+	// One for all jobs: each has a goroutine and a socket that nobody closes.
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.Sink != nil {
 		return d.Sink
 	}
@@ -194,6 +219,7 @@ func (d *daemon) sink() supervise.Sink {
 	// that starts later is still reached.
 	s := supervise.NewSyslogSink("/dev/log", "crond", 1024)
 	_ = s.Start()
+	d.Sink = s
 	return s
 }
 
@@ -288,25 +314,32 @@ func Run(name string, args []string, stdout, stderr io.Writer) int {
 		files = []string{"/etc/crontab"}
 	}
 	d := &daemon{Files: files, Dir: dir, Stdout: stdout, Stderr: stderr, Now: time.Now}
+	return d.run(name)
+}
+
+// run schedules the jobs and waits for the signals.
+func (d *daemon) run(name string) int {
+	stdout, stderr := d.Stdout, d.Stderr
 	sched, jobs, err := d.start()
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "crond: %d job(s) from %s and %s\n", jobs, strings.Join(files, ","), dir)
+	fmt.Fprintf(stdout, "crond: %d job(s) from %s and %s\n", jobs, strings.Join(d.Files, ","), d.Dir)
 
 	reload, stop := signalChannels()
 	defer stopSignals()
 	for {
 		select {
 		case <-reload:
-			sched.Stop()
 			fmt.Fprintf(stdout, "crond: reloading\n")
-			sched, jobs, err = d.start()
+			next, n, err := d.start()
 			if err != nil {
 				fmt.Fprintf(stderr, "%s: reload failed, keeping the old schedule: %v\n", name, err)
 				continue
 			}
+			sched.Stop()
+			sched, jobs = next, n
 			fmt.Fprintf(stdout, "crond: %d job(s) after reload\n", jobs)
 		case <-stop:
 			sched.Stop()

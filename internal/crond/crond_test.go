@@ -2,6 +2,7 @@ package crond
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,5 +200,79 @@ func TestReloadSeesANewFileInTheDirectory(t *testing.T) {
 	defer sched2.Stop()
 	if jobs2 != 2 {
 		t.Fatalf("after adding a file: %d jobs, want 2", jobs2)
+	}
+}
+
+// TestCommandKeepsItsSpaces: they may stand inside quotes, and a tab separates
+// fields as well as a space does.
+func TestCommandKeepsItsSpaces(t *testing.T) {
+	for _, c := range []struct{ line, spec, command string }{
+		{`0 0 * * * echo "a  b"`, "0 0 * * *", `echo "a  b"`},
+		{"*/5\t*  * * 1-5\techo 'x\ty'", "*/5 * * * 1-5", "echo 'x\ty'"},
+		{"@reboot\techo  a", "@reboot", "echo  a"},
+		{"@every  10s   echo a", "@every 10s", "echo a"},
+	} {
+		spec, command, ok := splitSpec(c.line)
+		if !ok || spec != c.spec || command != c.command {
+			t.Errorf("%q: %q / %q, want %q / %q", c.line, spec, command, c.spec, c.command)
+		}
+	}
+}
+
+// TestSundayMayBeSeven: every cron takes 0 and 7 for Sunday.
+func TestSundayMayBeSeven(t *testing.T) {
+	for in, want := range map[string]string{
+		"7": "0", "0": "0", "1,7": "1,0", "5-7": "5,6,0", "1-7/3": "1,4,0", "*/2": "*/2", "MON-FRI": "MON-FRI", "8": "8",
+	} {
+		spec, _, _ := splitSpec("0 0 * * " + in + " x")
+		if got := strings.Fields(spec)[4]; got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+		if _, err := parser().Parse(spec); (err != nil) != (in == "8") {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+}
+
+// TestVariablesStayWhereTheyAre: in their file, and below their line.
+func TestVariablesStayWhereTheyAre(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"a": "* * * * * one\nX=\"it's\"\n* * * * * two\n",
+		"b": "* * * * * three\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tab, err := ReadFiles(CronDir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"one": "", "two": "X=it's", "three": ""}
+	for _, j := range tab.Jobs {
+		if got := strings.Join(j.Env, " "); got != want[j.Command] {
+			t.Errorf("job %s has %q, want %q", j.Command, got, want[j.Command])
+		}
+	}
+}
+
+// TestJobMayLeaveADaemon: a job that restarts a service is over when its shell is.
+func TestJobMayLeaveADaemon(t *testing.T) {
+	d := &daemon{Stdout: io.Discard, Stderr: io.Discard}
+	d.Shell = func(command string) []string { return []string{"/bin/sh", "-c", command} }
+	start := time.Now()
+	d.runJob(Job{Command: "sleep 5 &", Source: "test", Line: 1})
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("the job took %s", took)
+	}
+}
+
+// TestJobsShareOneSink: each sink has a goroutine and a socket for good, so one
+// per job run piles up in a daemon.
+func TestJobsShareOneSink(t *testing.T) {
+	d := &daemon{}
+	if d.sink() != d.sink() {
+		t.Fatal("every job opens its own syslog sink")
 	}
 }

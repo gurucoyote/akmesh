@@ -20,11 +20,14 @@ package crond
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -43,7 +46,8 @@ type Crontab struct {
 	Env  []string
 }
 
-// ParseCrontab reads one crontab. Variable lines are KEY=value (no spaces
+// ParseCrontab reads one crontab. A variable holds for the jobs below its line,
+// as in every cron. Variable lines are KEY=value (no spaces
 // around =), comments start with "#", a trailing comment after a command stays
 // part of the command - Vixie does the same, and dropping it would silently
 // change what the job does.
@@ -63,7 +67,9 @@ func ParseCrontab(r io.Reader, source string) (*Crontab, error) {
 			name := text[:eq]
 			if isVarName(name) {
 				value := strings.TrimSpace(text[eq+1:])
-				value = strings.Trim(value, `"'`)
+				if n := len(value); n > 1 && value[0] == value[n-1] && strings.ContainsRune(`"'`, rune(value[0])) {
+					value = value[1 : n-1]
+				}
 				entry := name + "=" + value
 				tab.Env = append(tab.Env, entry)
 				continue
@@ -76,13 +82,10 @@ func ParseCrontab(r io.Reader, source string) (*Crontab, error) {
 		if command == "" {
 			return nil, fmt.Errorf("%s line %d: no command after the time", source, line)
 		}
-		tab.Jobs = append(tab.Jobs, Job{Spec: spec, Command: command, Line: line, Source: source})
+		tab.Jobs = append(tab.Jobs, Job{Spec: spec, Command: command, Line: line, Source: source, Env: slices.Clone(tab.Env)})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
-	}
-	for i := range tab.Jobs {
-		tab.Jobs[i].Env = tab.Env
 	}
 	return tab, nil
 }
@@ -112,33 +115,64 @@ func isVarName(s string) bool {
 // silently move jobs. Sub-minute schedules use "@every 10s" instead, which the
 // expression parser understands and which reads as what it does.
 func splitSpec(text string) (spec, command string, ok bool) {
-	if strings.HasPrefix(text, "@") {
-		// @every carries its duration: "@every 10s cmd" is spec + command.
-		if after, ok0 := strings.CutPrefix(text, "@every "); ok0 {
-			fields := strings.SplitN(after, " ", 2)
-			if len(fields) < 2 {
-				return "", "", false
-			}
-			return "@every " + fields[0], strings.TrimSpace(fields[1]), true
-		}
-		fields := strings.SplitN(text, " ", 2)
-		if len(fields) < 2 {
-			return "", "", false
-		}
-		return fields[0], strings.TrimSpace(fields[1]), true
+	n := 5
+	switch first, _ := cutField(text); {
+	case first == "@every": // carries its duration: "@every 10s cmd"
+		n = 2
+	case strings.HasPrefix(first, "@"):
+		n = 1
 	}
-	fields := strings.Fields(text)
-	if len(fields) < 6 {
-		return "", "", false
+	// The command keeps its own spaces: they may stand inside quotes.
+	fields := make([]string, n)
+	for i := range fields {
+		fields[i], text = cutField(text)
 	}
-	return strings.Join(fields[:5], " "), strings.Join(fields[5:], " "), true
+	if n == 5 {
+		fields[4] = sundayIsZero(fields[4])
+	}
+	return strings.Join(fields, " "), text, text != ""
 }
 
-// ReadFiles reads and merges crontabs in order; later files override variables
-// from earlier ones, as Vixie does.
+// cutField cuts the first word off a line; the rest starts at the next word.
+func cutField(text string) (field, rest string) {
+	i := strings.IndexAny(text, " \t")
+	if i < 0 {
+		return text, ""
+	}
+	return text[:i], strings.TrimLeft(text[i:], " \t")
+}
+
+// sundayIsZero rewrites a day-of-week field that uses 7 for Sunday, which every
+// cron accepts and the expression parser refuses: "5-7" becomes "5,6,0".
+func sundayIsZero(field string) string {
+	parts := strings.Split(field, ",")
+	for i, part := range parts {
+		span, step, _ := strings.Cut(part, "/")
+		from, to, isRange := strings.Cut(span, "-")
+		if !isRange {
+			if from == "7" {
+				parts[i] = "0"
+			}
+			continue
+		}
+		lo, err := strconv.Atoi(from)
+		by, stepErr := strconv.Atoi(cmp.Or(step, "1"))
+		if err != nil || stepErr != nil || to != "7" || lo < 0 || by < 1 {
+			continue
+		}
+		var days []string
+		for d := lo; d <= 7; d += by {
+			days = append(days, strconv.Itoa(d%7))
+		}
+		parts[i] = strings.Join(days, ",")
+	}
+	return strings.Join(parts, ",")
+}
+
+// ReadFiles reads crontabs in order. The variables of a file stay in that file: a
+// PATH in one package's /etc/cron.d entry is not meant for the jobs of another.
 func ReadFiles(paths []string) (*Crontab, error) {
 	out := &Crontab{}
-	envIndex := map[string]int{}
 	for _, path := range paths {
 		f, err := os.Open(path)
 		if err != nil {
@@ -152,19 +186,7 @@ func ReadFiles(paths []string) (*Crontab, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, kv := range tab.Env {
-			name := kv[:strings.Index(kv, "=")]
-			if i, ok := envIndex[name]; ok {
-				out.Env[i] = kv
-				continue
-			}
-			envIndex[name] = len(out.Env)
-			out.Env = append(out.Env, kv)
-		}
 		out.Jobs = append(out.Jobs, tab.Jobs...)
-	}
-	for i := range out.Jobs {
-		out.Jobs[i].Env = out.Env
 	}
 	sort.SliceStable(out.Jobs, func(i, j int) bool {
 		if out.Jobs[i].Source != out.Jobs[j].Source {

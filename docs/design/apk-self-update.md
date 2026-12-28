@@ -27,8 +27,8 @@ Folgen, gemessen am 25.11.2026 in `/root/.hermes/cache/scratch/selfup`:
 Zielverzeichnis, dann `Sync`, `Chmod`, und zuletzt `os.Rename` auf den
 Zielnamen. Sichtbar ist immer entweder der alte oder der vollständige neue
 Stand. Ein abgebrochener Vorgang lässt die alte Datei unverändert und räumt die
-Zwischendatei weg. Ein Verzeichnis im Weg wird vorher entfernt - das ist der
-einzige Fall, den rename nicht kann.
+Zwischendatei weg. Ein leeres Verzeichnis im Weg wird vorher entfernt - das ist
+der einzige Fall, den rename nicht kann; ein gefülltes ist ein Fehler.
 
 Symlinks, Hardlinks und Verzeichnisse laufen weiter über den alten Weg; sie
 tragen keinen Inhalt, der halb geschrieben werden könnte.

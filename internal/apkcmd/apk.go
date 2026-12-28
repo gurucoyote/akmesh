@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gurucoyote/akmesh/internal/apkcore"
 	"github.com/gurucoyote/akmesh/internal/apkscript"
@@ -883,7 +882,7 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 		// The package that carries our own binary must not drop a broken one
 		// over the tool that repairs it: that file is written aside, checked
 		// and moved into place last (acmesh-ieh3).
-		expOpts := apkcore.ExtractOptions{Root: o.root, NoScripts: true, Now: time.Now(), Old: map[string]string{},
+		expOpts := apkcore.ExtractOptions{Root: o.root, NoScripts: true, Old: map[string]string{},
 			OnKept: func(name string) { fmt.Fprintf(stdout, "  Installing file to %s\n", name) }}
 		for _, q := range installed {
 			if q.Name == p.Name {

@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/gurucoyote/akmesh/internal/winmode"
 )
@@ -41,6 +40,34 @@ func joinRoot(root, path string) string {
 		return path
 	}
 	return filepath.Join(root, filepath.FromSlash(path))
+}
+
+// InRoot maps a path of the target tree to the host the way a chroot sees it: a
+// link on the way to /run means root/run, and ".." ends at the root. Joining the
+// strings alone wrote through such links into the host. The last element is not
+// followed, so a link can be replaced or removed itself.
+func InRoot(root, name string) (string, error) {
+	rest := strings.Split(path.Clean("/" + filepath.ToSlash(name))[1:], "/")
+	cur := "/"
+	for links := 0; len(rest) > 1; {
+		next := path.Join(cur, rest[0])
+		rest = rest[1:]
+		target, err := os.Readlink(joinRoot(root, next))
+		if err != nil {
+			cur = next // no link, or not there yet
+			continue
+		}
+		if links++; links > 40 {
+			return "", fmt.Errorf("%s: too many symbolic links", name)
+		}
+		target = filepath.ToSlash(target)
+		if !path.IsAbs(target) {
+			target = path.Join(cur, target)
+		}
+		cur = "/"
+		rest = append(strings.Split(path.Clean(target)[1:], "/"), rest...)
+	}
+	return joinRoot(root, path.Join(cur, rest[0])), nil
 }
 
 // Installed is one entry of /lib/apk/db/installed.
@@ -397,7 +424,6 @@ type ExtractOptions struct {
 	Root       string
 	NoScripts  bool
 	Skipped    []string
-	Now        time.Time
 	TotalBytes int64
 
 	// DeferTarget is an absolute path inside Root whose file must not be
@@ -519,6 +545,7 @@ func (s *stream) files(root string) []InstalledFile {
 func q1(sum []byte) string { return "Q1" + base64.StdEncoding.EncodeToString(sum) }
 
 func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
+	var err error
 	gz := gzipReader(raw)
 	if gz == nil {
 		return fmt.Errorf("%s: unreadable data segment", pkg.FullName())
@@ -526,6 +553,13 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 	defer gz.Close()
 	tr := tar.NewReader(gz)
 	root := opts.Root
+	deferTarget := ""
+	if opts.DeferTarget != "" {
+		if deferTarget, err = InRoot(root, strings.TrimPrefix(opts.DeferTarget, root)); err != nil {
+			return err
+		}
+	}
+	pkg.Installed = 0 // counted below, the index has its own idea of it
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -534,13 +568,24 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 		if err != nil {
 			return fmt.Errorf("%s: %v", pkg.FullName(), err)
 		}
-		target := joinRoot(root, filepath.Join("/", hdr.Name))
+		target, err := InRoot(root, hdr.Name)
+		if err != nil {
+			return err
+		}
 		// dest is where this member actually landed; it differs from target
 		// only for the deferred running binary.
 		dest := target
-		mode := os.FileMode(hdr.Mode & 0o7777)
+		// Not a plain conversion: Go keeps setuid, setgid and sticky elsewhere.
+		mode := hdr.FileInfo().Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
 		switch hdr.Typeflag {
 		case tar.TypeDir:
+			// A link to a directory (bin -> usr/bin) is as good as the directory.
+			inside, err := InRoot(root, hdr.Name+"/x")
+			if err != nil {
+				return err
+			}
+			target = filepath.Dir(inside)
+			dest = target
 			if err := os.MkdirAll(target, mode|0o700); err != nil {
 				return err
 			}
@@ -551,7 +596,7 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
-			if err := os.RemoveAll(target); err != nil {
+			if err := clearWay(target); err != nil {
 				return err
 			}
 			if err := os.Symlink(hdr.Linkname, target); err != nil {
@@ -563,8 +608,11 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
-			link := joinRoot(root, filepath.Join("/", hdr.Linkname))
-			if err := os.RemoveAll(target); err != nil {
+			link, err := InRoot(root, hdr.Linkname)
+			if err != nil {
+				return err
+			}
+			if err := clearWay(target); err != nil {
 				return err
 			}
 			if err := os.Link(link, target); err != nil {
@@ -576,7 +624,7 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 				return err
 			}
 			written := target
-			if opts.DeferTarget != "" && filepath.Clean(target) == filepath.Clean(opts.DeferTarget) {
+			if target == deferTarget {
 				// The running binary is written beside itself; the caller checks
 				// it and renames it over the old one (acmesh-ieh3).
 				written = target + ".apk-new"
@@ -605,9 +653,7 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 			dest = written
 			// What actually landed on disk is the installed size apk reports.
 			pkg.Installed += hdr.Size
-			if !opts.Now.IsZero() {
-				_ = os.Chtimes(dest, opts.Now, opts.Now)
-			}
+			_ = os.Chtimes(dest, hdr.ModTime, hdr.ModTime)
 		case tar.TypeChar, tar.TypeBlock, tar.TypeFifo:
 			// apk creates these with mknod; that needs privileges we do not
 			// claim. Record the skip instead of failing the whole package.
@@ -619,7 +665,12 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 		// Ownership is best effort: without root the files stay ours, and apk
 		// behaves the same way with --usermode.
 		if hdr.Typeflag != tar.TypeSymlink {
-			_ = os.Lchown(dest, hdr.Uid, hdr.Gid)
+			// The kernel drops setuid and setgid when the owner changes.
+			if os.Lchown(dest, hdr.Uid, hdr.Gid) == nil && mode&^os.ModePerm != 0 && hdr.Typeflag != tar.TypeLink {
+				if err := os.Chmod(dest, mode); err != nil {
+					return err
+				}
+			}
 		}
 		// Windows has no permission bits; record them in the ACL the way our
 		// chmod does, so an installed 0755 file counts as executable there too.
@@ -627,6 +678,15 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 			_ = winmode.SetQuiet(dest, fs.FileMode(hdr.Mode).Perm())
 		}
 	}
+}
+
+// clearWay removes what stands where a link or a file has to go. A directory with
+// something in it is somebody's data: that is an error, not something to delete.
+func clearWay(target string) error {
+	if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // writeMember writes one regular file of a package next to its target and moves
@@ -639,10 +699,8 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 // old inode - and either the old file or the complete new one is visible, never
 // something in between.
 func writeMember(dir, target string, mode os.FileMode, r io.Reader) error {
-	// A directory in the way is the one case rename cannot handle; remove it
-	// first, exactly like the old code did for every target.
 	if st, err := os.Lstat(target); err == nil && st.IsDir() {
-		if err := os.RemoveAll(target); err != nil {
+		if err := clearWay(target); err != nil {
 			return err
 		}
 	}
@@ -686,7 +744,10 @@ func RemoveFiles(root string, files []InstalledFile) (removed, kept int, err err
 		if f.Dir == "" && f.Base == "" {
 			continue // the root itself
 		}
-		path := f.Path(root)
+		path, err := InRoot(root, f.Path(""))
+		if err != nil {
+			return removed, kept, err
+		}
 		st, statErr := os.Lstat(path)
 		if statErr != nil {
 			continue

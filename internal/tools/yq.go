@@ -16,7 +16,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/itchyny/gojq"
@@ -86,14 +88,20 @@ func runYq(args []string, stdin, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "yq: %v\n", err)
 		return 2
 	}
-	code, err := gojq.Compile(query)
+	code, err := gojq.Compile(query, gojq.WithEnvironLoader(os.Environ))
 	if err != nil {
 		fmt.Fprintf(stderr, "yq: %v\n", err)
 		return 2
 	}
 
 	if nullInput {
-		return yqRun(code, nil, "", format, raw, exitStatus, stdout, stderr)
+		var out bytes.Buffer
+		rc := yqRun(code, nil, "", format, raw, exitStatus, &out, stderr)
+		if _, err := stdout.Write(out.Bytes()); err != nil {
+			fmt.Fprintf(stderr, "yq: %v\n", err)
+			return 1
+		}
+		return rc
 	}
 
 	if len(files) == 0 {
@@ -137,24 +145,68 @@ func yqRunDocument(code *gojq.Code, data []byte, name, format string, raw, exitS
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	docs := 0
 	for {
+		var node yaml.Node
 		var doc any
-		err := dec.Decode(&doc)
+		err := dec.Decode(&node)
 		if err == io.EOF {
 			break
+		}
+		if err == nil {
+			yqKeepScalars(&node)
+			err = node.Decode(&doc)
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "yq: %s: %v\n", name, err)
 			return 1
 		}
-		docs++
-		if rc := yqRun(code, yqNormalize(doc), name, format, raw, exitStatus, stdout, stderr); rc != 0 {
+		var out bytes.Buffer
+		rc := yqRun(code, yqNormalize(doc), name, format, raw, exitStatus, &out, stderr)
+		if docs > 0 && out.Len() > 0 && format != "json" {
+			// Without the marker the documents of a stream melt into one.
+			io.WriteString(stdout, "---\n")
+		}
+		if out.Len() > 0 {
+			docs++
+		}
+		if _, err := stdout.Write(out.Bytes()); err != nil {
+			fmt.Fprintf(stderr, "yq: %v\n", err)
+			return 1
+		}
+		if rc != 0 {
 			return rc
 		}
 	}
-	if docs == 0 && !inPlace {
-		return 0
+	if docs == 0 && inPlace {
+		// Nothing but comments, or a filter without a result: writing that back
+		// would empty the file.
+		fmt.Fprintf(stderr, "yq: %s: the filter produced nothing, file left as it is\n", name)
+		return 1
 	}
 	return 0
+}
+
+// yqNumber marks a number that has to keep its spelling on the way through
+// yaml.v3's decoder, which only knows float64 and a few int types.
+const yqNumber = "\x00number:"
+
+// yqKeepScalars retags the plain scalars whose Go value would not print as it
+// was written: a date (2024-01-02 came back as 2024-01-02T00:00:00Z) becomes a
+// string, 1.10 and integers beyond int64 a json.Number, see yqNormalize.
+func yqKeepScalars(n *yaml.Node) {
+	for _, c := range n.Content {
+		yqKeepScalars(c)
+	}
+	if n.Kind != yaml.ScalarNode {
+		return
+	}
+	switch n.ShortTag() {
+	case "!!timestamp":
+		n.Tag = "!!str"
+	case "!!float", "!!int":
+		if _, err := strconv.ParseInt(n.Value, 0, 64); err != nil && json.Valid([]byte(n.Value)) {
+			n.Tag, n.Value = "!!str", yqNumber+n.Value
+		}
+	}
 }
 
 func yqRun(code *gojq.Code, input any, name, format string, raw, exitStatus bool, stdout io.Writer, stderr *os.File) int {
@@ -166,6 +218,9 @@ func yqRun(code *gojq.Code, input any, name, format string, raw, exitStatus bool
 		if !ok {
 			break
 		}
+		if halt, isHalt := v.(*gojq.HaltError); isHalt && halt.Value() == nil {
+			return halt.ExitCode()
+		}
 		if err, isErr := v.(error); isErr {
 			fmt.Fprintf(stderr, "yq: %v\n", err)
 			return 5
@@ -176,7 +231,7 @@ func yqRun(code *gojq.Code, input any, name, format string, raw, exitStatus bool
 		}
 		switch format {
 		case "json":
-			b, err := json.Marshal(v)
+			b, err := gojq.Marshal(v)
 			if err != nil {
 				fmt.Fprintf(stderr, "yq: %v\n", err)
 				return 1
@@ -189,7 +244,7 @@ func yqRun(code *gojq.Code, input any, name, format string, raw, exitStatus bool
 					continue
 				}
 			}
-			b, err := yaml.Marshal(yqNormalize(v))
+			b, err := yaml.Marshal(yqOutput(v))
 			if err != nil {
 				fmt.Fprintf(stderr, "yq: %v\n", err)
 				return 1
@@ -214,13 +269,13 @@ func yqNormalize(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			out[k] = yqNormalize(val)
+			out[strings.TrimPrefix(k, yqNumber)] = yqNormalize(val)
 		}
 		return out
 	case map[any]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			out[fmt.Sprint(k)] = yqNormalize(val)
+			out[strings.TrimPrefix(fmt.Sprint(k), yqNumber)] = yqNormalize(val)
 		}
 		return out
 	case []any:
@@ -229,6 +284,34 @@ func yqNormalize(v any) any {
 			out[i] = yqNormalize(val)
 		}
 		return out
+	case string:
+		if num, ok := strings.CutPrefix(t, yqNumber); ok {
+			return json.Number(num)
+		}
+	}
+	return v
+}
+
+// yqOutput prepares a result for yaml.v3, which would write the two number
+// types gojq uses beyond int and float64 as quoted strings.
+func yqOutput(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			out[k] = yqOutput(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, val := range t {
+			out[i] = yqOutput(val)
+		}
+		return out
+	case json.Number:
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: t.String()}
+	case *big.Int:
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: t.String()}
 	}
 	return v
 }

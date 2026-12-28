@@ -2,6 +2,7 @@ package ls
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -142,8 +143,13 @@ func humanSize(n int64) string {
 		v /= 1024
 		i++
 	}
-	if v < 10 {
-		return fmt.Sprintf("%.1f%s", v, units[i])
+	// GNU rounds up, so a size never looks smaller than it is.
+	if tenths := math.Ceil(v * 10); tenths < 100 {
+		return fmt.Sprintf("%.1f%s", tenths/10, units[i])
+	}
+	v = math.Ceil(v)
+	if v == 1024 && i < len(units)-1 {
+		return "1.0" + units[i+1]
 	}
 	return fmt.Sprintf("%.0f%s", v, units[i])
 }

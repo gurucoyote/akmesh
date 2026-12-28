@@ -348,3 +348,44 @@ func TestHelpAnswersUsage(t *testing.T) {
 		t.Fatalf("help starts with %q", strings.SplitN(out, "\n", 2)[0])
 	}
 }
+
+// TestOperandsLikeGNU: a file keeps the name it was given, files come before
+// directories, a symlink to a directory is listed, and a directory that cannot
+// be read shows in the exit status.
+func TestOperandsLikeGNU(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, d := range []string{"d/sub", "e"} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile("d/f", nil, 0o644)
+	os.WriteFile("e/z", nil, 0o644)
+	os.Symlink("e", "to-e")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"d/f"}, "d/f\n"},
+		{[]string{"-d", "d/"}, "d/\n"},
+		{[]string{"to-e"}, "z\n"},
+		{[]string{"e", "d", "d/f"}, "d/f\n\nd:\nf\nsub\n\ne:\nz\n"},
+		{[]string{"-R", "."}, ".:\nd\ne\nto-e\n\n./d:\nf\nsub\n\n./d/sub:\n\n./e:\nz\n"},
+	} {
+		if got, errOut, code := run(t, c.args...); got != c.want || code != 0 {
+			t.Errorf("ls %q: got %q (%d %s), want %q", c.args, got, code, errOut, c.want)
+		}
+	}
+	if os.Geteuid() != 0 {
+		os.Chmod("d/sub", 0)
+		defer os.Chmod("d/sub", 0o755)
+		if _, errOut, code := run(t, "-R", "d"); code != 1 || errOut == "" {
+			t.Errorf("unreadable directory: exit %d, %q", code, errOut)
+		}
+	}
+	for n, want := range map[int64]string{1023: "1023", 1025: "1.1K", 10200: "10K", 1048000: "1.0M", 2048: "2.0K"} {
+		if got := humanSize(n); got != want {
+			t.Errorf("humanSize(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

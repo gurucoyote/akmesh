@@ -128,18 +128,43 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		paths = []string{"."}
 	}
 
-	l := lister{o: o, w: stdout, errw: stderr, now: time.Now()}
-	code := 0
-	// Header rules follow GNU: names only when more than one operand was given
-	// or -R walks into directories.
-	headers := len(paths) > 1 || o.recurse
+	l := &lister{o: o, w: stdout, errw: stderr, now: time.Now()}
+	// GNU lists the files among the operands first, each under the name it was
+	// given, and then the directories.
+	var files, dirs []entry
 	for _, p := range paths {
-		if err := l.show(p, headers, ""); err != nil {
+		fi, err := os.Lstat(p)
+		if err != nil {
 			fmt.Fprintf(stderr, "ls: cannot access '%s': %v\n", p, reason(err))
-			code = 2
+			l.code = 2
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 && !o.long && !o.classify && !o.directory {
+			// "ls /bin" means the directory, also where /bin is a symlink.
+			if target, err := os.Stat(p); err == nil && target.IsDir() {
+				fi = target
+			}
+		}
+		e := l.entry(p, fi).withName(p)
+		if fi.IsDir() && !o.directory {
+			dirs = append(dirs, e)
+		} else {
+			files = append(files, e)
 		}
 	}
-	return code
+	l.sort(files)
+	l.sort(dirs)
+	l.write(files, false)
+	l.started = len(files) > 0
+	// Header rules follow GNU: names only when more than one operand was given
+	// or -R walks into directories.
+	for _, d := range dirs {
+		if err := l.show(d.path, len(paths) > 1 || o.recurse); err != nil {
+			fmt.Fprintf(stderr, "ls: cannot open directory '%s': %v\n", d.path, reason(err))
+			l.code = 2
+		}
+	}
+	return l.code
 }
 
 type lister struct {
@@ -147,6 +172,9 @@ type lister struct {
 	w    io.Writer
 	errw io.Writer
 	now  time.Time
+
+	code    int
+	started bool // something is printed, so a blank line comes before the next header
 }
 
 // entry is one line's worth of a file: everything the formatters need.
@@ -159,17 +187,7 @@ type entry struct {
 	mtime time.Time
 }
 
-func (l lister) show(path string, headers bool, display string) error {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() || l.o.directory {
-		entries := []entry{l.entry(path, fi)}
-		l.write(entries, false)
-		return nil
-	}
-
+func (l *lister) show(path string, headers bool) error {
 	byName, err := os.ReadDir(path)
 	if err != nil {
 		return err
@@ -193,30 +211,30 @@ func (l lister) show(path string, headers bool, display string) error {
 			// A file that vanished between ReadDir and Lstat is GNU's
 			// "cannot access"; skipping it silently would hide it.
 			fmt.Fprintf(l.errw, "ls: cannot access '%s': %v\n", filepath.Join(path, name), reason(err))
+			l.code = max(l.code, 1)
 			continue
 		}
 		entries = append(entries, e)
 	}
 	l.sort(entries)
 
-	shown := display
-	if shown == "" {
-		shown = path
-	}
 	if headers {
-		fmt.Fprintf(l.w, "%s:\n", shown)
+		if l.started {
+			fmt.Fprintln(l.w)
+		}
+		fmt.Fprintf(l.w, "%s:\n", path)
 	}
+	l.started = true
 
 	l.write(entries, true)
 
 	if l.o.recurse {
 		for _, e := range entries {
 			if e.info.IsDir() && !isDotName(e.name) {
-				if headers {
-					fmt.Fprintln(l.w)
-				}
-				if err := l.show(e.path, true, subPath(path, e.name)); err != nil {
-					fmt.Fprintf(l.errw, "ls: cannot open directory '%s': %v\n", e.path, reason(err))
+				sub := subPath(path, e.name)
+				if err := l.show(sub, true); err != nil {
+					fmt.Fprintf(l.errw, "ls: cannot open directory '%s': %v\n", sub, reason(err))
+					l.code = max(l.code, 1)
 				}
 			}
 		}
@@ -317,8 +335,8 @@ func isDotName(name string) bool { return name == "." || name == ".." }
 // subPath keeps the operand's spelling: GNU prints "./sub:" when the operand was
 // ".", and "dir/sub:" when it was "dir".
 func subPath(parent, name string) string {
-	if parent == "" {
-		return name
+	if os.IsPathSeparator(parent[len(parent)-1]) {
+		return parent + name
 	}
 	return parent + "/" + name
 }

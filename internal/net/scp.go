@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -104,17 +105,23 @@ func runScp(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	dstHost, dstPath := splitRemote(dst)
 	if dstHost == "" {
 		// Local destination: every source must be remote.
+		if info, err := os.Stat(dstPath); len(srcs) > 1 && (err != nil || !info.IsDir()) {
+			fmt.Fprintf(stderr, "scp: %s: not a directory\n", dstPath)
+			return 1
+		}
 		for _, src := range srcs {
 			host, remotePath := splitRemote(src)
 			if host == "" {
 				fmt.Fprintf(stderr, "scp: %s: local to local copy makes no sense here\n", src)
 				return 1
 			}
-			if err := applyHostOptions(&opts, host, overrides); err != nil {
+			// A copy: port and keys of one host are not for the next.
+			hostOpts := opts
+			if err := applyHostOptions(&hostOpts, host, overrides); err != nil {
 				fmt.Fprintf(stderr, "scp: %v\n", err)
 				return 1
 			}
-			if code := downloadOne(opts, remotePath, dstPath, recursive, preserve, stderr); code != 0 {
+			if code := downloadOne(hostOpts, remotePath, dstPath, recursive, preserve, stderr); code != 0 {
 				return code
 			}
 		}
@@ -140,7 +147,7 @@ func runScp(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	}
 	defer client.Close()
 	for _, src := range srcs {
-		if code := uploadOne(client, src, dstPath, recursive, preserve, stderr); code != 0 {
+		if code := uploadOne(client, src, dstPath, recursive, preserve, len(srcs) > 1, stderr); code != 0 {
 			return code
 		}
 	}
@@ -182,7 +189,7 @@ func splitRemote(arg string) (remote, p string) {
 }
 
 // uploadOne sends a file, or a tree with -r, to the remote directory.
-func uploadOne(client *ssh.Client, src, dstDir string, recursive, preserve bool, stderr *os.File) int {
+func uploadOne(client *ssh.Client, src, dstDir string, recursive, preserve, several bool, stderr *os.File) int {
 	info, err := os.Stat(src)
 	if err != nil {
 		fmt.Fprintf(stderr, "scp: %v\n", err)
@@ -214,7 +221,14 @@ func uploadOne(client *ssh.Client, src, dstDir string, recursive, preserve bool,
 		// The sink refuses directories unless it was told they may come.
 		remote = "scp -t -r "
 	}
-	if err := session.Start(remote + shellQuote(dstDir)); err != nil {
+	if preserve {
+		remote += "-p "
+	}
+	if several {
+		// The target must be a directory, or each file replaces the one before.
+		remote += "-d "
+	}
+	if err := session.Start(remote + remoteArg(dstDir)); err != nil {
 		fmt.Fprintf(stderr, "scp: %v\n", err)
 		return 1
 	}
@@ -223,7 +237,8 @@ func uploadOne(client *ssh.Client, src, dstDir string, recursive, preserve bool,
 		fmt.Fprintf(stderr, "scp: remote refused: %v\n", err)
 		return 1
 	}
-	if err := sendTree(writer, ack, src, info, recursive, preserve); err != nil {
+	skipped, err := sendTree(writer, ack, src, preserve, stderr)
+	if err != nil {
 		fmt.Fprintf(stderr, "scp: %v\n", err)
 		return 1
 	}
@@ -232,11 +247,38 @@ func uploadOne(client *ssh.Client, src, dstDir string, recursive, preserve bool,
 		fmt.Fprintf(stderr, "scp: %v\n", err)
 		return 1
 	}
+	if skipped {
+		return 1
+	}
 	return 0
 }
 
-// sendTree writes the C and D records for one path and its children.
-func sendTree(w io.Writer, ack *scpAck, src string, info os.FileInfo, recursive, preserve bool) error {
+// sendTree writes the C and D records for one path and its children. What cannot
+// be sent is named on stderr and skipped, as in scp; an error ends the transfer.
+func sendTree(w io.Writer, ack *scpAck, src string, preserve bool, stderr *os.File) (skipped bool, err error) {
+	skip := func(why any) (bool, error) {
+		fmt.Fprintf(stderr, "scp: %v\n", why)
+		return true, nil
+	}
+	if strings.Contains(filepath.Base(src), "\n") {
+		return skip(fmt.Sprintf("%q: the protocol has no way to send a line break in a name", src))
+	}
+	// Stat, not the directory entry: a link is sent as the file it points to, and
+	// its own size would cut the content.
+	info, err := os.Stat(src)
+	if err != nil {
+		return skip(err)
+	}
+	var f *os.File
+	if !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return skip(src + ": not a regular file")
+		}
+		if f, err = os.Open(src); err != nil {
+			return skip(err)
+		}
+		defer f.Close()
+	}
 	if preserve {
 		// A T record announces the times of the entry that follows.
 		atime := info.ModTime()
@@ -244,60 +286,52 @@ func sendTree(w io.Writer, ack *scpAck, src string, info os.FileInfo, recursive,
 			atime = st.atime
 		}
 		if _, err := fmt.Fprintf(w, "T%d 0 %d 0\n", info.ModTime().Unix(), atime.Unix()); err != nil {
-			return err
+			return false, err
 		}
 		if err := ack.read(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if info.IsDir() {
-		if _, err := fmt.Fprintf(w, "D%04o 0 %s\n", info.Mode().Perm(), filepath.Base(src)); err != nil {
-			return err
-		}
-		if err := ack.read(); err != nil {
-			return err
-		}
 		entries, err := os.ReadDir(src)
 		if err != nil {
-			return err
+			skipped, _ = skip(err)
+		}
+		if _, err := fmt.Fprintf(w, "D%04o 0 %s\n", info.Mode().Perm(), filepath.Base(src)); err != nil {
+			return false, err
+		}
+		if err := ack.read(); err != nil {
+			return false, err
 		}
 		for _, entry := range entries {
-			childInfo, err := entry.Info()
+			missed, err := sendTree(w, ack, filepath.Join(src, entry.Name()), preserve, stderr)
 			if err != nil {
-				return err
+				return false, err
 			}
-			child := filepath.Join(src, entry.Name())
-			if err := sendTree(w, ack, child, childInfo, recursive, preserve); err != nil {
-				return err
-			}
+			skipped = skipped || missed
 		}
 		if _, err := io.WriteString(w, "E\n"); err != nil {
-			return err
+			return false, err
 		}
-		return ack.read()
+		return skipped, ack.read()
 	}
 	if _, err := fmt.Fprintf(w, "C%04o %d %s\n", info.Mode().Perm(), info.Size(), filepath.Base(src)); err != nil {
-		return err
+		return false, err
 	}
 	if err := ack.read(); err != nil {
-		return err
+		return false, err
 	}
-	f, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	written, err := io.Copy(w, io.LimitReader(f, info.Size()))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if written != info.Size() {
-		return fmt.Errorf("%s: read %d of %d bytes", src, written, info.Size())
+		return false, fmt.Errorf("%s: read %d of %d bytes", src, written, info.Size())
 	}
 	if _, err := w.Write([]byte{0}); err != nil {
-		return err
+		return false, err
 	}
-	return ack.read()
+	return false, ack.read()
 }
 
 // downloadOne fetches a file or tree from the remote side.
@@ -336,173 +370,224 @@ func downloadOne(opts sshOptions, remotePath, localPath string, recursive, prese
 	if recursive {
 		sourceCmd += "-r "
 	}
-	if err := session.Start(sourceCmd + shellQuote(remotePath)); err != nil {
+	if err := session.Start(sourceCmd + remoteArg(remotePath)); err != nil {
 		fmt.Fprintf(stderr, "scp: %v\n", err)
 		return 1
 	}
-	reader := bufio.NewReader(stdoutPipe)
-	ack := newScpAckFromWriter(stdinPipe)
+	complete, err := receiveTree(bufio.NewReader(stdoutPipe), newScpAckFromWriter(stdinPipe), remotePath, localPath, recursive, preserve, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "scp: %v\n", err)
+		return 1
+	}
+	if err := session.Wait(); err != nil {
+		fmt.Fprintf(stderr, "scp: %v\n", err)
+		return 1
+	}
+	if !complete {
+		return 1
+	}
+	return 0
+}
+
+// scpDir is a directory whose entries are arriving. Mode and times are set when
+// it is complete: earlier, a read-only mode would lock us out and every new entry
+// would change the time again.
+type scpDir struct {
+	path  string
+	mode  os.FileMode
+	chmod bool
+	times *scpTimes
+}
+
+// receiveTree is the sink of the scp protocol. The names come from the server,
+// which must not be able to choose what gets written: only the entry that was
+// asked for, and below it only plain names (CVE-2018-20685, CVE-2019-6111).
+// complete is false when the server reported a file it could not send.
+func receiveTree(reader *bufio.Reader, ack *scpAckFromWriter, remotePath, localPath string, recursive, preserve bool, stderr *os.File) (complete bool, err error) {
+	complete = true
 	// The remote source waits for one acknowledgement before it sends anything.
 	if err := ack.send(); err != nil {
-		fmt.Fprintf(stderr, "scp: %v\n", err)
-		return 1
+		return false, err
 	}
-	var dirStack []string
+	if localPath == "" {
+		localPath = "."
+	}
+	info, err := os.Stat(localPath)
+	intoDir := err == nil && info.IsDir()
+	var dirs []scpDir
 	var pending *scpTimes
-	target := localPath
-	localIsDir := false
-	if info, err := os.Stat(localPath); err == nil && info.IsDir() {
-		// An existing directory is the parent for everything that arrives.
-		target = localPath
-		localIsDir = true
+	warn := func() {
+		message, _ := reader.ReadString('\n')
+		fmt.Fprintf(stderr, "scp: remote: %s\n", strings.TrimSpace(message))
+		complete = false
 	}
 	for {
 		code, err := reader.ReadByte()
 		if err == io.EOF {
-			break
+			if len(dirs) > 0 {
+				return false, fmt.Errorf("the connection ended inside %s", dirs[len(dirs)-1].path)
+			}
+			return complete, nil
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "scp: %v\n", err)
-			return 1
+			return false, err
 		}
 		switch code {
 		case 0, '\n', '\r':
 			// A stray newline shows up after the last record of a recursive
 			// transfer; it carries nothing.
 			continue
-		case 1, 2:
-			message, _ := reader.ReadString('\n')
-			fmt.Fprintf(stderr, "scp: remote: %s", message)
-			return 1
-		case 'T':
-			header, err := reader.ReadString('\n')
-			if err != nil {
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
-			}
+		case 1:
+			// One file failed; the others still follow.
+			warn()
+			continue
+		case 2:
+			warn()
+			return false, nil
+		case 'T', 'D', 'E', 'C':
+		default:
+			return false, fmt.Errorf("unexpected protocol byte %q", code)
+		}
+		header, err := reader.ReadString('\n')
+		if err != nil {
+			return false, err
+		}
+		if code == 'T' {
 			pending = parseScpTimes(header)
 			if err := ack.send(); err != nil {
-				return 1
+				return false, err
 			}
-		case 'D':
-			header, err := reader.ReadString('\n')
-			if err != nil {
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
+			continue
+		}
+		if code == 'E' {
+			if len(dirs) == 0 {
+				return false, fmt.Errorf("unexpected end of directory")
 			}
-			fields := strings.Fields(header)
-			if len(fields) < 3 {
-				fmt.Fprintf(stderr, "scp: bad directory header %q\n", header)
-				return 1
+			done := dirs[len(dirs)-1]
+			dirs = dirs[:len(dirs)-1]
+			if done.chmod {
+				if err := os.Chmod(done.path, done.mode); err != nil {
+					return false, err
+				}
 			}
-			name := fields[2]
-			parent := target
-			if len(dirStack) > 0 {
-				parent = dirStack[len(dirStack)-1]
-			}
-			if parent == "" {
-				parent = "."
-			}
-			dir := filepath.Join(parent, name)
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
-			}
-			if _, err := os.Stat(filepath.Join(parent)); err != nil {
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
-			}
-			if pending != nil {
-				applyScpTimes(dir, pending)
-				pending = nil
-			}
-			dirStack = append(dirStack, dir)
-			if target == "" {
-				target = parent
+			if done.times != nil {
+				applyScpTimes(done.path, done.times)
 			}
 			if err := ack.send(); err != nil {
-				return 1
+				return false, err
 			}
-		case 'E':
-			if len(dirStack) > 0 {
-				dirStack = dirStack[:len(dirStack)-1]
+			continue
+		}
+
+		// "MODE SIZE NAME", and the name may contain blanks.
+		fields := strings.SplitN(strings.TrimSuffix(header, "\n"), " ", 3)
+		if len(fields) != 3 {
+			return false, fmt.Errorf("bad header %q", header)
+		}
+		rawMode, err := strconv.ParseUint(fields[0], 8, 32)
+		if err != nil {
+			return false, fmt.Errorf("bad mode %q", fields[0])
+		}
+		size, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || size < 0 {
+			return false, fmt.Errorf("bad size %q", fields[1])
+		}
+		mode, name := os.FileMode(rawMode)&0o777, fields[2]
+		if code == 'D' && !recursive {
+			return false, fmt.Errorf("the server sent the directory %q without -r", name)
+		}
+		if !acceptScpName(name, remotePath, len(dirs) == 0) {
+			return false, fmt.Errorf("the server sent the unexpected name %q", name)
+		}
+		local := localPath
+		if len(dirs) > 0 {
+			local = filepath.Join(dirs[len(dirs)-1].path, name)
+		} else if intoDir {
+			local = filepath.Join(localPath, name)
+		}
+		times := pending
+		pending = nil
+
+		if code == 'D' {
+			// Writable while we fill it; the announced mode follows at the end.
+			err := os.Mkdir(local, mode|0o700)
+			created := err == nil
+			if info, serr := os.Stat(local); err != nil && (serr != nil || !info.IsDir()) {
+				return false, err
 			}
+			chmod := preserve
+			if created && mode&0o700 != 0o700 {
+				chmod = true
+			}
+			dirs = append(dirs, scpDir{local, mode, chmod, times})
 			if err := ack.send(); err != nil {
-				return 1
+				return false, err
 			}
-		case 'C':
-			header, err := reader.ReadString('\n')
-			if err != nil {
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
-			}
-			fields := strings.Fields(header)
-			if len(fields) < 3 {
-				fmt.Fprintf(stderr, "scp: bad file header %q\n", header)
-				return 1
-			}
-			size, err := strconv.ParseInt(fields[1], 10, 64)
-			if err != nil {
-				fmt.Fprintf(stderr, "scp: bad size %q\n", fields[1])
-				return 1
-			}
-			mode := uint32(0o644)
-			if m, err := strconv.ParseUint(fields[0], 8, 32); err == nil {
-				mode = uint32(m)
-			}
-			name := fields[2]
-			parent := target
-			if len(dirStack) > 0 {
-				parent = dirStack[len(dirStack)-1]
-			}
-			if parent == "" {
-				parent = "."
-			}
-			localFile := localPath
-			if localIsDir || len(dirStack) > 0 {
-				localFile = filepath.Join(parent, name)
-			}
-			if err := ack.send(); err != nil {
-				return 1
-			}
-			f, err := os.OpenFile(localFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(mode))
-			if err != nil {
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
-			}
-			if _, err := io.CopyN(f, reader, size); err != nil {
-				f.Close()
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
-			}
+			continue
+		}
+
+		f, err := os.OpenFile(local, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+		if err != nil {
+			return false, err
+		}
+		if err := ack.send(); err != nil {
 			f.Close()
-			if pending != nil {
-				applyScpTimes(localFile, pending)
-				pending = nil
-			}
-			status, err := reader.ReadByte()
-			if err != nil {
-				fmt.Fprintf(stderr, "scp: %v\n", err)
-				return 1
-			}
-			if status != 0 {
-				message, _ := reader.ReadString('\n')
-				fmt.Fprintf(stderr, "scp: remote: %s", message)
-				return 1
-			}
-			if err := ack.send(); err != nil {
-				return 1
-			}
-		default:
-			fmt.Fprintf(stderr, "scp: unexpected protocol byte %q\n", code)
-			return 1
+			return false, err
+		}
+		_, err = io.CopyN(f, reader, size)
+		if err == nil && preserve {
+			// The mode of OpenFile is cut by the umask and ignored for a file
+			// that already exists.
+			err = f.Chmod(mode)
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", local, err)
+		}
+		if times != nil {
+			applyScpTimes(local, times)
+		}
+		status, err := reader.ReadByte()
+		if err != nil {
+			return false, err
+		}
+		if status != 0 {
+			warn()
+		}
+		if err := ack.send(); err != nil {
+			return false, err
 		}
 	}
-	if err := session.Wait(); err != nil {
-		fmt.Fprintf(stderr, "scp: %v\n", err)
-		return 1
+}
+
+// acceptScpName decides whether the server may use this name. At the top it has
+// to be the one asked for; the path goes out quoted, so the far shell cannot
+// have turned it into anything else.
+func acceptScpName(name, remotePath string, top bool) bool {
+	if name == "" || name == ".." || strings.ContainsAny(name, "/\x00") || !filepath.IsLocal(name) {
+		return false
 	}
-	return 0
+	if filepath.Separator == '\\' && strings.Contains(name, `\`) {
+		return false
+	}
+	if !top {
+		return name != "."
+	}
+	return name == path.Base(remotePath) || name == path.Base(strings.ReplaceAll(remotePath, `\`, "/"))
+}
+
+// remoteArg quotes a path for the remote scp. An empty one is the home directory,
+// and a leading dash must not become an option.
+func remoteArg(name string) string {
+	switch {
+	case name == "":
+		return "."
+	case strings.HasPrefix(name, "-"):
+		return "-- " + shellQuote(name)
+	}
+	return shellQuote(name)
 }
 
 // scpAck reads the one byte acknowledgements of the scp protocol.
@@ -544,12 +629,11 @@ func shellQuote(s string) string {
 func printScpHelp(stdout *os.File) {
 	fmt.Fprint(stdout, `usage: scp [options] SOURCE... DEST
 
-  -p PORT         port (also host:path with -P PORT)
-  -P PORT        port, as in OpenSSH scp
+  -P PORT         port, as in OpenSSH scp
   -i KEY          private key
   -o Key=Value    same keys as ssh
   -F FILE         config file
-  -p              preserve modification and access times
+  -p              preserve times and permissions
   -r              recursive
   -q              quiet
   -v              verbose

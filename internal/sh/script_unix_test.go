@@ -110,6 +110,10 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 		{"trap list is a script", c(`trap 'echo "it'"'"'s"' EXIT; trap`), "trap -- 'echo \"it'\\''s\"' EXIT\nit's\n", 0},
 		{"not a program", c(`mkdir d; ./d 2>&1 | grep -c '^\./d'; : >f; ./f 2>/dev/null; echo $?; ./no 2>/dev/null; echo $?`), "1\n126\n127\n", 0},
 		{"wait for a stranger", c(`wait 99999999 2>/dev/null; echo $?`), "127\n", 0},
+
+		{"text after exit", c("echo a\nexit 3\n)( not a script"), "a\n", 3},
+		{"late syntax error", c("trap 'echo bye' EXIT\necho a\nfi"), "a\nbye\n", 2},
+		{"syntax error in the same line", c("echo a; fi"), "", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

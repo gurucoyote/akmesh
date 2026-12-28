@@ -816,20 +816,54 @@ func runSource(r *interp.Runner, src, name string) error {
 }
 
 // runScript runs a whole program, which ends the shell: its EXIT trap runs.
+//
+// Each line runs before a later one is found to be broken, as in every shell: an
+// installer with its archive behind "exit 0" is a valid script.
 func runScript(r *interp.Runner, src string) error {
-	file, err := syntax.NewParser().Parse(strings.NewReader(src), "")
-	if err != nil {
-		return err
+	ctx := context.Background()
+	var line []*syntax.Stmt // without a file name, $0 is what RunAs set
+	run := func(nextLine uint) (err error, ended bool) {
+		if len(line) == 0 || line[len(line)-1].End().Line() >= nextLine {
+			return nil, false
+		}
+		err = runStatements(ctx, r, &syntax.File{Stmts: line})
+		line = nil
+		return err, r.Exited() || err != nil && !isExitStatus(err)
+	}
+	for stmt, parseErr := range syntax.NewParser().StmtsSeq(strings.NewReader(src)) {
+		if parseErr != nil {
+			if err, ended := run(errorLine(parseErr)); ended {
+				return err
+			}
+			_ = r.Run(ctx, &syntax.File{}) // the EXIT trap
+			return parseErr
+		}
+		if err, ended := run(stmt.Pos().Line()); ended {
+			return err
+		}
+		line = append(line, stmt)
 	}
 	// Statement by statement, so that the tracer sees a PS4 the script sets. The
 	// last one as a file: that ends the shell, and a program may replace it.
-	// Without a file name, $0 is what RunAs set.
-	last := max(len(file.Stmts)-1, 0)
-	err = runStatements(context.Background(), r, &syntax.File{Stmts: file.Stmts[:last]})
+	last := max(len(line)-1, 0)
+	err := runStatements(ctx, r, &syntax.File{Stmts: line[:last]})
 	if r.Exited() || err != nil && !isExitStatus(err) {
 		return err
 	}
-	return r.Run(context.Background(), &syntax.File{Stmts: file.Stmts[last:], Last: file.Last})
+	return r.Run(ctx, &syntax.File{Stmts: line[last:]})
+}
+
+// errorLine is the line a parse error is on.
+func errorLine(err error) uint {
+	var parse syntax.ParseError
+	var lang syntax.LangError
+	switch {
+	case errors.As(err, &parse):
+		return parse.Pos.Line()
+	case errors.As(err, &lang):
+		return lang.Pos.Line()
+	}
+	return 0
 }
 
 // runStatements runs one statement at a time. Passing a whole *syntax.File to

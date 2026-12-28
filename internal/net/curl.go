@@ -178,8 +178,10 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				if !ok {
 					return curlUsage(stderr, "--max-redirs needs a number")
 				}
-				n := 0
-				fmt.Sscanf(v, "%d", &n)
+				n, err := strconv.Atoi(v)
+				if err != nil || n < -1 {
+					return curlUsage(stderr, "--max-redirs needs a number")
+				}
 				opts.MaxRedirs = n
 			case "output":
 				v, ok := takeValue()

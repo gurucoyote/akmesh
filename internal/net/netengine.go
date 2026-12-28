@@ -131,7 +131,7 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 	}
 	// The policy decides which hosts may be reached, before a socket is opened.
 	if u, err := url.Parse(opts.URL); err == nil {
-		if err := policy.CheckHost(u.Host); err != nil {
+		if err := checkURLHost(u); err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
@@ -369,7 +369,13 @@ func buildBody(opts netOptions) ([]byte, string, error) {
 // buildClient assembles transport, TLS settings, proxy and cookie jar.
 func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			u, err := http.ProxyFromEnvironment(req)
+			if u != nil && err == nil {
+				err = checkURLHost(u)
+			}
+			return u, err
+		},
 	}
 	if opts.NoKeepalive {
 		transport.DisableKeepAlives = true
@@ -379,7 +385,16 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bad proxy %q: %v", opts.Proxy, err)
 		}
+		if err := checkURLHost(proxyURL); err != nil {
+			return nil, err
+		}
 		transport.Proxy = http.ProxyURL(proxyURL)
+	}
+	for _, target := range opts.Resolve {
+		// The name may be allowed, but this is where the connection goes.
+		if err := policy.CheckHost(target); err != nil {
+			return nil, err
+		}
 	}
 	if opts.Insecure {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
@@ -432,13 +447,26 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 		}
 	}
 	if opts.Follow {
-		limit := opts.MaxRedirs
-		if limit <= 0 {
-			limit = 50
-		}
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if len(via) >= limit {
+			// via holds the first request too; -1 means no limit, as in curl.
+			if opts.MaxRedirs >= 0 && len(via) > opts.MaxRedirs {
 				return errTooManyRedirects
+			}
+			if err := checkURLHost(req.URL); err != nil {
+				return err
+			}
+			// net/http keeps credentials for subdomains, other ports and a
+			// downgrade to http; curl drops them once the origin changes.
+			first := via[0].URL
+			if req.URL.Scheme != first.Scheme || hostPort(req.URL) != hostPort(first) {
+				req.Header.Del("Authorization")
+			}
+			if !strings.EqualFold(req.URL.Hostname(), first.Hostname()) {
+				req.Header.Del("Cookie")
+			}
+			if via[0].Header.Get("Referer") == "" {
+				// net/http adds the previous URL, query string and all.
+				req.Header.Del("Referer")
 			}
 			return nil
 		}
@@ -475,6 +503,21 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 	}
 	return client, nil
 }
+
+// hostPort is the host of a URL with the port that will be dialled, so that
+// "https://a" and a policy entry "a:443" mean the same.
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+func checkURLHost(u *url.URL) error { return policy.CheckHost(hostPort(u)) }
 
 var errTooManyRedirects = errors.New("too many redirects")
 

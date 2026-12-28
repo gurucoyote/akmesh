@@ -5,18 +5,19 @@ package tools
 // fails in a way that looks like a broken archive.
 //
 // The flags are the original's (zstd 1.5): -d/--decompress, -c/--stdout,
-// -k/--keep, -f/--force, -t/--test, -o FILE, -#level, -q/--quiet.
-// Default behaviour is the one that surprises nobody who knows the tool: the
-// source file is removed after a successful compression or decompression unless
-// -k or -c says otherwise.
+// -k/--keep, --rm, -f/--force, -t/--test, -o FILE, -#level, -q/--quiet.
+// Unlike gzip, zstd keeps the source file; only --rm removes it (measured with
+// zstd 1.5.5).
 //
 // The codec is the pure-Go one already in the module tree
 // (github.com/klauspost/compress/zstd), so the binary stays static.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
@@ -25,7 +26,7 @@ import (
 func runZstd(args []string, stdin, stdout, stderr *os.File) int {
 	decompress := false
 	toStdout := false
-	keep := false
+	remove := false
 	force := false
 	test := false
 	quiet := false
@@ -50,7 +51,9 @@ func runZstd(args []string, stdin, stdout, stderr *os.File) int {
 			case "--stdout":
 				toStdout = true
 			case "--keep":
-				keep = true
+				remove = false
+			case "--rm":
+				remove = true
 			case "--force":
 				force = true
 			case "--test":
@@ -79,7 +82,7 @@ func runZstd(args []string, stdin, stdout, stderr *os.File) int {
 			case 'c':
 				toStdout = true
 			case 'k':
-				keep = true
+				remove = false
 			case 'f':
 				force = true
 			case 't':
@@ -110,14 +113,10 @@ func runZstd(args []string, stdin, stdout, stderr *os.File) int {
 
 	fail := false
 	if len(files) == 0 {
-		if err := zstdStream(os.Stdin, os.Stdout, decompress, level); err != nil {
-			fmt.Fprintf(stderr, "zstd: %v\n", err)
-			return 1
-		}
-		return 0
+		files = []string{"-"}
 	}
 	for _, name := range files {
-		if err := zstdOne(name, outName, decompress, toStdout, keep, force, test, quiet, level, stdout, stderr); err != nil {
+		if err := zstdOne(name, outName, decompress, toStdout, remove, force, test, quiet, level, stdin, stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "zstd: %v\n", err)
 			fail = true
 		}
@@ -128,23 +127,28 @@ func runZstd(args []string, stdin, stdout, stderr *os.File) int {
 	return 0
 }
 
-func zstdOne(name, outName string, decompress, toStdout, keep, force, test, quiet bool, level zstd.EncoderLevel, stdout, stderr *os.File) error {
-	in, err := os.Open(name)
+func zstdOne(name, outName string, decompress, toStdout, remove, force, test, quiet bool, level zstd.EncoderLevel, stdin, stdout, stderr *os.File) error {
+	in := stdin
+	if name == "-" {
+		remove = false
+		toStdout = toStdout || outName == ""
+	} else {
+		var err error
+		if in, err = os.Open(name); err != nil {
+			return err
+		}
+		defer in.Close()
+	}
+	st, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	if st.IsDir() {
+		return fmt.Errorf("%s is a directory -- ignored", name)
+	}
 
 	if test {
-		if !decompress {
-			decompress = true
-		}
-		dec, err := zstd.NewReader(in)
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		defer dec.Close()
-		if _, err := io.Copy(io.Discard, dec); err != nil {
+		if err := zstdStream(in, io.Discard, true, level); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if !quiet {
@@ -171,25 +175,49 @@ func zstdOne(name, outName string, decompress, toStdout, keep, force, test, quie
 			target = name + ".zst"
 		}
 	}
-	if _, err := os.Stat(target); err == nil && !force {
+	old, err := os.Stat(target)
+	if err == nil && os.SameFile(old, st) {
+		return fmt.Errorf("%s: input and output are the same file", target)
+	}
+	if err == nil && !force && old.Mode().IsRegular() {
 		return fmt.Errorf("%s exists; use -f to overwrite", target)
 	}
-	out, err := os.Create(target)
+	if err == nil && !old.Mode().IsRegular() {
+		// /dev/null and the like are written to, not replaced or removed.
+		out, err := os.OpenFile(target, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		return errors.Join(zstdStream(in, out, decompress, level), out.Close())
+	}
+	// Written beside the target: a damaged archive must not cost the old file.
+	mode := os.FileMode(0o644)
+	if st.Mode().IsRegular() {
+		mode = st.Mode().Perm()
+	}
+	out, err := os.CreateTemp(filepath.Dir(target), ".zstd-*")
 	if err != nil {
 		return err
 	}
-	if err := zstdStream(in, out, decompress, level); err != nil {
-		out.Close()
-		os.Remove(target)
-		return fmt.Errorf("%s: %w", name, err)
+	err = zstdStream(in, out, decompress, level)
+	if err == nil {
+		err = out.Chmod(mode)
 	}
-	if err := out.Close(); err != nil {
-		return err
+	if err = errors.Join(err, out.Close()); err == nil {
+		if st.Mode().IsRegular() {
+			_ = os.Chtimes(out.Name(), st.ModTime(), st.ModTime())
+		}
+		err = os.Rename(out.Name(), target)
+	}
+	if err != nil {
+		os.Remove(out.Name())
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	if !quiet {
 		fmt.Fprintf(stderr, "%s -> %s\n", name, target)
 	}
-	if !keep {
+	if remove {
+		in.Close()
 		if err := os.Remove(name); err != nil {
 			return fmt.Errorf("%s: compressed, but the source stayed: %w", name, err)
 		}
@@ -199,12 +227,18 @@ func zstdOne(name, outName string, decompress, toStdout, keep, force, test, quie
 
 func zstdStream(in io.Reader, out io.Writer, decompress bool, level zstd.EncoderLevel) error {
 	if decompress {
-		dec, err := zstd.NewReader(in)
+		dec, err := zstd.NewReader(nil)
 		if err != nil {
 			return err
 		}
 		defer dec.Close()
-		_, err = io.Copy(out, dec)
+		first := &firstByte{r: in}
+		if err := dec.Reset(first); err != nil {
+			return err
+		}
+		if _, err = io.Copy(out, dec); err == nil && !first.seen {
+			err = io.ErrUnexpectedEOF // nothing at all is no archive
+		}
 		return err
 	}
 	enc, err := zstd.NewWriter(out, zstd.WithEncoderLevel(level))
@@ -216,6 +250,18 @@ func zstdStream(in io.Reader, out io.Writer, decompress bool, level zstd.Encoder
 		return err
 	}
 	return enc.Close()
+}
+
+// firstByte notes whether there was any input.
+type firstByte struct {
+	r    io.Reader
+	seen bool
+}
+
+func (f *firstByte) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	f.seen = f.seen || n > 0
+	return n, err
 }
 
 // zstdStripped maps a compressed name to its original: a.tzst -> a.tar,
@@ -258,15 +304,16 @@ func zstdLevel(a string) (zstd.EncoderLevel, bool) {
 
 func zstdBadFlag(stderr *os.File, msg string) int {
 	fmt.Fprintf(stderr, "zstd: %s\n", msg)
-	fmt.Fprintln(stderr, "usage: zstd [-d] [-c] [-k] [-f] [-t] [-q] [-o FILE] [-1..-19] [FILE...]")
+	fmt.Fprintln(stderr, "usage: zstd [-d] [-c] [-k] [--rm] [-f] [-t] [-q] [-o FILE] [-1..-19] [FILE...]")
 	return 2
 }
 
 func zstdUsage(w io.Writer) int {
-	fmt.Fprintln(w, "usage: zstd [-d] [-c] [-k] [-f] [-t] [-q] [-o FILE] [-1..-19] [FILE...]")
+	fmt.Fprintln(w, "usage: zstd [-d] [-c] [-k] [--rm] [-f] [-t] [-q] [-o FILE] [-1..-19] [FILE...]")
 	fmt.Fprintln(w, "  -d, --decompress  decompress instead of compress")
 	fmt.Fprintln(w, "  -c, --stdout      write to stdout, keep every source")
-	fmt.Fprintln(w, "  -k, --keep        keep the source file")
+	fmt.Fprintln(w, "  -k, --keep        keep the source file (default)")
+	fmt.Fprintln(w, "  --rm              remove the source file afterwards")
 	fmt.Fprintln(w, "  -f, --force       overwrite an existing target")
 	fmt.Fprintln(w, "  -t, --test        check a compressed file, write nothing")
 	fmt.Fprintln(w, "  -o FILE           write to FILE (one input only)")

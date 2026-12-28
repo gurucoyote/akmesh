@@ -127,8 +127,14 @@ func TestZstdRoundTrip(t *testing.T) {
 	if _, code := captureIn(t, runZstd, []string{name}, ""); code != 0 {
 		t.Fatalf("compress exit %d", code)
 	}
+	if _, err := os.Stat(name); err != nil {
+		t.Fatalf("zstd keeps the source, unlike gzip: %v", err)
+	}
+	if _, code := captureIn(t, runZstd, []string{"--rm", "-f", name}, ""); code != 0 {
+		t.Fatalf("compress --rm exit %d", code)
+	}
 	if _, err := os.Stat(name); !os.IsNotExist(err) {
-		t.Fatalf("source should be gone after compression (got err=%v)", err)
+		t.Fatalf("source should be gone after --rm (got err=%v)", err)
 	}
 	if _, code := captureIn(t, runZstd, []string{"-d", name + ".zst"}, ""); code != 0 {
 		t.Fatalf("decompress exit %d", code)

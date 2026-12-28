@@ -34,9 +34,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 // options are the flags of one run.
@@ -46,6 +49,8 @@ type options struct {
 	keysFile string // AuthorizedKeysFile, %h is replaced by the home directory
 	password bool
 	debug    bool
+	// anyOwner is StrictModes=no: use authorized_keys whoever may write it.
+	anyOwner bool
 	// hostKeyPassFile holds the passphrase of a sealed host key. A service
 	// needs the file; started by hand from a terminal, sshd asks instead.
 	hostKeyPassFile string
@@ -78,7 +83,7 @@ func Run(args []string, stdin, stdout, stderr *os.File) int {
 			fmt.Fprintln(stdout, "               a missing key is generated once and named on stderr")
 			fmt.Fprintln(stdout, "  -d           log to stderr")
 			fmt.Fprintln(stdout, "  -o OPTION    AuthorizedKeysFile=PATH, PasswordAuthentication=yes|no,")
-			fmt.Fprintln(stdout, "               Port=N, HostKey=PATH, HostKeyPassphraseFile=PATH")
+			fmt.Fprintln(stdout, "               Port=N, HostKey=PATH, HostKeyPassphraseFile=PATH, StrictModes=yes|no")
 			fmt.Fprintln(stdout, "               A sealed host key is opened with HostKeyPassphraseFile; without")
 			fmt.Fprintln(stdout, "               one, sshd asks on the terminal it was started from.")
 			fmt.Fprintln(stdout, "  Public-key logins only; no SFTP, no root special case.")
@@ -155,6 +160,15 @@ func (o *options) setOption(kv string, stderr io.Writer) error {
 		default:
 			return fmt.Errorf("PasswordAuthentication takes yes or no, not %q", value)
 		}
+	case "strictmodes":
+		switch strings.ToLower(value) {
+		case "yes", "true":
+			o.anyOwner = false
+		case "no", "false":
+			o.anyOwner = true
+		default:
+			return fmt.Errorf("StrictModes takes yes or no, not %q", value)
+		}
 	case "port":
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 1 || n > 65535 {
@@ -166,7 +180,7 @@ func (o *options) setOption(kv string, stderr io.Writer) error {
 	case "hostkeypassphrasefile":
 		o.hostKeyPassFile = value
 	default:
-		return fmt.Errorf("option %q is not supported (AuthorizedKeysFile=, PasswordAuthentication=, Port=, HostKey=, HostKeyPassphraseFile=)", key)
+		return fmt.Errorf("option %q is not supported (AuthorizedKeysFile=, PasswordAuthentication=, Port=, HostKey=, HostKeyPassphraseFile=, StrictModes=)", key)
 	}
 	return nil
 }
@@ -198,7 +212,7 @@ func (o *options) config(stdin *os.File, stderr io.Writer) (*ssh.ServerConfig, e
 		}
 	}
 	cfg.PublicKeyCallback = func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-		ok, err := authorized(c.User(), key, o.keysFile)
+		ok, err := authorized(c.User(), key, o)
 		if err != nil {
 			o.logf(stderr, "sshd: %s: %v", c.User(), err)
 			return nil, err
@@ -285,51 +299,109 @@ func hostKey(path, passphrase string, stdin *os.File, stderr io.Writer) (ssh.Sig
 }
 
 // authorized reports whether key is listed in the user's authorized_keys.
-func authorized(username string, key ssh.PublicKey, keysFile string) (bool, error) {
-	path, err := keysPath(username, keysFile)
+func authorized(username string, key ssh.PublicKey, o *options) (bool, error) {
+	u, err := user.Lookup(username)
 	if err != nil {
 		return false, err
+	}
+	// Without root the session could only run as ourselves, which is not the
+	// account that was asked for.
+	if euid := os.Geteuid(); euid != 0 && u.Uid != strconv.Itoa(euid) {
+		return false, fmt.Errorf("cannot log in %s: the server runs as uid %d", username, euid)
+	}
+	path := keysPath(u, o.keysFile)
+	if !o.anyOwner {
+		if err := safePath(path, u); err != nil {
+			return false, err
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return false, fmt.Errorf("authorized_keys %s: %v", path, err)
 	}
 	want := key.Marshal()
-	rest := data
-	for len(rest) > 0 {
-		var candidate ssh.PublicKey
-		candidate, _, _, rest, err = ssh.ParseAuthorizedKey(rest)
+	var refused error
+	for len(data) > 0 {
+		candidate, _, options, rest, err := ssh.ParseAuthorizedKey(data)
 		if err != nil {
-			// Skip a broken line instead of refusing the whole file, as
-			// OpenSSH does.
-			if i := bytes.IndexByte(rest, '\n'); i >= 0 {
-				rest = rest[i+1:]
-				continue
-			}
-			break
+			break // it skips broken lines itself; nothing usable is left
 		}
-		if bytes.Equal(candidate.Marshal(), want) {
-			return true, nil
+		data = rest
+		if !bytes.Equal(candidate.Marshal(), want) {
+			continue
+		}
+		if name := unsupportedOption(options); name != "" {
+			// A key limited to one command or one address must not become a
+			// key for everything.
+			refused = fmt.Errorf("authorized_keys %s: the option %q is not supported, the key is refused", path, name)
+			continue
+		}
+		return true, nil
+	}
+	return false, refused
+}
+
+// unsupportedOption names the first option of a key line that this server cannot
+// honour. The ones let through forbid or allow what it does not have.
+func unsupportedOption(options []string) string {
+	for _, option := range options {
+		switch strings.ToLower(option) {
+		case "no-port-forwarding", "no-agent-forwarding", "no-x11-forwarding", "no-user-rc",
+			"port-forwarding", "agent-forwarding", "x11-forwarding", "user-rc", "pty":
+			continue
+		}
+		name, _, _ := strings.Cut(option, "=")
+		return name
+	}
+	return ""
+}
+
+// safePath is OpenSSH's StrictModes: whoever can write the file, or swap one of
+// the directories above it, can log in as the user.
+func safePath(path string, u *user.User) error {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	home, err := filepath.EvalSymlinks(u.HomeDir)
+	if err != nil {
+		home = u.HomeDir
+	}
+	for name := real; ; name = filepath.Dir(name) {
+		info, err := os.Stat(name)
+		if err != nil {
+			return err
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 && strconv.Itoa(int(st.Uid)) != u.Uid {
+			return fmt.Errorf("%s belongs to another user (-o StrictModes=no accepts it)", name)
+		}
+		// In a sticky directory such as /tmp nobody can swap a foreign entry.
+		if info.Mode().Perm()&0o022 != 0 && (!info.IsDir() || info.Mode()&os.ModeSticky == 0) {
+			return fmt.Errorf("%s can be written by others (-o StrictModes=no accepts it)", name)
+		}
+		if name == home || name == filepath.Dir(name) {
+			return nil
 		}
 	}
-	return false, nil
 }
 
 // keysPath resolves AuthorizedKeysFile for a user, with %h the home directory
 // and %u the user name (the two tokens OpenSSH documents for this option).
-func keysPath(username, keysFile string) (string, error) {
-	u, err := user.Lookup(username)
-	if err != nil {
-		return "", err
-	}
-	path := keysFile
-	if strings.HasPrefix(path, "~/") {
-		path = u.HomeDir + path[1:]
-	}
+// A relative path starts in the home directory.
+func keysPath(u *user.User, keysFile string) string {
+	path := strings.TrimPrefix(keysFile, "~/")
 	path = strings.ReplaceAll(path, "%h", u.HomeDir)
 	path = strings.ReplaceAll(path, "%u", u.Username)
-	return path, nil
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(u.HomeDir, path)
+	}
+	return path
 }
+
+// loginGrace is how long a connection may take to log in, OpenSSH's
+// LoginGraceTime; without it idle connections pile up.
+var loginGrace = 2 * time.Minute
 
 // serve accepts connections until the listener fails.
 func serve(ln net.Listener, cfg *ssh.ServerConfig, o *options, stderr io.Writer) int {
@@ -339,7 +411,13 @@ func serve(ln net.Listener, cfg *ssh.ServerConfig, o *options, stderr io.Writer)
 		conn, err := ln.Accept()
 		if err != nil {
 			o.logf(stderr, "sshd: %v", err)
-			return 1
+			if errors.Is(err, net.ErrClosed) {
+				return 1
+			}
+			// A client that hangs up early or a moment without file descriptors
+			// must not end the server for everybody.
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
 		wg.Add(1)
 		go func() {
@@ -353,12 +431,14 @@ func serve(ln net.Listener, cfg *ssh.ServerConfig, o *options, stderr io.Writer)
 // session, and hand each session its own goroutine.
 func handle(conn net.Conn, cfg *ssh.ServerConfig, o *options, stderr io.Writer) {
 	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(loginGrace))
 	sconn, chans, reqs, err := ssh.NewServerConn(conn, cfg)
 	if err != nil {
 		o.logf(stderr, "sshd: handshake: %v", err)
 		return
 	}
 	defer sconn.Close()
+	conn.SetDeadline(time.Time{})
 	o.logf(stderr, "sshd: connection from %s as %s", sconn.RemoteAddr(), sconn.User())
 	go ssh.DiscardRequests(reqs)
 	for newCh := range chans {
@@ -388,9 +468,8 @@ type ptyRequest struct {
 func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o *options, stderr io.Writer) {
 	defer ch.Close()
 	var (
-		ptyFile *os.File
-		term    string
-		win     pty.Winsize
+		term string
+		win  pty.Winsize
 	)
 	for req := range reqs {
 		switch req.Type {
@@ -409,9 +488,6 @@ func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o 
 				continue
 			}
 			win = pty.Winsize{Cols: uint16(p.Cols), Rows: uint16(p.Rows)}
-			if ptyFile != nil {
-				_ = pty.Setsize(ptyFile, &win)
-			}
 		case "env":
 			// AcceptEnv is empty in OpenSSH by default; refuse so the client
 			// does not wait for an answer.
@@ -434,7 +510,7 @@ func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o 
 				cmdline = payload.Command
 			}
 			_ = req.Reply(true, nil)
-			code := runCommand(sconn, ch, cmdline, term, win, &ptyFile, o, stderr)
+			code := runCommand(sconn, ch, reqs, cmdline, term, win, o, stderr)
 			status := struct{ Status uint32 }{uint32(code)}
 			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(&status))
 			return
@@ -444,41 +520,155 @@ func session(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, o 
 	}
 }
 
-// runCommand starts the command and shovels bytes until it ends. Without a
-// pty-req there is no terminal: stdin, stdout and stderr are the channel, as
-// in OpenSSH.
-func runCommand(sconn *ssh.ServerConn, ch ssh.Channel, cmdline, term string, win pty.Winsize, ptyFile **os.File, o *options, stderr io.Writer) int {
+// runCommand starts the command as the user who logged in and shovels bytes until
+// it ends. Without a pty-req there is no terminal: stdin, stdout and stderr are
+// the channel, as in OpenSSH.
+func runCommand(sconn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request, cmdline, term string, win pty.Winsize, o *options, stderr io.Writer) int {
 	u, err := user.Lookup(sconn.User())
 	if err != nil {
 		fmt.Fprintf(ch.Stderr(), "sshd: %v\r\n", err)
 		return 255
 	}
-	var cmd *exec.Cmd
-	if cmdline == "" {
-		cmd = exec.Command(loginShell(u))
-	} else {
-		cmd = exec.Command(loginShell(u), "-c", cmdline)
+	shell := loginShell(u)
+	cmd := exec.Command(shell)
+	if cmdline != "" {
+		cmd = exec.Command(shell, "-c", cmdline)
+	}
+	// A session of its own, so that a signal reaches everything it started.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.SysProcAttr.Credential, err = credential(u); err != nil {
+		fmt.Fprintf(ch.Stderr(), "sshd: %v\r\n", err)
+		return 255
+	}
+	cmd.Env = sessionEnv(u, shell, term, cmd.SysProcAttr.Credential != nil)
+	cmd.Dir = u.HomeDir
+	if info, err := os.Stat(u.HomeDir); err != nil || !info.IsDir() {
+		fmt.Fprintf(ch.Stderr(), "sshd: no home directory %s, starting in /\r\n", u.HomeDir)
+		cmd.Dir = "/"
 	}
 	o.logf(stderr, "sshd: %s@%s runs %q (pty=%v term=%s)", sconn.User(), sconn.RemoteAddr(), cmdline, term != "", term)
 
 	if term == "" {
-		cmd.Stdin = ch
 		cmd.Stdout = ch
 		cmd.Stderr = ch.Stderr()
-		err := cmd.Run()
-		return statusOf(err, ch)
+		// A pipe, not cmd.Stdin: Wait would wait for the client to close its
+		// side, and a terminal never does.
+		in, err := cmd.StdinPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err != nil {
+			return statusOf(err, ch)
+		}
+		go func() { _, _ = io.Copy(in, ch); in.Close() }()
+		go sessionRequests(reqs, cmd.Process.Pid, nil)
+		return statusOf(cmd.Wait(), ch)
 	}
-	f, err := pty.StartWithSize(cmd, &win)
+
+	f, tty, err := pty.Open()
 	if err != nil {
 		fmt.Fprintf(ch.Stderr(), "sshd: pty: %v\r\n", err)
 		return 255
 	}
-	*ptyFile = f
 	defer f.Close()
+	_ = pty.Setsize(f, &win)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+	cmd.SysProcAttr.Setctty = true
+	if c := cmd.SysProcAttr.Credential; c != nil {
+		// The user has to be able to open their own terminal again.
+		err = tty.Chown(int(c.Uid), -1)
+	}
+	if err == nil {
+		err = cmd.Start()
+	}
+	tty.Close()
+	if err != nil {
+		return statusOf(err, ch)
+	}
 	go func() { _, _ = io.Copy(f, ch) }()
+	go sessionRequests(reqs, cmd.Process.Pid, f)
 	_, _ = io.Copy(ch, f)
-	// pty.StartWithSize already started the command, so only Wait is left.
 	return statusOf(cmd.Wait(), ch)
+}
+
+// sessionRequests answers what the client sends while the command runs: a new
+// window size, a signal. Unread, the requests would block the whole connection.
+// When the client is gone the terminal goes too, and the shell with it.
+func sessionRequests(reqs <-chan *ssh.Request, pid int, terminal *os.File) {
+	for req := range reqs {
+		switch req.Type {
+		case "window-change":
+			var p struct{ Cols, Rows, Width, Height uint32 }
+			if err := ssh.Unmarshal(req.Payload, &p); err == nil && terminal != nil {
+				_ = pty.Setsize(terminal, &pty.Winsize{Cols: uint16(p.Cols), Rows: uint16(p.Rows)})
+			}
+		case "signal":
+			var p struct{ Name string }
+			if err := ssh.Unmarshal(req.Payload, &p); err == nil {
+				if sig := unix.SignalNum("SIG" + p.Name); sig != 0 {
+					_ = syscall.Kill(-pid, sig)
+				}
+			}
+		}
+		_ = req.Reply(false, nil)
+	}
+	if terminal != nil {
+		terminal.Close()
+	}
+}
+
+// credential is the identity of the session, or nil when the server already is
+// that user.
+func credential(u *user.User) (*syscall.Credential, error) {
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return nil, err
+	}
+	if int(uid) == os.Geteuid() {
+		return nil, nil
+	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return nil, err
+	}
+	names, err := u.GroupIds()
+	if err != nil {
+		return nil, err
+	}
+	c := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	for _, name := range names {
+		n, err := strconv.ParseUint(name, 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		c.Groups = append(c.Groups, uint32(n))
+	}
+	return c, nil
+}
+
+// sessionEnv describes the account that logged in. Another user than the
+// server's gets only what is not private to the server: its environment often
+// holds passwords. The AKMESH_ settings stay, or a login would leave the policy.
+func sessionEnv(u *user.User, shell, term string, foreign bool) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		switch name {
+		case "HOME", "USER", "LOGNAME", "SHELL", "TERM", "PWD", "OLDPWD":
+			continue
+		case "PATH", "LANG", "TZ":
+		default:
+			if foreign && !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "AKMESH_") {
+				continue
+			}
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "HOME="+u.HomeDir, "USER="+u.Username, "LOGNAME="+u.Username, "SHELL="+shell)
+	if term != "" {
+		env = append(env, "TERM="+term)
+	}
+	return env
 }
 
 // loginShell is the user's shell from /etc/passwd, with /bin/sh as the fallback

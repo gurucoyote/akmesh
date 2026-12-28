@@ -2,6 +2,7 @@ package pdfgen
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -78,23 +79,14 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		return 0
 	}
 
-	f, err := os.Create(out)
-	if err != nil {
+	// The file is touched only when there is something to put into it: a picture
+	// that cannot be read must not cost the PDF of yesterday.
+	var buf bytes.Buffer
+	if err := Convert(&buf, source); err != nil {
 		fmt.Fprintf(stderr, "md2pdf: %v\n", err)
 		return 1
 	}
-	w := bufio.NewWriter(f)
-	if err := Convert(w, source); err != nil {
-		f.Close()
-		fmt.Fprintf(stderr, "md2pdf: %v\n", err)
-		return 1
-	}
-	if err := w.Flush(); err != nil {
-		f.Close()
-		fmt.Fprintf(stderr, "md2pdf: %v\n", err)
-		return 1
-	}
-	if err := f.Close(); err != nil {
+	if err := os.WriteFile(out, buf.Bytes(), 0o666); err != nil {
 		fmt.Fprintf(stderr, "md2pdf: %v\n", err)
 		return 1
 	}

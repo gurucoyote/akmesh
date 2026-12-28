@@ -148,3 +148,39 @@ func runIn(t *testing.T, args []string, stdin string, stdout, stderr *bytes.Buff
 	}
 	return code
 }
+
+// TestDocumentStartsWithATable: the columns are measured before any text has
+// chosen a font, and that was a panic.
+func TestDocumentStartsWithATable(t *testing.T) {
+	var buf bytes.Buffer
+	if err := Convert(&buf, []byte("| a | b |\n| --- | --- |\n| 1 | 2 |\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(buf.Bytes(), []byte("%PDF-")) {
+		t.Errorf("no PDF")
+	}
+}
+
+// TestFailureKeepsTheOldFile: the output was emptied before the first picture
+// had been looked at.
+func TestFailureKeepsTheOldFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// 60000 x 60000 pixels of eight bit RGBA, and no data for them.
+	lying := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\xea\x60\x00\x00\xea\x60\x08\x06\x00\x00\x00\xe7\xc5\xdb\xa1" +
+		"\x00\x00\x00\x0bIDATx\x9cc\x00\x02\x00\x00\x05\x00\x01\x7a\x5e\xab\x3f\x00\x00\x00\x00IEND\xaeB\x60\x82"
+	for name, picture := range map[string]string{"text": "kein Bild", "lying": lying} {
+		if err := os.WriteFile("x.png", []byte(picture), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile("out.pdf", []byte("gestern"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := runIn(t, []string{"-o", "out.pdf"}, "![Bild](x.png)\n", &stdout, &stderr); code != 1 {
+			t.Errorf("%s: exit %d, want 1 (%s)", name, code, stderr.String())
+		}
+		if got, _ := os.ReadFile("out.pdf"); string(got) != "gestern" {
+			t.Errorf("%s: the old file now holds %d bytes", name, len(got))
+		}
+	}
+}

@@ -65,6 +65,9 @@ func fontSetup(ctx context.Context, cfg pdf.FpdfConfig) (*pdf.Fpdf, pdf.Styles, 
 				s.Font = body
 			}
 		}
+		// A table measures its columns before it writes anything. In front of the
+		// first text no font would be set, and gofpdf panics without one.
+		impl.Fpdf.SetFont(families[0].Name, "", st.Normal.Size)
 		if len(families) > 1 {
 			mono := customFont(families[1].Name)
 			st.CodeFont = mono

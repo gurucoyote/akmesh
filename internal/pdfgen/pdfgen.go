@@ -68,7 +68,14 @@ func firstTitle(source []byte) string {
 // One renderer per document: goldmark-pdf carries per-document state (page
 // breaks, fonts, running styles) and reusing one would bleed a previous
 // document into the next.
-func Convert(w io.Writer, source []byte) error {
+func Convert(w io.Writer, source []byte) (err error) {
+	// gofpdf trusts the sizes a picture claims to have and panics when the data
+	// is shorter.
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("cannot render the document: %v", p)
+		}
+	}()
 	title := firstTitle(source)
 	cfg := pdf.FpdfConfig{
 		Title:     title,

@@ -139,6 +139,8 @@ export GOCACHE="$ROOT/.cache"
 export GOPATH="$ROOT/.gopath"
 export GOTOOLCHAIN=auto
 export GOFLAGS=
+# The patched modules must be read as they are, see scripts/apply-sh-fork.sh.
+export GODEBUG=goindex=0
 # A workspace file somewhere above the build would pull its own module set into
 # this build; a stray /tmp/wk/go.work once failed it with a Go version that has
 # nothing to do with this repository.

@@ -17,9 +17,15 @@
 #                         and the shell is told, so it can hand over the
 #                         terminal (acmesh-1255).
 #
-# The script is idempotent: a patch already in the module is recognised by its
-# reverse applying cleanly, so a fresh module cache cannot quietly ship the old
-# behaviour and a second run does not fail.
+# The script is idempotent: the patched module carries a stamp naming the
+# patches in it, so a fresh module cache cannot quietly ship the old behaviour
+# and a second run changes nothing. (Asking whether each patch applies in reverse
+# is not enough once a later patch touches the same lines.)
+#
+# Go indexes the packages of the module cache once and takes them as immutable, so
+# a patch that adds a file or an import is not seen in a cache that was used
+# before: "could not import bytes". GODEBUG=goindex=0 turns the index off; the
+# build scripts set it, a `go test` by hand needs it too.
 #
 # Run by scripts/build-bb.sh and scripts/check-all.sh, or by hand:
 #   ./scripts/apply-sh-fork.sh
@@ -61,6 +67,12 @@ reset_module() {
 	[ -n "$DIR" ] && [ -d "$DIR" ] || { echo "fork: $MOD@$VER not in the module cache" >&2; exit 1; }
 }
 
+WANT="$VER $(cat $PATCHES | sha256sum | cut -d' ' -f1)"
+STAMP=.akmesh-fork
+if [ "$(cat "$DIR/$STAMP" 2>/dev/null)" = "$WANT" ]; then
+	exit 0
+fi
+
 apply_all() {
 	SUM=""
 	for PATCH in $PATCHES; do
@@ -90,5 +102,6 @@ if ! apply_all; then
 	}
 fi
 
+echo "$WANT" > "$DIR/$STAMP"
 mkdir -p .build
 printf '%s %s\n' "$VER" "$SUM" > "$MARK"

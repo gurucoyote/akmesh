@@ -572,20 +572,40 @@ func readSeparated(r io.Reader, colSep, rowSep string) ([][]string, error) {
 	return rows, nil
 }
 
+// backupArgs reads the "?DB? FILE" of .backup and .restore.
+func backupArgs(name string, args []string, stderr io.Writer) (schema, file string, ok bool) {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			fmt.Fprintf(stderr, ".%s: option %q is not supported by akmesh sqlite3\n", name, a)
+			return "", "", false
+		}
+	}
+	switch len(args) {
+	case 1:
+		return "main", args[0], true
+	case 2:
+		return args[0], args[1], true
+	case 0:
+		fmt.Fprintf(stderr, "missing FILENAME argument on .%s\n", name)
+	default:
+		fmt.Fprintf(stderr, "Usage: .%s ?DB? FILENAME\n", name)
+	}
+	return "", "", false
+}
+
 // dotBackup implements .backup ?DB? FILE.
 func (p *printer) dotBackup(args []string, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, "missing FILENAME argument on .backup")
+	schema, file, ok := backupArgs("backup", args, stderr)
+	if !ok {
 		return 1
 	}
-	file := args[len(args)-1]
 	dest, _, msg := openEngine(file, false, false)
 	if dest == nil {
 		fmt.Fprintf(stderr, "Error: %s\n", msg)
 		return 1
 	}
 	defer dest.close()
-	if rc := backup(p.e, dest); rc != resOK {
+	if rc := backup(p.e, schema, dest, "main"); rc != resOK {
 		fmt.Fprintf(stderr, "Error: %s\n", dest.errmsg())
 		return int(rc)
 	}
@@ -594,35 +614,43 @@ func (p *printer) dotBackup(args []string, stderr io.Writer) int {
 
 // dotRestore implements .restore ?DB? FILE, the reverse direction.
 func (p *printer) dotRestore(args []string, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, "missing FILENAME argument on .restore")
+	schema, file, ok := backupArgs("restore", args, stderr)
+	if !ok {
 		return 1
 	}
-	file := args[len(args)-1]
+	// The C shell creates a missing FILE and then replaces the database with
+	// that empty one; a typo must not cost the data.
+	if _, err := os.Stat(file); err != nil {
+		fmt.Fprintf(stderr, "Error: cannot open %q\n", file)
+		return 1
+	}
 	src, _, msg := openEngine(file, false, false)
 	if src == nil {
 		fmt.Fprintf(stderr, "Error: %s\n", msg)
 		return 1
 	}
 	defer src.close()
-	if rc := backup(src, p.e); rc != resOK {
+	if rc := backup(src, "main", p.e, schema); rc != resOK {
 		fmt.Fprintf(stderr, "Error: %s\n", p.e.errmsg())
 		return int(rc)
 	}
 	return 0
 }
 
-// backup copies every page from src into dst with SQLite's backup API.
-func backup(src, dst *engine) int32 {
-	main := func(e *engine) uintptr {
-		z, _ := libc.CString("main")
-		return z
+// backup copies every page of one schema of src into one of dst with SQLite's
+// backup API.
+func backup(src *engine, srcName string, dst *engine, dstName string) int32 {
+	zSrc, err := libc.CString(srcName)
+	if err != nil {
+		return sqlite.SQLITE_NOMEM
 	}
-	zMainSrc := main(src)
-	zMainDst := main(dst)
-	defer libc.Xfree(src.tls, zMainSrc)
-	defer libc.Xfree(src.tls, zMainDst)
-	b := sqlite.Xsqlite3_backup_init(dst.tls, dst.db, zMainDst, src.db, zMainSrc)
+	defer libc.Xfree(src.tls, zSrc)
+	zDst, err := libc.CString(dstName)
+	if err != nil {
+		return sqlite.SQLITE_NOMEM
+	}
+	defer libc.Xfree(src.tls, zDst)
+	b := sqlite.Xsqlite3_backup_init(dst.tls, dst.db, zDst, src.db, zSrc)
 	if b == 0 {
 		return dst.errcode()
 	}

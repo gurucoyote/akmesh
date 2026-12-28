@@ -11,7 +11,7 @@ import (
 // database file and prints one "<name>... done" line per schema object, in
 // schema order, like the reference (measured, docs/measurements.md).
 //
-// The engine's library does not export sqlite3_backup_init, so the copy runs
+// It is a copy object by object, not page by page as .backup, and it runs
 // through ATTACH: tables are created in the attached schema and their rows are
 // copied right after, then indexes, views and triggers follow, so a trigger
 // never fires on the copied rows.
@@ -61,7 +61,13 @@ func (p *printer) dotClone(args []string, stderr io.Writer) int {
 			if (pass == 0) != isTable {
 				continue
 			}
-			if msg, rc := p.run(qualify(o.sql, o.name)); rc != resOK {
+			create, ok := qualify(o.sql)
+			if !ok {
+				// Run unqualified it would create the object in the source.
+				fmt.Fprintf(stderr, ".clone %s: cannot read its CREATE statement\n", o.name)
+				return 1
+			}
+			if msg, rc := p.run(create); rc != resOK {
 				fmt.Fprintf(stderr, ".clone %s: %s\n", o.name, msg)
 				return 1
 			}
@@ -102,14 +108,23 @@ func (p *printer) run(sql string) (string, int32) {
 	return msg, rc
 }
 
-// qualify points a CREATE statement at the attached schema by putting
+// createPrefixes are the only openings a statement in sqlite_schema can have:
+// SQLite normalises them, IF NOT EXISTS included, and keeps the text from the
+// object name on.
+var createPrefixes = []string{
+	"CREATE TABLE ", "CREATE VIRTUAL TABLE ", "CREATE VIEW ", "CREATE TRIGGER ",
+	"CREATE INDEX ", "CREATE UNIQUE INDEX ",
+}
+
+// qualify points a stored CREATE statement at the attached schema by putting
 // "srcclone." in front of the object name.
-func qualify(sql, name string) string {
-	i := strings.Index(sql, name)
-	if i < 0 {
-		return sql
+func qualify(sql string) (string, bool) {
+	for _, prefix := range createPrefixes {
+		if rest, ok := strings.CutPrefix(sql, prefix); ok {
+			return prefix + "srcclone." + rest, true
+		}
 	}
-	return sql[:i] + "srcclone." + sql[i:]
+	return "", false
 }
 
 // quoteIdent puts a name in double quotes, doubling embedded ones.

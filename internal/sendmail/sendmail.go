@@ -11,15 +11,14 @@
 package sendmail
 
 import (
-	"bufio"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
 	"net/mail"
 	"net/smtp"
-	"net/textproto"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,31 +46,35 @@ func Run(args []string, stdin, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "sendmail: read stdin: %v\n", err)
 		return 1
 	}
-	msg := string(raw)
+	head, body := splitMessage(string(raw))
 
-	headers := parseHeaders(msg)
-
-	if opts.fromName != "" && headers["from"] == "" {
-		msg = "From: " + opts.fromName + " <" + envelopeOf(opts, headers) + ">\r\n" + msg
-		headers = parseHeaders(msg)
+	if opts.fromName != "" && len(headerValues(head, "from")) == 0 {
+		// Address.String quotes the name; as typed, a comma or a line break in
+		// it would be another address or another header.
+		quoted, _ := strings.CutSuffix((&mail.Address{Name: opts.fromName, Address: "x@x"}).String(), "<x@x>")
+		head = append([]string{"From: " + quoted + "<" + envelopeOf(opts, head) + ">"}, head...)
 	}
 
-	var all []string
-	all = append(all, rcpts...)
+	all := rcpts
 	if opts.headers {
-		all = append(all, headerAddresses(headers, "to")...)
-		all = append(all, headerAddresses(headers, "cc")...)
-		all = append(all, headerAddresses(headers, "bcc")...)
+		for _, name := range []string{"to", "cc", "bcc"} {
+			found, err := headerAddresses(head, name)
+			if err != nil {
+				fmt.Fprintf(stderr, "sendmail: %v\n", err)
+				return 1
+			}
+			all = append(all, found...)
+		}
 	}
-	if opts.headers {
-		msg = stripHeader(msg, "bcc")
-	}
+	envelope := envelopeOf(opts, head)
+	// Always, not only with -t: everybody else would read who got a blind copy.
+	head = dropHeader(dropHeader(head, "bcc"), "resent-bcc")
+	msg := strings.Join(append(head, "", body), "\n") // the DATA writer makes CRLF of it
 	if len(all) == 0 {
 		fmt.Fprintln(stderr, "sendmail: no recipient: give addresses on the command line or use -t")
 		return 2
 	}
 
-	envelope := envelopeOf(opts, headers)
 	if err := deliver(envelope, all, msg); err != nil {
 		fmt.Fprintf(stderr, "sendmail: %v\n", err)
 		return 1
@@ -122,47 +125,91 @@ func parseArgs(args []string, stderr *os.File) (options, []string, int) {
 	return opts, rcpts, -1
 }
 
-// parseHeaders reads the header block into a map of lower-case names to
-// their values. Unfolding is left to textproto.
-func parseHeaders(msg string) map[string]string {
-	out := map[string]string{}
-	tp := textproto.NewReader(bufio.NewReader(strings.NewReader(msg)))
-	mime, err := tp.ReadMIMEHeader()
-	if err != nil {
-		return out
+// splitMessage separates the header fields, each with its continuation lines,
+// from the body. The first line that is no header starts the body, with or
+// without the empty line that should stand there.
+func splitMessage(msg string) (head []string, body string) {
+	rest := strings.ReplaceAll(msg, "\r\n", "\n")
+	for rest != "" {
+		line, after, _ := strings.Cut(rest, "\n")
+		if line == "" {
+			return head, after
+		}
+		name, _, isField := strings.Cut(line, ":")
+		switch {
+		case (line[0] == ' ' || line[0] == '\t') && len(head) > 0:
+			head[len(head)-1] += "\n" + line
+		case isField && name != "" && !strings.ContainsAny(name, " \t"):
+			head = append(head, line)
+		default:
+			return head, rest
+		}
+		rest = after
 	}
-	for k, v := range mime {
-		if len(v) > 0 {
-			out[strings.ToLower(k)] = v[0]
+	return head, ""
+}
+
+// headerValues returns the value of every field with this lower-case name.
+func headerValues(head []string, name string) []string {
+	var out []string
+	for _, field := range head {
+		key, value, _ := strings.Cut(field, ":")
+		if strings.ToLower(key) == name {
+			out = append(out, strings.TrimSpace(strings.ReplaceAll(value, "\n", "")))
 		}
 	}
 	return out
 }
 
-// headerAddresses extracts the bare addresses from a header value.
-func headerAddresses(headers map[string]string, name string) []string {
-	value := headers[name]
-	if value == "" {
-		return nil
-	}
-	list, err := mail.ParseAddressList(value)
-	if err != nil {
-		return []string{value}
-	}
+func dropHeader(head []string, name string) []string {
+	return slices.DeleteFunc(head, func(field string) bool {
+		key, _, _ := strings.Cut(field, ":")
+		return strings.ToLower(key) == name
+	})
+}
+
+// headerAddresses extracts the bare addresses from all fields of that name.
+func headerAddresses(head []string, name string) ([]string, error) {
 	var out []string
-	for _, addr := range list {
-		out = append(out, addr.Address)
+	for _, value := range headerValues(head, name) {
+		if list, err := mail.ParseAddressList(value); err == nil {
+			for _, addr := range list {
+				out = append(out, addr.Address)
+			}
+			continue
+		}
+		// net/mail knows no local names ("To: root") and no empty group
+		// ("undisclosed-recipients:;").
+		if group, ok := strings.CutSuffix(value, ";"); ok {
+			_, value, _ = strings.Cut(group, ":")
+		}
+		for part := range strings.SplitSeq(value, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if addr, err := mail.ParseAddress(part); err == nil {
+				part = addr.Address
+			} else if _, inner, ok := strings.Cut(part, "<"); ok {
+				part = strings.TrimSuffix(inner, ">")
+			}
+			if part == "" || strings.ContainsAny(part, " \t<>\"") {
+				return nil, fmt.Errorf("cannot read the addresses in %q", name+": "+value)
+			}
+			out = append(out, part)
+		}
 	}
-	return out
+	return out, nil
 }
 
 // envelopeOf is the MAIL FROM address: -f wins, then the From header, then
 // the account on this machine.
-func envelopeOf(opts options, headers map[string]string) string {
+func envelopeOf(opts options, head []string) string {
 	if opts.from != "" {
 		return opts.from
 	}
-	if from := headers["from"]; from != "" {
+	if values := headerValues(head, "from"); len(values) > 0 && values[0] != "" {
+		from := values[0]
 		if addr, err := mail.ParseAddress(from); err == nil {
 			return addr.Address
 		}
@@ -184,33 +231,6 @@ func envelopeOf(opts options, headers map[string]string) string {
 	return "akmesh@localhost"
 }
 
-// stripHeader removes one header (with its continuations) from the message,
-// the way sendmail drops Bcc before delivery.
-func stripHeader(msg, name string) string {
-	head, rest := msg, ""
-	if i := strings.Index(msg, "\r\n\r\n"); i >= 0 {
-		head, rest = msg[:i], msg[i+4:]
-	} else if i := strings.Index(msg, "\n\n"); i >= 0 {
-		head, rest = msg[:i], msg[i+2:]
-	}
-	var lines []string
-	skip := false
-	for _, line := range strings.Split(head, "\n") {
-		trimmed := strings.TrimRight(line, "\r")
-		if strings.HasPrefix(trimmed, " ") || strings.HasPrefix(trimmed, "\t") {
-			if !skip {
-				lines = append(lines, trimmed)
-			}
-			continue
-		}
-		skip = strings.HasPrefix(strings.ToLower(trimmed), name+":")
-		if !skip {
-			lines = append(lines, trimmed)
-		}
-	}
-	return strings.Join(lines, "\r\n") + "\r\n\r\n" + rest
-}
-
 func config() (host, port, user, pass string) {
 	host = os.Getenv("AKMESH_SMTP_HOST")
 	if host == "" {
@@ -223,6 +243,9 @@ func config() (host, port, user, pass string) {
 	return host, port, os.Getenv("AKMESH_SMTP_USER"), os.Getenv("AKMESH_SMTP_PASS")
 }
 
+// deliverTime ends a delivery to a server that stops answering.
+var deliverTime = 10 * time.Minute
+
 // deliver sends one message to every recipient over SMTP. The policy gate
 // runs before the socket is opened, the same way curl and wget ask it.
 func deliver(envelope string, rcpts []string, msg string) error {
@@ -232,31 +255,18 @@ func deliver(envelope string, rcpts []string, msg string) error {
 		return err
 	}
 
-	dialer := net.Dialer{Timeout: 30 * time.Second}
-	var client *smtp.Client
-	var err error
-	switch port {
-	case "465":
-		conn, dialErr := tls.DialWithDialer(&dialer, "tcp", addr, &tls.Config{ServerName: host})
-		if dialErr != nil {
-			return fmt.Errorf("connect %s: %w", addr, dialErr)
-		}
-		client, err = smtp.NewClient(conn, host)
-	case "587":
-		conn, dialErr := dialer.Dial("tcp", addr)
-		if dialErr != nil {
-			return fmt.Errorf("connect %s: %w", addr, dialErr)
-		}
-		client, err = smtp.NewClient(conn, host)
-		if err == nil {
-			err = client.StartTLS(&tls.Config{ServerName: host})
-		}
-	default:
-		conn, dialErr := dialer.Dial("tcp", addr)
-		if dialErr != nil {
-			return fmt.Errorf("connect %s: %w", addr, dialErr)
-		}
-		client, err = smtp.NewClient(conn, host)
+	conn, err := net.DialTimeout("tcp", addr, 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("connect %s: %w", addr, err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(deliverTime))
+	if port == "465" {
+		conn = tls.Client(conn, &tls.Config{ServerName: host})
+	}
+	client, err := smtp.NewClient(conn, host)
+	if err == nil && port == "587" {
+		err = client.StartTLS(&tls.Config{ServerName: host})
 	}
 	if err != nil {
 		return fmt.Errorf("connect %s: %w", addr, err)

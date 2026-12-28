@@ -6,7 +6,6 @@ import (
 	"github.com/gurucoyote/akmesh/internal/shared"
 
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +17,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	lines := 1000
 	bytes := int64(0)
 	suffixLen := 2
+	suffixSet := false
 	numeric := false
 	numericFrom := 0
 	additional := ""
@@ -103,6 +103,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				return 2
 			}
 			suffixLen = n
+			suffixSet = true
 		default:
 			if strings.HasPrefix(args[i], "-") && args[i] != "-" {
 				fmt.Fprintf(stderr, "split: unknown option %q\n", args[i])
@@ -130,154 +131,177 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		r = f
 	}
 
-	index := 0
-	capacity := 1
-	for i := 0; i < suffixLen; i++ {
-		capacity *= len(suffixAlphabet)
+	if !suffixSet {
+		for chunks > capacity(suffixLen, numeric) {
+			suffixLen++
+		}
 	}
+	// Without -a the suffix grows when it runs out, as in GNU split.
+	widen := !suffixSet && chunks == 0 && numericFrom == 0
+	inInfo, _ := r.Stat()
+	index := numericFrom
 	next := func() (*os.File, error) {
-		if index >= capacity {
+		suffix, ok := suffixName(index, suffixLen, numeric, widen)
+		if !ok {
 			return nil, fmt.Errorf("output file suffixes exhausted")
 		}
-		stem := prefix
-		if numeric {
-			stem += fmt.Sprintf("%0*d", suffixLen, numericFrom+index)
-		} else {
-			stem += suffixName(index, suffixLen)
-		}
-		name := stem + additional
+		name := prefix + suffix + additional
 		index++
+		if info, err := os.Stat(name); err == nil && os.SameFile(info, inInfo) {
+			return nil, fmt.Errorf("'%s' would overwrite input; aborting", name)
+		}
 		f, err := os.Create(name)
 		if err == nil && verbose {
 			fmt.Fprintf(stdout, "creating file '%s'\n", name)
 		}
 		return f, err
 	}
-	if chunks > 0 {
-		return splitChunks(r, chunks, next, stderr)
+	var err error
+	switch {
+	case chunks > 0:
+		err = splitChunks(r, chunks, next)
+	case bytes > 0:
+		err = splitBytes(r, bytes, next)
+	default:
+		err = splitLines(r, lines, next)
 	}
-	if bytes > 0 {
-		return splitBytes(r, bytes, next, stderr)
-	}
-	return splitLines(r, lines, next, stderr)
-}
-
-// splitChunks divides the input into CHUNKS files of about equal size, as in
-// GNU split -n: a chunk ends after the byte boundary but always at a line end,
-// so no line is cut in half.
-func splitChunks(r *os.File, chunks int, next func() (*os.File, error), stderr *os.File) int {
-	data, err := io.ReadAll(r)
 	if err != nil {
 		fmt.Fprintf(stderr, "split: %v\n", err)
 		return 1
 	}
-	size := len(data)
-	if size == 0 {
-		return 0
+	return 0
+}
+
+// splitChunks divides the input into chunks files of equal size, the first
+// ones a byte longer when it does not divide evenly. There are always that many
+// files, empty ones for a short input.
+func splitChunks(r io.Reader, chunks int, next func() (*os.File, error)) error {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
 	}
-	chunkSize := max((size+chunks-1)/chunks, 1)
-	for pos := 0; pos < size; {
+	for i := range chunks {
+		size := len(data) / (chunks - i)
+		if len(data)%(chunks-i) > 0 {
+			size++
+		}
 		out, err := next()
 		if err != nil {
-			fmt.Fprintf(stderr, "split: %v\n", err)
-			return 1
+			return err
 		}
-		end := min(pos+chunkSize, size)
-		if end < size && data[end-1] != '\n' {
-			// We stopped inside a line: finish it, but never add a line that
-			// belongs to the next chunk.
-			if nl := bytes.IndexByte(data[end:], '\n'); nl >= 0 {
-				end += nl + 1
-			} else {
-				end = size
-			}
-		}
-		if _, err := out.Write(data[pos:end]); err != nil {
-			out.Close()
-			fmt.Fprintf(stderr, "split: %v\n", err)
-			return 1
-		}
-		out.Close()
-		pos = end
-	}
-	return 0
-}
-
-func splitLines(r *os.File, lines int, next func() (*os.File, error), stderr *os.File) int {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	var out *os.File
-	count := 0
-	for sc.Scan() {
-		if out == nil || count == lines {
-			if out != nil {
-				out.Close()
-			}
-			var err error
-			out, err = next()
-			if err != nil {
-				fmt.Fprintf(stderr, "split: %v\n", err)
-				return 1
-			}
-			count = 0
-		}
-		fmt.Fprintln(out, sc.Text())
-		count++
-	}
-	if out != nil {
-		out.Close()
-	}
-	return 0
-}
-
-func splitBytes(r *os.File, size int64, next func() (*os.File, error), stderr *os.File) int {
-	buf := make([]byte, 32*1024)
-	var out *os.File
-	var written int64
-	for {
-		n, err := r.Read(buf)
-		for n > 0 {
-			if out == nil || written == size {
-				if out != nil {
-					out.Close()
-				}
-				var cerr error
-				out, cerr = next()
-				if cerr != nil {
-					fmt.Fprintf(stderr, "split: %v\n", cerr)
-					return 1
-				}
-				written = 0
-			}
-			chunk := min(int64(n), size-written)
-			if _, werr := out.Write(buf[:chunk]); werr != nil {
-				fmt.Fprintf(stderr, "split: %v\n", werr)
-				return 1
-			}
-			written += chunk
-			buf = buf[chunk:]
-			n -= int(chunk)
+		_, err = out.Write(data[:size])
+		if cerr := out.Close(); err == nil {
+			err = cerr
 		}
 		if err != nil {
-			break
+			return err
+		}
+		data = data[size:]
+	}
+	return nil
+}
+
+// splitLines copies the bytes as they are: a CR and a missing final newline
+// belong to the content, and a line may be longer than any buffer.
+func splitLines(r io.Reader, lines int, next func() (*os.File, error)) error {
+	in := bufio.NewReaderSize(r, 64*1024)
+	for {
+		if _, err := in.Peek(1); err != nil {
+			return ignoreEOF(err)
+		}
+		f, err := next()
+		if err != nil {
+			return err
+		}
+		out := bufio.NewWriterSize(f, 64*1024)
+		var rerr error
+		for count := 0; count < lines && rerr == nil; {
+			var part []byte
+			part, rerr = in.ReadSlice('\n')
+			out.Write(part) // Flush reports the error
+			if rerr == bufio.ErrBufferFull {
+				rerr = nil
+			} else {
+				count++
+			}
+		}
+		err = out.Flush()
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = ignoreEOF(rerr)
+		}
+		if err != nil {
+			return err
 		}
 	}
-	if out != nil {
-		out.Close()
+}
+
+func splitBytes(r io.Reader, size int64, next func() (*os.File, error)) error {
+	in := bufio.NewReader(r)
+	for {
+		if _, err := in.Peek(1); err != nil {
+			return ignoreEOF(err)
+		}
+		out, err := next()
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyN(out, in, size)
+		if cerr := out.Close(); ignoreEOF(err) == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
 	}
-	return 0
+}
+
+func ignoreEOF(err error) error {
+	if err == io.EOF {
+		return nil
+	}
+	return err
 }
 
 const suffixAlphabet = "abcdefghijklmnopqrstuvwxyz"
 
-func suffixName(index, length int) string {
-	out := make([]byte, length)
-	for i := length - 1; i >= 0; i-- {
-		out[i] = suffixAlphabet[index%len(suffixAlphabet)]
-		index /= len(suffixAlphabet)
+func alphabet(numeric bool) string {
+	if numeric {
+		return "0123456789"
 	}
-	return string(out)
+	return suffixAlphabet
 }
 
-// runSync makes sure written data reaches the device for the named files.
-// A whole-system sync does not exist on Windows; there we say so instead of
+// capacity is the number of suffixes of the given length.
+func capacity(length int, numeric bool) int {
+	n := 1
+	for range length {
+		n *= len(alphabet(numeric))
+	}
+	return n
+}
+
+// suffixName returns the suffix of file index. With widen the last letter of
+// the alphabet in front announces a longer suffix, so the names keep sorting in
+// order: xyz is followed by xzaaa.
+func suffixName(index, length int, numeric, widen bool) (string, bool) {
+	letters := alphabet(numeric)
+	lead := ""
+	if widen {
+		for index >= capacity(length, numeric)/len(letters)*(len(letters)-1) {
+			index -= capacity(length, numeric) / len(letters) * (len(letters) - 1)
+			lead += letters[len(letters)-1:]
+			length++
+		}
+	} else if index >= capacity(length, numeric) {
+		return "", false
+	}
+	out := make([]byte, length)
+	for i := length - 1; i >= 0; i-- {
+		out[i] = letters[index%len(letters)]
+		index /= len(letters)
+	}
+	return lead + string(out), true
+}

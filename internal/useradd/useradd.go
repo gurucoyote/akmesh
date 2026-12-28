@@ -35,8 +35,13 @@ func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "%s: not supported on Windows (there is no /etc/passwd)\n", cmd)
 		return 1
 	}
+	unlock, err := userdb.Lock(userdb.PasswdFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
+		return 1
+	}
+	defer unlock()
 	r := &runner{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr}
-	var err error
 	switch cmd {
 	case "adduser":
 		err = r.addUser(args)

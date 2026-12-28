@@ -170,8 +170,10 @@ func Groups() ([]Group, error) {
 	return groups, err
 }
 
-// FindUser looks a name up, and an id when the string is a number. The bool
-// distinguishes "not there" from "could not read".
+// FindUser looks a name up. A number is a name here too, as in busybox: the
+// callers edit lines by name, so an id that matched would report success and
+// change nothing, or remove the wrong home. The bool distinguishes "not there"
+// from "could not read".
 func FindUser(name string) (User, bool, error) {
 	users, err := Users()
 	if err != nil {
@@ -182,17 +184,10 @@ func FindUser(name string) (User, bool, error) {
 			return u, true, nil
 		}
 	}
-	if id, err := strconv.Atoi(name); err == nil {
-		for _, u := range users {
-			if u.UID == id {
-				return u, true, nil
-			}
-		}
-	}
 	return User{}, false, nil
 }
 
-// FindGroup looks a group up by name or gid.
+// FindGroup looks a group up by name.
 func FindGroup(name string) (Group, bool, error) {
 	groups, err := Groups()
 	if err != nil {
@@ -201,13 +196,6 @@ func FindGroup(name string) (Group, bool, error) {
 	for _, g := range groups {
 		if g.Name == name {
 			return g, true, nil
-		}
-	}
-	if id, err := strconv.Atoi(name); err == nil {
-		for _, g := range groups {
-			if g.GID == id {
-				return g, true, nil
-			}
 		}
 	}
 	return Group{}, false, nil
@@ -318,14 +306,10 @@ func appendLine(path, line string) error {
 }
 
 // RemoveFromFile drops every line that drop matches and returns how many lines
-// went. The rewrite goes through a temporary file in the same directory, so a
-// full disk leaves the original in place; mode and owner are carried over.
+// went. The rewrite goes through Replace, so a full disk leaves the original in
+// place.
 func RemoveFromFile(path string, drop func(line string) bool) (int, error) {
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, err
-	}
-	st, err := os.Stat(path)
 	if err != nil {
 		return 0, err
 	}
@@ -345,24 +329,7 @@ func RemoveFromFile(path string, drop func(line string) bool) (int, error) {
 	if !strings.HasSuffix(body, "\n") && body != "" {
 		body += "\n"
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".userdb-*")
-	if err != nil {
-		return 0, err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(st.Mode().Perm()); err != nil {
-		tmp.Close()
-		return 0, err
-	}
-	if _, err := tmp.WriteString(body); err != nil {
-		tmp.Close()
-		return 0, err
-	}
-	if err := tmp.Close(); err != nil {
-		return 0, err
-	}
-	if err := os.Rename(name, path); err != nil {
+	if err := Replace(path, []byte(body)); err != nil {
 		return 0, err
 	}
 	return removed, nil
@@ -431,10 +398,6 @@ func editFile(path string, fn func(string) (string, error)) error {
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
 	lines := strings.Split(string(data), "\n")
 	changed := false
 	for i, line := range lines {
@@ -453,25 +416,41 @@ func editFile(path string, fn func(string) (string, error)) error {
 	if !changed {
 		return nil
 	}
-	body := strings.Join(lines, "\n")
+	return Replace(path, []byte(strings.Join(lines, "\n")))
+}
+
+// Replace writes the new content of an account file next to it and renames it
+// into place, so an interrupted write never leaves half a file. Mode and owner
+// stay: /etc/shadow is root:shadow on Debian and Alpine, and a rewrite that drops
+// the group locks out every program that checks passwords through it.
+func Replace(path string, data []byte) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".userdb-*")
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(st.Mode().Perm()); err != nil {
-		tmp.Close()
+	defer os.Remove(tmp.Name()) // no-op after the rename succeeded
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = chownLike(tmp, st)
+	}
+	if err == nil {
+		// After chown: the kernel clears set-id bits there.
+		err = tmp.Chmod(st.Mode().Perm())
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
-	if _, err := tmp.WriteString(body); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	return os.Rename(tmp.Name(), path)
 }
 
 // eachLine walks a colon file, skipping blank lines and comments.

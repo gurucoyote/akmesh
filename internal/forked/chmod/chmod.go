@@ -34,17 +34,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/ls"
 )
 
-const (
-	special = 99999
-	usage   = "chmod: chmod [mode] filepath"
-)
+const usage = "chmod: chmod [mode] filepath"
 
-var errBadUsage = errors.New(usage)
+var (
+	errBadUsage = errors.New(usage)
+	// errReported: the message is out already, only the exit status is left.
+	errReported = errors.New("some files could not be changed")
+)
 
 func usageText(w io.Writer) {
 	fmt.Fprintln(w, "usage: chmod [-R] [-v|-c] [--reference FILE] MODE FILE...")
@@ -76,23 +78,12 @@ func command(stdin io.Reader, stdout, stderr io.Writer, recursive, verbose, chan
 	}
 }
 
-func changeMode(path string, mode os.FileMode, octval uint64, mask uint64) error {
-	// A special value for mask means the mode is fully described
-	if mask == special {
-		if err := os.Chmod(path, mode); err != nil {
-			return err
-		}
-		return recordMode(path, mode)
-	}
-
-	var info os.FileInfo
+func changeMode(path string, change modeChange) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
-	mode = info.Mode() & os.FileMode(mask)
-	mode = mode | modeBits(octval)
-
+	mode := modeBits(uint64(change(ls.UnixPerm(info.Mode()), info.IsDir())))
 	if err := os.Chmod(path, mode); err != nil {
 		return err
 	}
@@ -116,110 +107,124 @@ func modeBits(v uint64) os.FileMode {
 	return m
 }
 
-func calculateMode(modeString string) (mode os.FileMode, octval uint64, mask uint64, err error) {
-	octval, err = strconv.ParseUint(modeString, 8, 32)
-	if err == nil {
+// modeChange computes the new permission word from the old one.
+type modeChange func(old uint32, isDir bool) uint32
+
+const setIDs = 0o6000
+
+// parseMode reads a mode operand: octal, or clauses like "u+x,go-w", "a=rX",
+// "g=u". A change starts from the present mode, so the bits it does not name
+// stay as they are, setuid, setgid and sticky included.
+func parseMode(text string) (modeChange, error) {
+	if octval, err := strconv.ParseUint(text, 8, 32); err == nil {
 		// akmesh: 4755 is what "make su setuid" looks like, and GNU accepts it.
 		// Refusing anything above 0777 made a setuid bit impossible to set.
 		if octval > 0o7777 {
-			return mode, octval, mask, fmt.Errorf("%w: invalid octal value %0o. Value should be less than or equal to 07777", strconv.ErrRange, octval)
+			return nil, fmt.Errorf("%w: invalid octal value %0o. Value should be less than or equal to 07777", strconv.ErrRange, octval)
 		}
-		// a fully described octal mode was supplied, signal that with a special value for mask
-		mask = special
-		mode = modeBits(octval)
-		return
+		return func(old uint32, isDir bool) uint32 {
+			if isDir && len(text) < 5 {
+				// GNU: "chmod 755 dir" does not take setgid away.
+				return uint32(octval) | old&setIDs
+			}
+			return uint32(octval)
+		}, nil
 	}
 
-	reMode := regexp.MustCompile("^([ugoa]*)([-+=])(.*)")
-	m := reMode.FindStringSubmatch(modeString)
-	// akmesh: GNU allows the class to be omitted; "+x" means "a+x".
-	if len(m) >= 2 && m[1] == "" {
-		m[1] = "a"
-	}
-	// Test for mode strings with invalid characters.
-	// This can't be done in the first regexp: if the match for m[3] is restricted to [rwx]*,
-	// `a=9` and `a=` would be indistinguishable: m[3] would be empty.
-	// `a=` is a valid (but destructive) operation. Do not turn a typo into that.
-	reMode = regexp.MustCompile("^[rwxst]*$")
-	if len(m) < 3 || !reMode.MatchString(m[3]) {
-		return mode, octval, mask, fmt.Errorf("invalid mode: '%s'", modeString)
-	}
-
-	// m[3] is [rwx]{0,3}
-	var octvalDigit uint64
-	if strings.Contains(m[3], "r") {
-		octvalDigit += 4
-	}
-	if strings.Contains(m[3], "w") {
-		octvalDigit += 2
-	}
-	if strings.Contains(m[3], "x") {
-		octvalDigit++
-	}
-
-	// setuid, setgid and sticky: "u+s", "g+s", "o+t" (and "a+s", GNU's
-	// "chmod +s"). Go keeps these in high mode bits, not in the octal digit, so
-	// they are collected apart from the rwx bits and folded in by modeBits.
-	if strings.Contains(m[3], "s") {
-		class := uint64(0o4000) // u
-		switch {
-		case strings.Contains(m[1], "a"):
-			class = 0o6000
-		case strings.Contains(m[1], "g") && !strings.Contains(m[1], "u"):
-			class = 0o2000
+	var changes []modeChange
+	for clause := range strings.SplitSeq(text, ",") {
+		n := strings.IndexAny(clause, "+-=")
+		if n < 0 {
+			return nil, fmt.Errorf("invalid mode: '%s'", text)
 		}
-		if m[2] == "-" {
-			return mode, octval, mask, fmt.Errorf("removing setuid/setgid is not supported yet")
+		var affected uint32
+		for _, c := range clause[:n] {
+			switch c {
+			case 'u':
+				affected |= 0o4700
+			case 'g':
+				affected |= 0o2070
+			case 'o':
+				affected |= 0o1007
+			case 'a':
+				affected |= 0o7777
+			default:
+				return nil, fmt.Errorf("invalid mode: '%s'", text)
+			}
 		}
-		octval |= class
-	}
-	if strings.Contains(m[3], "t") {
-		if m[2] == "-" {
-			return mode, octval, mask, fmt.Errorf("removing the sticky bit is not supported yet")
+		allowed := uint32(0o7777)
+		if n == 0 {
+			// Without a class it is "a", but the umask holds back its bits.
+			affected = 0o7777
+			allowed &^= umask()
 		}
-		octval |= 0o1000
+		for rest := clause[n:]; rest != ""; {
+			op := rest[0]
+			rest = rest[1:]
+			end := strings.IndexAny(rest, "+-=")
+			if end < 0 {
+				end = len(rest)
+			}
+			perms := rest[:end]
+			rest = rest[end:]
+			if strings.Trim(perms, "rwxXst") != "" && perms != "u" && perms != "g" && perms != "o" {
+				return nil, fmt.Errorf("invalid mode: '%s'", text)
+			}
+			changes = append(changes, func(old uint32, isDir bool) uint32 {
+				bits := permBits(perms, old, isDir) & affected & allowed
+				switch op {
+				case '+':
+					return old | bits
+				case '-':
+					return old &^ bits
+				}
+				keep := ^affected
+				if isDir && !strings.Contains(perms, "s") {
+					keep |= setIDs
+				}
+				return old&keep | bits
+			})
+		}
 	}
+	return func(old uint32, isDir bool) uint32 {
+		for _, change := range changes {
+			old = change(old, isDir)
+		}
+		return old
+	}, nil
+}
 
-	// m[2] is [-+=]
-	operator := m[2]
-
-	// Use a mask so that we do not overwrite permissions for a user/group that was not specified
-	mask = 0o777
-
-	// For "-", invert octvalDigit before applying the mask
-	if operator == "-" {
-		octvalDigit = 7 - octvalDigit
+// permBits is what a permission list stands for, for all three classes.
+func permBits(perms string, old uint32, isDir bool) uint32 {
+	var bits uint32
+	for _, c := range perms {
+		switch c {
+		case 'r':
+			bits |= 0o444
+		case 'w':
+			bits |= 0o222
+		case 'x':
+			bits |= 0o111
+		case 'X':
+			if isDir || old&0o111 != 0 {
+				bits |= 0o111
+			}
+		case 's':
+			bits |= setIDs
+		case 't':
+			bits |= 0o1000
+		case 'u':
+			bits |= old >> 6 & 7 * 0o111
+		case 'g':
+			bits |= old >> 3 & 7 * 0o111
+		case 'o':
+			bits |= old & 7 * 0o111
+		}
 	}
-
-	// m[1] is [ugoa]+
-	if strings.Contains(m[1], "o") || strings.Contains(m[1], "a") {
-		octval += octvalDigit
-		mask = mask & 0o770
-	}
-	if strings.Contains(m[1], "g") || strings.Contains(m[1], "a") {
-		octval += octvalDigit << 3
-		mask = mask & 0o707
-	}
-	if strings.Contains(m[1], "u") || strings.Contains(m[1], "a") {
-		octval += octvalDigit << 6
-		mask = mask & 0o077
-	}
-
-	// For "+" the mask is superfluous, reset it
-	if operator == "+" {
-		mask = 0o777
-	}
-
-	// The mode is fully described, signal that with a special value for mask
-	if operator == "=" && strings.Contains(m[1], "a") {
-		mask = special
-		mode = modeBits(octval)
-	}
-	return mode, octval, mask, nil
+	return bits
 }
 
 func (c *cmd) run(args ...string) error {
-	var mode os.FileMode
 	if len(args) < 1 {
 		return errBadUsage
 	}
@@ -229,8 +234,8 @@ func (c *cmd) run(args ...string) error {
 	}
 
 	var (
-		octval, mask uint64
-		fileList     []string
+		change   modeChange
+		fileList []string
 	)
 
 	if c.reference != "" {
@@ -238,81 +243,76 @@ func (c *cmd) run(args ...string) error {
 		if err != nil {
 			return fmt.Errorf("bad reference file: %w", err)
 		}
-		mask = special
-		mode = fi.Mode()
+		want := ls.UnixPerm(fi.Mode())
+		change = func(uint32, bool) uint32 { return want }
 		fileList = args
 	} else {
 		var err error
-		if mode, octval, mask, err = calculateMode(args[0]); err != nil {
+		if change, err = parseMode(args[0]); err != nil {
 			return err
 		}
 		fileList = args[1:]
 	}
 
 	var finalErr error
-
-	for _, name := range fileList {
-		if c.recursive {
-			err := filepath.WalkDir(name, func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				// WalkDir doesn't descend into symlinks but still reports
-				// them, and os.Chmod follows them. Like GNU chmod, skip
-				// any met during the traversal.
-				if path != name && d.Type()&fs.ModeSymlink == fs.ModeSymlink {
-					return nil
-				}
-				before, _ := os.Stat(path)
-				err = changeMode(path, mode, octval, mask)
-				if err == nil && before != nil && (c.verbose || c.changed) {
-					after, stErr := os.Stat(path)
-					if stErr == nil && (c.verbose || before.Mode().Perm() != after.Mode().Perm()) {
-						describe(c.stdout, path, before.Mode(), after.Mode())
-					}
-				}
-				return err
-			})
-			if err != nil {
-				finalErr = err
-				fmt.Fprintln(c.stderr, err)
-			}
-		} else {
-			before, _ := os.Stat(name)
-			err := changeMode(name, mode, octval, mask)
-			if err == nil && before != nil && (c.verbose || c.changed) {
-				after, stErr := os.Stat(name)
-				if stErr == nil && (c.verbose || before.Mode().Perm() != after.Mode().Perm()) {
-					describe(c.stdout, name, before.Mode(), after.Mode())
-				}
-			}
-			if err != nil {
-				finalErr = err
-				fmt.Fprintln(c.stderr, err)
-			}
+	one := func(path string, err error) {
+		if err == nil {
+			err = c.changeOne(path, change)
+		}
+		if err != nil {
+			finalErr = errReported
+			fmt.Fprintln(c.stderr, "chmod:", err)
 		}
 	}
+
+	for _, name := range fileList {
+		if !c.recursive {
+			one(name, nil)
+			continue
+		}
+		// The callback never returns an error: one file that fails must not
+		// keep the rest of the tree from being changed.
+		filepath.WalkDir(name, func(path string, d fs.DirEntry, err error) error {
+			// WalkDir doesn't descend into symlinks but still reports
+			// them, and os.Chmod follows them. Like GNU chmod, skip
+			// any met during the traversal.
+			if err == nil && path != name && d.Type()&fs.ModeSymlink == fs.ModeSymlink {
+				return nil
+			}
+			one(path, err)
+			return nil
+		})
+	}
 	return finalErr
+}
+
+// changeOne changes one file and reports it for -v and -c.
+func (c *cmd) changeOne(path string, change modeChange) error {
+	before, _ := os.Stat(path)
+	if err := changeMode(path, change); err != nil {
+		return err
+	}
+	if before != nil && (c.verbose || c.changed) {
+		after, err := os.Stat(path)
+		if err == nil && (c.verbose || before.Mode() != after.Mode()) {
+			describe(c.stdout, path, before.Mode(), after.Mode())
+		}
+	}
+	return nil
 }
 
 // describe prints a mode the way GNU does in -v and -c:
 //
 //	mode of 'f.txt' changed from 0755 (rwxr-xr-x) to 0655 (rw-r-xr-x)
 func describe(stdout io.Writer, path string, before, after os.FileMode) {
-	// GNU prints "rwxr-xr-x", without the type character Go prepends.
-	perm := func(m os.FileMode) string {
-		text := m.String()
-		if len(text) == 10 {
-			return text[1:]
-		}
-		return text
-	}
+	// GNU prints "rwxr-xr-x", without the type character.
+	perm := func(m os.FileMode) string { return ls.ModeString(m)[1:] }
 	if before == after {
-		fmt.Fprintf(stdout, "mode of '%s' retained as %04o (%s)\n", path, after.Perm(), perm(after))
+		fmt.Fprintf(stdout, "mode of '%s' retained as %04o (%s)\n", path, ls.UnixPerm(after), perm(after))
 		return
 	}
 	fmt.Fprintf(stdout, "mode of '%s' changed from %04o (%s) to %04o (%s)\n",
-		path, before.Perm(), perm(before), after.Perm(), perm(after))
+		path, ls.UnixPerm(before), perm(before), ls.UnixPerm(after), perm(after))
 }
 
 // parse reads the switches GNU chmod knows in the form agents write them.
@@ -338,6 +338,9 @@ func parse(args []string) (rest []string, recursive, verbose, changedOnly bool, 
 			reference = args[i]
 		case strings.HasPrefix(a, "--reference="):
 			reference = strings.TrimPrefix(a, "--reference=")
+		case strings.HasPrefix(a, "-") && len(a) > 1 && a != "-r" && strings.Trim(a, "-+=,rwxXstugoa") == "":
+			// "chmod -x file": a mode that takes something away, not an option.
+			rest = append(rest, a)
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			for _, c := range a[1:] {
 				switch c {
@@ -383,8 +386,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			tryText(stderr)
 			return 1
 		}
-		fmt.Fprintln(stderr, "chmod:", err)
-		tryText(stderr)
+		if !errors.Is(err, errReported) {
+			fmt.Fprintln(stderr, "chmod:", err)
+			tryText(stderr)
+		}
 		return 1
 	}
 	return 0

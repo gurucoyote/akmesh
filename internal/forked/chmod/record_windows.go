@@ -17,3 +17,6 @@ import (
 func recordMode(path string, mode fs.FileMode) error {
 	return winmode.SetQuiet(path, mode)
 }
+
+// umask does not exist on Windows.
+func umask() uint32 { return 0 }

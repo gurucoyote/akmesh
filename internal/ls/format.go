@@ -106,6 +106,22 @@ func ModeString(m os.FileMode) string {
 	return string(b[:])
 }
 
+// UnixPerm is the permission word with setuid, setgid and sticky, which Go keeps
+// outside of Perm().
+func UnixPerm(m os.FileMode) uint32 {
+	bits := uint32(m.Perm())
+	if m&os.ModeSetuid != 0 {
+		bits |= 0o4000
+	}
+	if m&os.ModeSetgid != 0 {
+		bits |= 0o2000
+	}
+	if m&os.ModeSticky != 0 {
+		bits |= 0o1000
+	}
+	return bits
+}
+
 // sizeText is the size column: bytes, or GNU's binary human form with -h
 // (1.0K, 234M) - one decimal below ten, whole numbers above, no space.
 func (l lister) sizeText(e entry) string {

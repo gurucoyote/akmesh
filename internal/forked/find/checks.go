@@ -247,7 +247,7 @@ func permCheck(kind, spec string) (func(os.FileInfo) bool, error) {
 		return nil, fmt.Errorf("%s: %v", kind, err)
 	}
 	return func(info os.FileInfo) bool {
-		got := unixPerm(info.Mode())
+		got := ls.UnixPerm(info.Mode())
 		switch {
 		case any:
 			// "/000" names no bit and matches everything, as in GNU.
@@ -258,22 +258,6 @@ func permCheck(kind, spec string) (func(os.FileInfo) bool, error) {
 			return got == mode
 		}
 	}, nil
-}
-
-// unixPerm is the permission word with setuid, setgid and sticky, which Go keeps
-// outside of Perm().
-func unixPerm(m os.FileMode) uint32 {
-	bits := uint32(m.Perm())
-	if m&os.ModeSetuid != 0 {
-		bits |= 0o4000
-	}
-	if m&os.ModeSetgid != 0 {
-		bits |= 0o2000
-	}
-	if m&os.ModeSticky != 0 {
-		bits |= 0o1000
-	}
-	return bits
 }
 
 // parsePerm returns the bits, whether all of them have to be set, and whether
@@ -437,7 +421,7 @@ func printfFormat(format string, e *entry) string {
 		case 'y':
 			b.WriteString(typeLetter(info))
 		case 'm':
-			b.WriteString(strconv.FormatUint(uint64(unixPerm(info.Mode())), 8))
+			b.WriteString(strconv.FormatUint(uint64(ls.UnixPerm(info.Mode())), 8))
 		case 'M':
 			b.WriteString(ls.ModeString(info.Mode()))
 		case 'd':

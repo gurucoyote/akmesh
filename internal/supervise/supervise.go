@@ -100,15 +100,15 @@ func Attach(cmd *exec.Cmd, cfg Config) (*Pipes, error) {
 	if maxLine == 0 {
 		maxLine = 4096
 	}
+	if cfg.Out == nil {
+		cfg.Out = os.Stdout
+	}
+	if cfg.Err == nil {
+		cfg.Err = os.Stderr
+	}
 	var passOut, passErr io.Writer
 	if cfg.Mode == ModeDup {
 		passOut, passErr = cfg.Out, cfg.Err
-		if passOut == nil {
-			passOut = os.Stdout
-		}
-		if passErr == nil {
-			passErr = os.Stderr
-		}
 	}
 	// pass: the child writes on the real descriptors, nothing is read.
 	if cfg.Mode == ModePass {
@@ -203,8 +203,7 @@ func (s *Session) Wait() (int, int64) {
 func (s *Session) Code() int { return s.code }
 
 // pump reads lines, passes them through when w is not nil and forwards them.
-// A line longer than max is cut and marked; the rest of that line is discarded
-// until its newline, so the stream stays line-aligned.
+// A forwarded line longer than max is cut and marked.
 func pump(r *os.File, w io.Writer, priority int, maxLine int, sink Sink, dropped *int64, tag string) {
 	defer r.Close()
 	br := bufio.NewReaderSize(r, 32*1024)
@@ -217,15 +216,16 @@ func pump(r *os.File, w io.Writer, priority int, maxLine int, sink Sink, dropped
 		}
 		acc = acc[:0]
 		cut = false
-		if w != nil {
-			fmt.Fprintln(w, line)
-		}
 		if sink != nil && !sink.TrySend(tag, priority, line) {
 			atomic.AddInt64(dropped, 1)
 		}
 	}
 	for {
 		frag, err := br.ReadSlice('\n')
+		if w != nil && len(frag) > 0 {
+			// Unchanged: a long line of JSON is data. The limit is the log's.
+			_, _ = w.Write(frag)
+		}
 		if len(frag) > 0 {
 			room := maxLine - len(acc)
 			switch {

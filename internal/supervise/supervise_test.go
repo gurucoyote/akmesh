@@ -132,6 +132,10 @@ func TestLongLineIsCutAndMarked(t *testing.T) {
 	if len(lines[0]) > 100+len(" (gekuerzt)") || !strings.HasSuffix(lines[0], "(gekuerzt)") {
 		t.Fatalf("line not cut and marked: %d bytes %q", len(lines[0]), lines[0][:min(len(lines[0]), 40)])
 	}
+	// The limit is for the log: what the child wrote for others stays whole.
+	if want := strings.Repeat(" ", 4999) + "x\n"; out.String() != want {
+		t.Fatalf("passed through %d bytes, want %d", out.Len(), len(want))
+	}
 }
 
 // TestExitCodeIsPassedThrough: the supervisor must not invent a status.

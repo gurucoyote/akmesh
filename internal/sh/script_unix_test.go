@@ -46,6 +46,7 @@ func TestScripts(t *testing.T) {
 		{"-o name", []string{"-o", "errexit", "-c", "false; echo no"}, "", 1},
 		{"syntax error", c(`if`), "", 2},
 		{"empty command", c(``), "", 0},
+		{"bytes that are not UTF-8", c("# \xfc\nx=\xfc\xe4; cat <<E\n$x\xdf\nE\necho a\xfcb'\xf6'"), "\xfc\xe4\xdf\na\xfcb\xf6\n", 0},
 
 		{"printf precision", c(`printf '%.2f|%.3s|%*d|%g\n' 3.14159 abcdef 5 42 0.5`), "3.14|abc|   42|0.5\n", 0},
 

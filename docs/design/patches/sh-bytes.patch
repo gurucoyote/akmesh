@@ -1,0 +1,51 @@
+# akmesh fork of mvdan.cc/sh: a script may hold bytes that are not UTF-8.
+#
+# Upstream stopped with "invalid UTF-8 encoding", even for a Latin-1 name in a
+# comment: the postinst of Debian's exim4-config did not run. Other shells do not
+# look at the encoding, and the bytes are kept as they are.
+--- a/syntax/lexer.go
++++ b/syntax/lexer.go
+@@ -154,9 +154,6 @@
+ 		p.litBs = append(p.litBs, p.bs[p.bsp:p.bsp+uint(w)]...)
+ 	}
+ 	p.bsp += uint(w)
+-	if p.r == utf8.RuneError && w == 1 {
+-		p.posErr(p.nextPos(), "invalid UTF-8 encoding")
+-	}
+ 	p.w = w
+ 	return p.r
+ }
+@@ -334,7 +331,7 @@
+ 		// Note that the buffer may have been refilled since we read r,
+ 		// such as when peeking at the byte which follows a backslash,
+ 		// in which case r's bytes are gone and we cannot match on them.
+-		w := uint(utf8.RuneLen(r))
++		w := uint(p.runeWidth(r))
+ 		if p.bsp >= w && bytes.HasPrefix(p.bs[p.bsp-w:], p.stopAt) {
+ 			p.r = runeEOF
+ 			p.w = 1
+@@ -1028,6 +1025,15 @@
+ 	panic("unreachable")
+ }
+ 
++// runeWidth is the width in the input of r, the last rune read. A byte that is
++// not valid UTF-8 reads as U+FFFD, whose own encoding is longer.
++func (p *Parser) runeWidth(r rune) int {
++	if r == utf8.RuneError {
++		return p.w
++	}
++	return utf8.RuneLen(r)
++}
++
+ func (p *Parser) newLit(r rune) {
+ 	switch {
+ 	case r < utf8.RuneSelf:
+@@ -1037,7 +1043,7 @@
+ 		// sentinel runes not present in the input as-is
+ 		p.litBs = p.litBuf[:0]
+ 	default:
+-		w := utf8.RuneLen(r)
++		w := p.runeWidth(r)
+ 		p.litBs = append(p.litBuf[:0], p.bs[p.bsp-uint(w):p.bsp]...)
+ 	}
+ }

@@ -509,14 +509,6 @@ func Split(data []byte) ([]StreamInfo, error) {
 	return out, nil
 }
 
-// HeaderLen reports the gzip header length of the member at b[0:]. apkbuild
-// writes the same format, so it uses this instead of a second copy.
-func HeaderLen(b []byte) (int, error) { return gzipHeaderLen(b) }
-
-// Inflate decompresses one deflate stream and reports the compressed bytes it
-// used, without the 8 bytes of gzip trailer.
-func Inflate(b []byte) ([]byte, int, error) { return inflateMember(b) }
-
 // readTar returns the regular files of one tar stream plus their order.
 func readTar(body []byte) (map[string][]byte, []string, error) {
 	entries := map[string][]byte{}

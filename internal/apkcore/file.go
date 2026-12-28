@@ -1,6 +1,7 @@
 package apkcore
 
 import (
+	"cmp"
 	"crypto/sha1"
 	"fmt"
 	"strconv"
@@ -38,7 +39,7 @@ func ParsePackageFile(data []byte, src string, trusted []*Key) (*Package, bool, 
 		URL:         field(pkginfo, "url"),
 		License:     field(pkginfo, "license"),
 		Origin:      field(pkginfo, "origin"),
-		Maintainer:  field(pkginfo, "maintainer"),
+		Maintainer:  cmp.Or(field(pkginfo, "maintainer"), field(pkginfo, "packager")),
 		Commit:      field(pkginfo, "commit"),
 		RepoName:    src,
 	}
@@ -55,11 +56,11 @@ func ParsePackageFile(data []byte, src string, trusted []*Key) (*Package, bool, 
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "depend = "):
-			p.Depends = append(p.Depends, strings.TrimSpace(strings.TrimPrefix(line, "depend = ")))
+			p.Depends = append(p.Depends, strings.Fields(strings.TrimPrefix(line, "depend = "))...)
 		case strings.HasPrefix(line, "provides = "):
-			p.Provides = append(p.Provides, strings.TrimSpace(strings.TrimPrefix(line, "provides = ")))
+			p.Provides = append(p.Provides, strings.Fields(strings.TrimPrefix(line, "provides = "))...)
 		case strings.HasPrefix(line, "replaces = "):
-			p.Replaces = append(p.Replaces, strings.TrimSpace(strings.TrimPrefix(line, "replaces = ")))
+			p.Replaces = append(p.Replaces, strings.Fields(strings.TrimPrefix(line, "replaces = "))...)
 		case strings.HasPrefix(line, "triggers = "):
 			p.Triggers = append(p.Triggers, strings.Fields(strings.TrimPrefix(line, "triggers = "))...)
 		}

@@ -16,6 +16,7 @@ package apkbuild
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto"
 	"crypto/rand"
@@ -26,10 +27,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/gurucoyote/akmesh/internal/winmode"
@@ -62,6 +65,9 @@ type Manifest struct {
 	// which is what a non-reproducible build does.
 	SourceDateEpoch int64
 }
+
+var scriptNames = []string{".pre-install", ".post-install", ".pre-upgrade", ".post-upgrade",
+	".pre-deinstall", ".post-deinstall", ".trigger"}
 
 // ReadManifest parses a manifest file.
 func ReadManifest(path string) (*Manifest, error) {
@@ -117,6 +123,10 @@ func ReadManifest(path string) (*Manifest, error) {
 			s := strings.SplitN(val, ":", 2)
 			if len(s) != 2 {
 				return nil, fmt.Errorf("%s:%d: script needs NAME:PATH", path, n+1)
+			}
+			// apk looks for these names only; anything else would never run.
+			if !slices.Contains(scriptNames, s[0]) {
+				return nil, fmt.Errorf("%s:%d: unknown script %q (%s)", path, n+1, s[0], strings.Join(scriptNames, ", "))
 			}
 			m.Scripts[s[0]] = s[1]
 		default:
@@ -275,7 +285,13 @@ func dataStream(dir string, when time.Time) ([]byte, int64, error) {
 			return err
 		}
 		name := filepath.ToSlash(rel)
+		// Not a plain conversion: Go keeps setuid, setgid and sticky elsewhere.
 		mode := int64(info.Mode().Perm())
+		for bit, special := range map[int64]os.FileMode{0o4000: os.ModeSetuid, 0o2000: os.ModeSetgid, 0o1000: os.ModeSticky} {
+			if info.Mode()&special != 0 {
+				mode |= bit
+			}
+		}
 		// On Windows the platform has no bits; our chmod records them in the ACL
 		// and that record is what a package built there must carry.
 		if m, ok := winmode.Get(path); ok {
@@ -297,6 +313,8 @@ func dataStream(dir string, when time.Time) ([]byte, int64, error) {
 			files[name] = nil
 			modes[name] = mode | 0o120000
 			kinds[name] = tar.TypeSymlink
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%s: neither a file nor a directory nor a link", path)
 		default:
 			body, err := os.ReadFile(path)
 			if err != nil {
@@ -332,9 +350,13 @@ func dataStream(dir string, when time.Time) ([]byte, int64, error) {
 		}
 		// apk-tools 3 refuses files without an embedded checksum ("file format
 		// is obsolete", measured with 3.0.9). abuild writes this PAX record for
-		// every regular file; 2.x ignores it.
-		if kinds[name] == tar.TypeReg {
-			sum := sha1.Sum(files[name])
+		// every regular file; 2.x ignores it. For a link it covers the target.
+		if kinds[name] != tar.TypeDir {
+			body := files[name]
+			if kinds[name] == tar.TypeSymlink {
+				body = []byte(links[name])
+			}
+			sum := sha1.Sum(body)
 			hdr.PAXRecords = map[string]string{"APK-TOOLS.checksum.SHA1": hex.EncodeToString(sum[:])}
 		}
 		switch kinds[name] {
@@ -460,7 +482,16 @@ func GenerateKey(path string, bits int) (*KeyPair, error) {
 		return nil, err
 	}
 	privPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-	if err := os.WriteFile(path, privPEM, 0o600); err != nil {
+	// Never over an existing key: every host that trusts it would be cut off.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Write(privPEM); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
@@ -527,6 +558,8 @@ type IndexEntry struct {
 	Depends     []string
 	Provides    []string
 	Replaces    []string
+	Origin      string   // empty means Name
+	Extra       []string // fields this package does not know (k:, i:, c:), kept as they are
 }
 
 // EntryFromManifest makes the index record for a built package.
@@ -568,7 +601,7 @@ func WriteIndex(entries []IndexEntry, outPath, keyPath string) (int64, error) {
 		if e.License != "" {
 			fmt.Fprintf(&b, "L:%s\n", e.License)
 		}
-		fmt.Fprintf(&b, "o:%s\n", e.Name)
+		fmt.Fprintf(&b, "o:%s\n", cmp.Or(e.Origin, e.Name))
 		if e.Maintainer != "" {
 			fmt.Fprintf(&b, "m:%s\n", e.Maintainer)
 		}
@@ -581,6 +614,9 @@ func WriteIndex(entries []IndexEntry, outPath, keyPath string) (int64, error) {
 		}
 		if len(e.Replaces) > 0 {
 			fmt.Fprintf(&b, "r:%s\n", strings.Join(e.Replaces, " "))
+		}
+		for _, line := range e.Extra {
+			b.WriteString(line + "\n")
 		}
 		b.WriteString("\n")
 	}
@@ -607,7 +643,13 @@ func WriteIndex(entries []IndexEntry, outPath, keyPath string) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return 0, err
 	}
-	if err := os.WriteFile(outPath, body, 0o644); err != nil {
+	// Clients read this file while it is replaced.
+	tmp := outPath + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+		return 0, err
+	}
+	if err := os.Rename(tmp, outPath); err != nil {
+		os.Remove(tmp)
 		return 0, err
 	}
 	return int64(len(body)), nil
@@ -620,6 +662,10 @@ func ReadIndexFile(path string) ([]IndexEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	text, err := decompress(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
 	entries := map[string]IndexEntry{} // key: name-version, so versions coexist
 	var cur *IndexEntry
 	flush := func() {
@@ -629,7 +675,7 @@ func ReadIndexFile(path string) ([]IndexEntry, error) {
 		cur = nil
 	}
 	var fields map[string]string
-	for line := range strings.SplitSeq(decompress(data), "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if line == "" {
 			if cur != nil && fields != nil {
 				cur.ControlSHA = fields["C"]
@@ -646,6 +692,7 @@ func ReadIndexFile(path string) ([]IndexEntry, error) {
 				cur.Depends = strings.Fields(fields["D"])
 				cur.Provides = strings.Fields(fields["p"])
 				cur.Replaces = strings.Fields(fields["r"])
+				cur.Origin = fields["o"]
 			}
 			flush()
 			fields = nil
@@ -661,6 +708,9 @@ func ReadIndexFile(path string) ([]IndexEntry, error) {
 			fields = map[string]string{}
 		}
 		fields[line[:1]] = line[2:]
+		if !strings.Contains("CPVASITULmtDpro", line[:1]) {
+			cur.Extra = append(cur.Extra, line)
+		}
 	}
 	flush()
 	out := make([]IndexEntry, 0, len(entries))
@@ -678,30 +728,15 @@ func atoi64(s string) int64 {
 }
 
 // decompress pulls the APKINDEX text out of a (possibly signed) index archive.
-func decompress(data []byte) string {
-	var out strings.Builder
-	pos := 0
-	for pos < len(data) {
-		hdrLen, err := apkcore.HeaderLen(data[pos:])
-		if err != nil {
-			break
-		}
-		body, used, err := apkcore.Inflate(data[pos+hdrLen:])
-		if err != nil {
-			break
-		}
-		pos += hdrLen + used + 8
-		tr := tar.NewReader(bytes.NewReader(body))
-		for {
-			h, err := tr.Next()
-			if err != nil {
-				break
-			}
-			if h.Name == "APKINDEX" {
-				content, _ := io.ReadAll(tr)
-				out.Write(content)
-			}
+func decompress(data []byte) (string, error) {
+	streams, err := apkcore.Split(data)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range streams {
+		if body, ok := s.Entries["APKINDEX"]; ok {
+			return string(body), nil
 		}
 	}
-	return out.String()
+	return "", errors.New("no APKINDEX inside")
 }

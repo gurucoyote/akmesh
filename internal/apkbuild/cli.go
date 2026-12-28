@@ -2,8 +2,10 @@ package apkbuild
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -170,9 +172,10 @@ func runIndex(args []string, stdout, stderr io.Writer) int {
 	}
 	// Start from an existing index in the same directory, so "index" extends a
 	// repository instead of wiping it.
-	var entries []IndexEntry
-	if old, err := ReadIndexFile(out); err == nil {
-		entries = old
+	entries, err := ReadIndexFile(out)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "apkbuild: %v\n", err)
+		return 1
 	}
 	// Key by name and version: a repository keeps old versions so a host can
 	// pin or roll back (measured 24.11.2026, acmesh-o6ja).
@@ -250,14 +253,35 @@ func entryForPackage(path string, when time.Time) (IndexEntry, error) {
 		License:     fieldOf(pkginfo, "license"),
 		Maintainer:  fieldOf(pkginfo, "packager"),
 		BuildTime:   atoi64(fieldOf(pkginfo, "builddate")),
-		Depends:     strings.Fields(fieldOf(pkginfo, "depend")),
-		Provides:    strings.Fields(fieldOf(pkginfo, "provides")),
-		Replaces:    strings.Fields(fieldOf(pkginfo, "replaces")),
+		Depends:     fieldsOf(pkginfo, "depend"),
+		Provides:    fieldsOf(pkginfo, "provides"),
+		Replaces:    fieldsOf(pkginfo, "replaces"),
+		Origin:      fieldOf(pkginfo, "origin"),
+	}
+	for _, f := range [][2]string{{"commit", "c:"}, {"provider_priority", "k:"}} {
+		if v := fieldOf(pkginfo, f[0]); v != "" {
+			e.Extra = append(e.Extra, f[1]+v)
+		}
+	}
+	if v := fieldsOf(pkginfo, "install_if"); len(v) > 0 {
+		e.Extra = append(e.Extra, "i:"+strings.Join(v, " "))
 	}
 	if e.BuildTime == 0 {
 		e.BuildTime = when.Unix()
 	}
 	return e, nil
+}
+
+// fieldsOf collects a list. abuild writes one line per entry, we write one line
+// for all of them.
+func fieldsOf(pkginfo, key string) []string {
+	var out []string
+	for line := range strings.SplitSeq(pkginfo, "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == key {
+			out = append(out, strings.Fields(v)...)
+		}
+	}
+	return out
 }
 
 func fieldOf(pkginfo, key string) string {

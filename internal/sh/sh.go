@@ -137,9 +137,9 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 	if len(shellOpts) > 0 {
 		opts = append(opts, interp.Params(shellOpts...))
 	}
-	if inv.interactive {
-		// Interactive makes the shell behave like one: it keeps the last exit
-		// status, does not stop at the first error and knows PS1.
+	if inv.interactive || !bash {
+		// The interpreter only expands aliases with it. sh does so in a script
+		// too, bash only at a prompt.
 		opts = append(opts, interp.Interactive(true))
 	}
 	// Two builtins are answered here, in-process, because mvdan/sh lists them

@@ -465,3 +465,7 @@ Boxnet gebaut: Bridge, veth, Adressen, Namen, -p und net-init/-down, 11 Sabotage
 14.12.2026 acmesh-do5j: Kommando sign (RSA PKCS#1/PSS, ECDSA DER und r||s, Ed25519) mit Gegenprobe gegen openssl; Passphrase zusaetzlich interaktiv per Terminal ohne Echo (6669440).
 14.12.2026 acmesh-0e5s: ssh fragt Passphrasen am Terminal (wie OpenSSH), sshd liest HostKeyPassphraseFile oder fragt beim Handstart; Ende-zu-Ende gegen eigenes sshd belegt (cc01977).
 14.12.2026 Release v0.4.0 veroeffentlicht (Lauf 49238927874, vier Cuts, drei Plattformen, Artefakte geprueft).
+2026-12-28  Shell als /bin/sh und PID 1 brauchbar: exec ersetzt den Prozess, trap
+            auf Signale, Dateideskriptoren ab 3, printf mit Praezision, ulimit,
+            sh -c mit Optionen und $0; killall findet Namen ueber 15 Zeichen.
+            Gegen dash verglichen (121 Aufrufe), Rest sind bash-Eigenheiten.

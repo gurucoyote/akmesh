@@ -1,0 +1,496 @@
+# akmesh fork of mvdan.cc/sh: trap takes real signals (interp.SignalTraps) and
+# "0" for EXIT, and `exit` inside a trap decides the exit status. Upstream knows
+# EXIT and ERR only and calls TERM an invalid signal.
+#
+# Apply with scripts/apply-sh-fork.sh.
+--- a/interp/api.go
++++ b/interp/api.go
+@@ -312,6 +312,11 @@ type Runner struct {
+ 	// so it is replaced rather than modified.
+ 	extraFds map[int]any
+ 
++	// traps holds the traps on real signals, or nil if the shell has none; see
++	// [SignalTraps]. Shared with subshells, which can raise but not change them.
++	traps        *Traps
++	inSignalTrap bool
++
+ 	// Fake signal callbacks
+ 	callbackErr  string
+ 	callbackExit string
+@@ -797,6 +802,17 @@ func ReplaceProcess(enabled bool) RunnerOption {
+ 	}
+ }
+ 
++// SignalTraps lets the trap builtin handle the process's own signals, such as
++// TERM, rather than only EXIT and ERR. Pass the same value to every [Runner]
++// of one shell session. Only meant for a program that is a shell, as signals
++// belong to the whole process.
++func SignalTraps(t *Traps) RunnerOption {
++	return func(r *Runner) error {
++		r.traps = t
++		return nil
++	}
++}
++
+ // JobHooks sets the functions the interpreter calls when an external program
+ // starts and when it ends. start receives the process id, its process group and
+ // whether it runs in the foreground; done receives the process group.
+@@ -1264,6 +1280,7 @@ func (r *Runner) Reset() {
+ 		jobResume:            r.jobResume,
+ 		jobListHook:          r.jobListHook,
+ 		replaceProcess:       r.replaceProcess,
++		traps:                r.traps,
+ 		openHandler:          r.openHandler,
+ 		readDirHandler:       r.readDirHandler,
+ 		statHandler:          r.statHandler,
+@@ -1452,7 +1469,7 @@ func (r *Runner) Run(ctx context.Context, node syntax.Node) error {
+ 	case *syntax.File:
+ 		r.filename = node.Name
+ 		r.tailExec = r.replaceProcess && len(node.Stmts) == 1 &&
+-			r.callbackExit == "" && isPlainCall(node.Stmts[0])
++			r.callbackExit == "" && !r.traps.any() && isPlainCall(node.Stmts[0])
+ 		r.scriptStmts(ctx, node.Stmts)
+ 	case *syntax.Stmt:
+ 		r.stmt(ctx, node)
+@@ -1578,6 +1595,7 @@ func (r *Runner) subshell(background bool) *Runner {
+ 		jobResume:            r.jobResume,
+ 		jobListHook:          r.jobListHook,
+ 		replaceProcess:       r.replaceProcess,
++		traps:                r.traps,
+ 		openHandler:          r.openHandler,
+ 		readDirHandler:       r.readDirHandler,
+ 		statHandler:          r.statHandler,
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -475,14 +475,14 @@ dispatch:
+ 			// Note that "wait" without arguments always returns exit status zero.
+ 			for i := range r.bgProcs {
+ 				if bg := &r.bgProcs[i]; !bg.hidden {
+-					if !waitDone(ctx, bg.done, &exit) {
++					if !r.waitJobDone(ctx, bg.done, &exit) {
+ 						return exit
+ 					}
+ 					bg.hidden = true
+ 				}
+ 			}
+ 			for _, done := range r.pipeProcSubsts {
+-				if !waitDone(ctx, done, &exit) {
++				if !r.waitJobDone(ctx, done, &exit) {
+ 					return exit
+ 				}
+ 			}
+@@ -499,7 +499,7 @@ dispatch:
+ 			} else if bg, _ = r.lookupBgProc(arg); bg == nil {
+ 				return failf(1, "wait: pid %s is not a child of this shell\n", arg)
+ 			}
+-			if !waitDone(ctx, bg.done, &exit) {
++			if !r.waitJobDone(ctx, bg.done, &exit) {
+ 				return exit
+ 			}
+ 			exit = *bg.exit
+@@ -1136,30 +1136,41 @@ dispatch:
+ 		case 0:
+ 			// Print non-default signals
+ 			if r.callbackExit != "" {
+-				r.outf("trap -- %q EXIT\n", r.callbackExit)
++				r.outf("trap -- %s EXIT\n", trapQuote(r.callbackExit))
+ 			}
++			r.out(r.traps.list())
+ 			if r.callbackErr != "" {
+-				r.outf("trap -- %q ERR\n", r.callbackErr)
++				r.outf("trap -- %s ERR\n", trapQuote(r.callbackErr))
+ 			}
+ 		case 1:
+ 			// assume it's a signal, the default will be restored
+ 		default:
+-			callback = args[0]
+-			args = args[1:]
++			// As per POSIX, `trap 1 2` restores both.
++			if _, err := strconv.ParseUint(args[0], 10, 8); err != nil {
++				callback = args[0]
++				args = args[1:]
++			}
+ 		}
+-		// For now, treat both empty and - the same since ERR and EXIT have no
+-		// default callback.
+-		if callback == "-" {
++		reset := callback == "-"
++		if reset {
+ 			callback = ""
+ 		}
+ 		for _, arg := range args {
+-			switch arg {
++			switch strings.TrimPrefix(strings.ToUpper(arg), "SIG") {
+ 			case "ERR":
+ 				r.callbackErr = callback
+-			case "EXIT":
++			case "EXIT", "0":
+ 				r.callbackExit = callback
+ 			default:
+-				return failf(2, "trap: %s: invalid signal specification\n", arg)
++				sig, ok := signalByName(arg)
++				if !ok || r.traps == nil {
++					return failf(2, "trap: %s: invalid signal specification\n", arg)
++				}
++				// shortcut: a subshell shares the process, so it cannot have
++				// signal traps of its own; it would need to be a real process.
++				if !r.isSubshell {
++					r.traps.set(sig, callback, reset)
++				}
+ 			}
+ 		}
+ 
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -106,7 +106,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
+ 			cw := &cmdSubstWriter{parent: r.cmdSubst, w: w}
+ 			r2.stdout, r2.cmdSubst = cw, cw
+ 			r2.stmts(ctx, cs.Stmts)
+-			r2.exitSubshell()
++			r2.exitSubshell(ctx)
+ 			cw.mu.Lock()
+ 			cw.w = io.Discard // w may be reused once we return
+ 			cw.mu.Unlock()
+@@ -183,7 +183,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
+ 				}
+ 				r2.dropUnusedHolds(len(r2.holds))
+ 				r2.stmts(ctx, ps.Stmts)
+-				r2.exitSubshell()
++				r2.exitSubshell(ctx)
+ 			})
+ 			return psf.Path, nil
+ 		},
+@@ -359,8 +359,7 @@ func (r *Runner) unsupported() {
+ }
+ 
+ func (r *Runner) stop(ctx context.Context) bool {
+-	// Some traps trigger on exit, so we do want those to run.
+-	if r.exit.discarding || !r.handlingTrap && (r.exit.returning || r.exit.exiting) {
++	if r.exit.discarding || r.exit.returning || r.exit.exiting {
+ 		return true
+ 	}
+ 	for cw := r.cmdSubst; cw != nil; cw = cw.parent {
+@@ -384,6 +383,7 @@ func (r *Runner) stop(ctx context.Context) bool {
+ const maxStmtDepth = 10_000
+ 
+ func (r *Runner) stmt(ctx context.Context, st *syntax.Stmt) {
++	r.runSignalTraps(ctx)
+ 	if r.stop(ctx) {
+ 		return
+ 	}
+@@ -441,7 +441,7 @@ func (r *Runner) stmt(ctx context.Context, st *syntax.Stmt) {
+ 		r.bgJobs.Go(func() {
+ 			r2.Run(bgCtx, &st2)
+ 			r2.reportBgStart(0) // in case we didn't get to start a program
+-			r2.exitSubshell()
++			r2.exitSubshell(ctx)
+ 			r2.releaseHolds(0)
+ 			if sig, ok := context.Cause(bgCtx).(killSignal); ok {
+ 				r2.exit = exitStatus{code: 128 + uint8(sig)} // like Bash
+@@ -459,6 +459,7 @@ func (r *Runner) stmt(ctx context.Context, st *syntax.Stmt) {
+ 		r.stmtSync(ctx, st)
+ 	}
+ 	r.lastExit = r.exit
++	r.runSignalTraps(ctx)
+ }
+ 
+ // stmtHold is a file opened by a redirection, or a process substitution which
+@@ -653,7 +654,8 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ }
+ 
+ // exitSubshell cleans up once a subshell is done, without exiting its parent.
+-func (r *Runner) exitSubshell() {
++func (r *Runner) exitSubshell(ctx context.Context) {
++	r.trapCallback(ctx, r.callbackExit, "exit")
+ 	r.exit.exiting = false
+ 	r.exit.discarding = false
+ 	r.exit.returning = false // a return only exits the subshell
+@@ -683,7 +685,7 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
+ 	case *syntax.Subshell:
+ 		r2 := r.subshell(false)
+ 		r2.stmts(ctx, cm.Stmts)
+-		r2.exitSubshell()
++		r2.exitSubshell(ctx)
+ 		r.exit = r2.exit
+ 	case *syntax.CallExpr:
+ 		// Build new slices, to not modify the caller's AST
+@@ -786,7 +788,7 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
+ 			var wg sync.WaitGroup
+ 			wg.Go(func() {
+ 				r2.pipeElem(ctx, cm.X, pw, nil)
+-				r2.exitSubshell()
++				r2.exitSubshell(ctx)
+ 			})
+ 			if r.opts[optLastPipe] {
+ 				// Like Bash, the shell holds its stdin while the command runs.
+@@ -802,7 +804,7 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
+ 				r3.inLoop = r.inLoop && pipeElemInLoop(cm.Y)
+ 				r3.stdin = pr
+ 				r3.pipeElem(ctx, cm.Y, pr, handed)
+-				r3.exitSubshell()
++				r3.exitSubshell(ctx)
+ 				r.exit = r3.exit
+ 				// Its background jobs are not the parent shell's,
+ 				// but keep waiting on any process substitutions it started.
+@@ -1348,8 +1350,12 @@ func (r *Runner) trapCallback(ctx context.Context, callback, name string) {
+ 	}
+ 	oldExit, oldLastExit := r.exit, r.lastExit
+ 	r.lastExit = r.exit
++	r.exit = exitStatus{} // the shell may be exiting already, but the trap still runs
+ 	r.scriptStmts(ctx, file.Stmts)
+-	r.exit, r.lastExit = oldExit, oldLastExit // traps on EXIT or ERR should not modify the result
++	if r.exit.exiting && oldExit.err == nil {
++		return // `exit` within a trap decides the result
++	}
++	r.exit, r.lastExit = oldExit, oldLastExit // otherwise traps on EXIT or ERR should not modify it
+ }
+ 
+ // pipeElem runs a pipeline element holding its end of the pipe,
+--- /dev/null
++++ b/interp/traps.go
+@@ -0,0 +1,192 @@
++package interp
++
++import (
++	"context"
++	"fmt"
++	"maps"
++	"os"
++	"os/signal"
++	"slices"
++	"strconv"
++	"strings"
++	"sync"
++	"syscall"
++
++	"mvdan.cc/sh/v3/syntax"
++)
++
++// Traps holds the signal traps of one shell session; see [SignalTraps].
++// The zero value is ready to use.
++type Traps struct {
++	mu        sync.Mutex
++	callbacks map[syscall.Signal]string // an empty one ignores the signal
++	arrived   chan os.Signal
++	waited    []os.Signal // taken from arrived by the wait builtin
++}
++
++func (t *Traps) any() bool {
++	if t == nil {
++		return false
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	return len(t.callbacks) > 0
++}
++
++// set changes the trap on one signal, or restores the default.
++func (t *Traps) set(sig syscall.Signal, callback string, reset bool) {
++	if sig == syscall.SIGKILL || signalName(sig) == "STOP" {
++		return // cannot be caught, and other shells do not complain
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	old, had := t.callbacks[sig]
++	if !had && signal.Ignored(sig) {
++		return // ignored on entry, as by nohup: stays so, per POSIX
++	}
++	if t.callbacks == nil {
++		t.callbacks = make(map[syscall.Signal]string)
++		t.arrived = make(chan os.Signal, 64)
++	}
++	switch {
++	case reset:
++		if !had {
++			return
++		}
++		delete(t.callbacks, sig)
++		if old == "" {
++			// Not [signal.Reset]: it leaves a signal ignored which the Go
++			// runtime handles by itself. Asking for it and stopping does not.
++			signal.Notify(t.arrived, sig)
++		}
++		signal.Stop(t.arrived)
++		for other, callback := range t.callbacks {
++			if callback != "" {
++				signal.Notify(t.arrived, other)
++			}
++		}
++	case callback == "":
++		t.callbacks[sig] = ""
++		signal.Ignore(sig)
++	default:
++		t.callbacks[sig] = callback
++		signal.Notify(t.arrived, sig)
++	}
++}
++
++// list returns the traps as commands which set them again.
++func (t *Traps) list() string {
++	if t == nil {
++		return ""
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	var sb strings.Builder
++	for _, sig := range slices.Sorted(maps.Keys(t.callbacks)) {
++		fmt.Fprintf(&sb, "trap -- %s %s\n", trapQuote(t.callbacks[sig]), signalName(sig))
++	}
++	return sb.String()
++}
++
++func trapQuote(s string) string {
++	return "'" + strings.ReplaceAll(s, "'", `'\\''`) + "'"
++}
++
++// next returns the callback of a signal that has arrived.
++func (t *Traps) next() (string, bool) {
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	for {
++		var sig os.Signal
++		if len(t.waited) > 0 {
++			sig, t.waited = t.waited[0], t.waited[1:]
++		} else {
++			select {
++			case sig = <-t.arrived:
++			default:
++				return "", false
++			}
++		}
++		if callback := t.callbacks[sig.(syscall.Signal)]; callback != "" {
++			return callback, true
++		}
++	}
++}
++
++// RaiseTrap handles a signal the shell sends to itself, as with `kill $$`. It
++// reports false if there is no trap on it, so that it must really be sent.
++// Sending a trapped one would run its trap at some later command instead of
++// right away, as Go delivers signals asynchronously.
++func (hc HandlerContext) RaiseTrap(sig syscall.Signal) bool {
++	t := hc.runner.traps
++	if t == nil {
++		return false
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	callback, ok := t.callbacks[sig]
++	if callback != "" {
++		select {
++		case t.arrived <- sig:
++		default: // as many are waiting already
++		}
++	}
++	return ok
++}
++
++// runSignalTraps runs the traps of the signals which arrived since the last
++// command. Like in other shells, a running program is waited for first.
++func (r *Runner) runSignalTraps(ctx context.Context) {
++	if r.traps == nil || r.isSubshell || r.inSignalTrap || r.exit.exiting {
++		return
++	}
++	for {
++		callback, ok := r.traps.next()
++		if !ok {
++			return
++		}
++		file, err := syntax.NewParser().Parse(strings.NewReader(callback), "trap")
++		if err != nil {
++			r.errf("trap: %v\n", err)
++			continue
++		}
++		oldExit, oldLastExit := r.exit, r.lastExit
++		r.exit = exitStatus{}
++		r.inSignalTrap = true
++		r.scriptStmts(ctx, file.Stmts)
++		r.inSignalTrap = false
++		if r.exit.exiting {
++			return
++		}
++		r.exit, r.lastExit = oldExit, oldLastExit
++	}
++}
++
++// waitJobDone is [waitDone] for the wait builtin, which a trapped signal
++// interrupts. The trap runs once the builtin has returned.
++func (r *Runner) waitJobDone(ctx context.Context, done chan struct{}, exit *exitStatus) bool {
++	if r.traps == nil || r.isSubshell {
++		return waitDone(ctx, done, exit)
++	}
++	select {
++	case <-done:
++		return true
++	case sig := <-r.traps.arrived:
++		r.traps.mu.Lock()
++		r.traps.waited = append(r.traps.waited, sig)
++		r.traps.mu.Unlock()
++		exit.code = 128 + uint8(sig.(syscall.Signal))
++		return false
++	case <-ctx.Done():
++		exit.fatal(ctx.Err())
++		return false
++	}
++}
++
++// signalByName accepts a number or a name, with or without SIG, in any case.
++func signalByName(s string) (syscall.Signal, bool) {
++	if n, err := strconv.Atoi(s); err == nil {
++		return syscall.Signal(n), n > 0 && n <= 64
++	}
++	return signalNum(strings.TrimPrefix(strings.ToUpper(s), "SIG"))
++}
+--- /dev/null
++++ b/interp/traps_other.go
+@@ -0,0 +1,24 @@
++//go:build !unix
++
++package interp
++
++import (
++	"strconv"
++	"syscall"
++)
++
++func signalNum(name string) (syscall.Signal, bool) {
++	for n, known := range signalNames {
++		if known == name && name != "" {
++			return syscall.Signal(n), true
++		}
++	}
++	return 0, false
++}
++
++func signalName(sig syscall.Signal) string {
++	if int(sig) < len(signalNames) && signalNames[sig] != "" {
++		return signalNames[sig]
++	}
++	return strconv.Itoa(int(sig))
++}
+--- /dev/null
++++ b/interp/traps_unix.go
+@@ -0,0 +1,23 @@
++//go:build unix
++
++package interp
++
++import (
++	"strconv"
++	"strings"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++func signalNum(name string) (syscall.Signal, bool) {
++	sig := unix.SignalNum("SIG" + name)
++	return sig, sig != 0
++}
++
++func signalName(sig syscall.Signal) string {
++	if name := unix.SignalName(sig); name != "" {
++		return strings.TrimPrefix(name, "SIG")
++	}
++	return strconv.Itoa(int(sig))
++}

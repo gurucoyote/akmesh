@@ -1,0 +1,446 @@
+# akmesh fork of mvdan.cc/sh: exec replaces the process (interp.ReplaceProcess).
+#
+# Upstream runs the program as a child and exits after it. As PID 1 of a
+# container (CMD ["sh", "-c", "exec ./app"]) the shell then took the SIGTERM of
+# `docker stop`, died, and the kernel killed the program without a chance to
+# shut down. Where the shell has to stay (background shell code), it passes the
+# signals on. Programs are given the file behind stdout and stderr, not a pipe.
+#
+# Apply with scripts/apply-sh-fork.sh.
+--- a/interp/api.go
++++ b/interp/api.go
+@@ -146,6 +146,16 @@ type Runner struct {
+ 	jobResume func(name string, args []string) int
+ 	jobListHook func(args []string) int
+ 
++	// replaceProcess lets the exec builtin replace this process; see
++	// [ReplaceProcess]. isSubshell rules it out, as a subshell shares the
++	// process with its parent. replacing marks the program about to start as
++	// the one to replace the shell with, and tailExec the next command, if it
++	// turns out to be a program.
++	replaceProcess bool
++	isSubshell     bool
++	replacing      bool
++	tailExec       bool
++
+ 	// openHandler is a function responsible for opening files. It must not be nil.
+ 	openHandler OpenHandlerFunc
+ 
+@@ -770,6 +780,23 @@ func JobControl(enabled bool) RunnerOption {
+ 	}
+ }
+ 
++// ReplaceProcess makes the exec builtin replace the current process with the
++// program, as a shell does, rather than run it as a child and exit after it.
++// Without it a supervisor which signals the shell never reaches the program.
++// A [*syntax.File] holding a single simple command is run the same way.
++//
++// Only meant for a program that is a shell and nothing else: on success, Run
++// never returns. The program is still run as a child, with the usual
++// termination signals passed on to it, if the shell has to stay: when part of
++// the script runs in the background, a standard stream is not an [*os.File], or
++// the platform cannot do it. It needs the default exec handler.
++func ReplaceProcess(enabled bool) RunnerOption {
++	return func(r *Runner) error {
++		r.replaceProcess = enabled
++		return nil
++	}
++}
++
+ // JobHooks sets the functions the interpreter calls when an external program
+ // starts and when it ends. start receives the process id, its process group and
+ // whether it runs in the foreground; done receives the process group.
+@@ -1236,6 +1263,7 @@ func (r *Runner) Reset() {
+ 		jobStop:              r.jobStop,
+ 		jobResume:            r.jobResume,
+ 		jobListHook:          r.jobListHook,
++		replaceProcess:       r.replaceProcess,
+ 		openHandler:          r.openHandler,
+ 		readDirHandler:       r.readDirHandler,
+ 		statHandler:          r.statHandler,
+@@ -1423,6 +1451,8 @@ func (r *Runner) Run(ctx context.Context, node syntax.Node) error {
+ 	switch node := node.(type) {
+ 	case *syntax.File:
+ 		r.filename = node.Name
++		r.tailExec = r.replaceProcess && len(node.Stmts) == 1 &&
++			r.callbackExit == "" && isPlainCall(node.Stmts[0])
+ 		r.scriptStmts(ctx, node.Stmts)
+ 	case *syntax.Stmt:
+ 		r.stmt(ctx, node)
+@@ -1435,6 +1465,7 @@ func (r *Runner) Run(ctx context.Context, node syntax.Node) error {
+ 	default:
+ 		return fmt.Errorf("node can only be File, Stmt, or Command: %T", node)
+ 	}
++	r.tailExec = false
+ 	// A bare Command bypasses stmt, which normally updates lastExit.
+ 	r.lastExit = r.exit
+ 	// Running an entire file implies an exit; a statement or command
+@@ -1546,6 +1577,7 @@ func (r *Runner) subshell(background bool) *Runner {
+ 		jobStop:              r.jobStop,
+ 		jobResume:            r.jobResume,
+ 		jobListHook:          r.jobListHook,
++		replaceProcess:       r.replaceProcess,
+ 		openHandler:          r.openHandler,
+ 		readDirHandler:       r.readDirHandler,
+ 		statHandler:          r.statHandler,
+@@ -1570,6 +1602,7 @@ func (r *Runner) subshell(background bool) *Runner {
+ 		stmtDepth:            r.stmtDepth,
+ 		holds:                r.inheritedHolds(),
+ 		cmdSubst:             r.cmdSubst,
++		isSubshell:           true,
+ 
+ 		// Used by Reset, by Run after redirections by the exec builtin,
+ 		// and by process substitutions.
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -687,16 +687,16 @@ dispatch:
+ 		}
+ 		exit.oneIf(r.bashTest(ctx, expr, true) == "")
+ 	case "exec":
+-		// TODO: Consider unix.Exec, i.e. actually replacing
+-		// the process. It's in theory what a shell should do,
+-		// but in practice it would kill the entire Go process
+-		// and it's not available on Windows.
++		// Replacing the process is opt-in, see [ReplaceProcess]:
++		// it would kill the entire Go process of an embedder.
+ 		if len(args) == 0 {
+ 			r.keepRedirs = true
+ 			break
+ 		}
+ 		r.exit.exiting = true
++		r.replacing = r.replaceProcess && !r.isSubshell
+ 		r.exec(ctx, pos, args)
++		r.replacing = false
+ 		exit = r.exit
+ 	case "command":
+ 		show := false
+--- a/interp/fds.go
++++ b/interp/fds.go
+@@ -136,6 +136,9 @@ func (r *Runner) extraFiles() []*os.File {
+ 	files := make([]*os.File, last-2)
+ 	for i := range files {
+ 		if file, ok := r.getFd(i + 3); ok {
++			if w, ok := file.(io.Writer); ok {
++				file = plainFile(w)
++			}
+ 			files[i], _ = file.(*os.File)
+ 		}
+ 	}
+--- a/interp/handler.go
++++ b/interp/handler.go
+@@ -179,14 +179,27 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
+ 			fmt.Fprintln(hc.Stderr, err)
+ 			return ExitStatus(127)
+ 		}
++		forward := func(*os.Process) {}
++		if hc.runner.replacing {
++			// Only returns if this program cannot replace the shell.
++			if err := hc.runner.replaceWith(path, args, execEnv(hc.Env)); err != nil {
++				fmt.Fprintf(hc.Stderr, "%s: %v\n", args[0], err)
++				return ExitStatus(startFailure(err))
++			}
++			var stop func()
++			forward, stop = forwardSignals()
++			defer stop()
++		}
+ 		newCmd := func() *exec.Cmd {
+ 			cmd := exec.CommandContext(ctx, path)
+ 			cmd.Args = args
+ 			cmd.Env = execEnv(hc.Env)
+ 			cmd.Dir = hc.Dir
+ 			cmd.Stdin = hc.Stdin
+-			cmd.Stdout = hc.Stdout
+-			cmd.Stderr = hc.Stderr
++			// The file itself where there is one, not a pipe copied by us:
++			// a program can then see a terminal, and outlive the shell.
++			cmd.Stdout = plainFile(hc.Stdout)
++			cmd.Stderr = plainFile(hc.Stderr)
+ 			cmd.ExtraFiles = hc.runner.extraFiles()
+ 			if killTimeout > 0 && runtime.GOOS != "windows" {
+ 				// On cancellation, send an interrupt signal first, and let
+@@ -230,6 +243,7 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
+ 			hc.runner.reportBgStart(cmd.Process.Pid)
+ 			hc.runner.execStarted()
+ 			pid := cmd.Process.Pid
++			forward(cmd.Process)
+ 			if hc.runner.jobControl && hc.runner.jobStart != nil {
+ 				// Setpgid(0, 0) makes the program the leader of its own
+ 				// group, so pid and pgid are the same.
+@@ -284,6 +298,12 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
+ 			// did not start
+ 			fmt.Fprintf(hc.Stderr, "%v\n", err)
+ 			return ExitStatus(127)
++		case *os.PathError:
++			// did not start: the interpreter named by #! is missing, the
++			// arguments are too long, and so on. The script goes on, so that
++			// `cmd || true` works.
++			fmt.Fprintf(hc.Stderr, "%s: %v\n", args[0], err.Err)
++			return ExitStatus(startFailure(err))
+ 		default:
+ 			// The command exited with success, but WaitDelay elapsed with its
+ 			// I/O pipes still open, e.g. due to an orphaned subprocess.
+--- /dev/null
++++ b/interp/replace.go
+@@ -0,0 +1,67 @@
++package interp
++
++import (
++	"errors"
++	"io"
++	"os"
++	"sync/atomic"
++
++	"mvdan.cc/sh/v3/syntax"
++)
++
++// pipeFeeds counts the here-documents still being written by a goroutine,
++// which replacing the process would cut short.
++var pipeFeeds atomic.Int32
++
++// fileWriter is a writer standing in for a file, such as one that can be
++// pointed elsewhere. Programs are given the file.
++type fileWriter interface {
++	io.Writer
++	// UnderlyingFile returns nil if the writer has no file at the moment.
++	UnderlyingFile() *os.File
++}
++
++// plainFile returns the file behind a writer, or the writer itself.
++func plainFile(w io.Writer) io.Writer {
++	if fw, ok := w.(fileWriter); ok {
++		if f := fw.UnderlyingFile(); f != nil {
++			return f
++		}
++	}
++	return w
++}
++
++// startFailure is the exit status for a program that was found but not started.
++func startFailure(err error) uint8 {
++	if errors.Is(err, os.ErrNotExist) {
++		return 127
++	}
++	return 126
++}
++
++// isPlainCall reports whether a statement is one simple command, so that a
++// program it starts is the last thing its shell does.
++func isPlainCall(st *syntax.Stmt) bool {
++	ce, ok := st.Cmd.(*syntax.CallExpr)
++	return ok && len(ce.Args) > 0 && !st.Negated && !st.Background && !st.Coprocess && !st.Disown
++}
++
++// canReplace reports whether nothing in this process is still needed.
++//
++// shortcut: jobs started inside a subshell, as in `(loop &); exec app`, are not
++// seen and end with the shell; track them in bgJobs if a script needs that.
++func (r *Runner) canReplace() bool {
++	if pipeFeeds.Load() > 0 {
++		return false
++	}
++	for i := range r.bgProcs {
++		bg := &r.bgProcs[i]
++		if isDone(bg.done) {
++			continue
++		}
++		if r.bgProcID(bg)[0] == 'g' {
++			return false // shell code, running as a goroutine
++		}
++	}
++	return true
++}
+--- /dev/null
++++ b/interp/replace_bsd.go
+@@ -0,0 +1,7 @@
++//go:build unix && !linux
++
++package interp
++
++import "golang.org/x/sys/unix"
++
++func dupTo(from, to int) error { return unix.Dup2(from, to) }
+--- /dev/null
++++ b/interp/replace_linux.go
+@@ -0,0 +1,5 @@
++package interp
++
++import "golang.org/x/sys/unix"
++
++func dupTo(from, to int) error { return unix.Dup3(from, to, 0) }
+--- /dev/null
++++ b/interp/replace_other.go
+@@ -0,0 +1,11 @@
++//go:build !unix
++
++package interp
++
++import "os"
++
++func (r *Runner) replaceWith(path string, args, env []string) error { return nil }
++
++func forwardSignals() (to func(*os.Process), stop func()) {
++	return func(*os.Process) {}, func() {}
++}
+--- /dev/null
++++ b/interp/replace_unix.go
+@@ -0,0 +1,111 @@
++//go:build unix
++
++package interp
++
++import (
++	"io"
++	"os"
++	"os/signal"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++// replaceWith replaces this process with a program. It returns nil if the
++// program has to run as a child instead, and an error if starting it failed.
++func (r *Runner) replaceWith(path string, args, env []string) error {
++	if !r.canReplace() || !kernelRuns(r.Dir, path) {
++		return nil
++	}
++	files := map[int]*os.File{}
++	for fd, stream := range map[int]any{0: r.stdin, 1: r.stdout, 2: r.stderr} {
++		if fd == 0 && r.stdin == nil || stream == io.Discard {
++			null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
++			if err != nil {
++				return nil
++			}
++			defer null.Close()
++			stream = null
++		}
++		if w, ok := stream.(io.Writer); ok {
++			stream = plainFile(w)
++		}
++		f, ok := stream.(*os.File)
++		if !ok {
++			return nil
++		}
++		files[fd] = f
++	}
++	for fd := range r.extraFds {
++		files[fd] = nil // closes it
++	}
++	for i, f := range r.extraFiles() {
++		if f != nil {
++			files[i+3] = f
++		}
++	}
++	// Duplicate everything out of the way first, as the sources may
++	// themselves be among the descriptors to replace, as with 3>&1 1>&2 2>&3.
++	above := 3
++	for fd := range files {
++		above = max(above, fd+1)
++	}
++	dups := map[int]int{}
++	for fd, f := range files {
++		if f == nil {
++			continue
++		}
++		dup, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, above)
++		if err != nil {
++			return nil // out of descriptors; nothing has changed yet
++		}
++		dups[fd] = dup
++	}
++	if err := os.Chdir(r.Dir); err != nil {
++		return err
++	}
++	for fd := range files {
++		if dup, ok := dups[fd]; !ok {
++			unix.CloseOnExec(fd)
++		} else if err := dupTo(dup, fd); err != nil {
++			return err
++		}
++	}
++	return syscall.Exec(path, args, env)
++}
++
++// kernelRuns reports whether the kernel can start a file by itself. A script
++// without a #! line is run by a new copy of the shell instead.
++func kernelRuns(dir, path string) bool {
++	if path[0] != '/' {
++		path = dir + "/" + path
++	}
++	f, err := os.Open(path)
++	if err != nil {
++		return true // executable but not readable
++	}
++	defer f.Close()
++	var magic [4]byte
++	n, _ := io.ReadFull(f, magic[:])
++	return n >= 2 && string(magic[:2]) == "#!" || n == 4 && (magic[0] >= 0x7f || magic[0] == 0)
++}
++
++// forwardSignals passes termination signals on to the program that could not
++// replace the shell. They are held back from the call on, so that none gets
++// lost before the program has started; to names it. SIGINT is left out: a
++// terminal sends it to both.
++func forwardSignals() (to func(*os.Process), stop func()) {
++	ch := make(chan os.Signal, 8)
++	signal.Notify(ch, unix.SIGTERM, unix.SIGHUP, unix.SIGQUIT, unix.SIGUSR1, unix.SIGUSR2)
++	to = func(p *os.Process) {
++		go func() {
++			for sig := range ch {
++				p.Signal(sig)
++			}
++		}()
++	}
++	return to, func() {
++		signal.Stop(ch)
++		close(ch)
++	}
++}
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -16,6 +16,7 @@ import (
+ 	"math"
+ 	"os"
+ 	"reflect"
++	"runtime"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -1537,9 +1538,18 @@ func feedPipe(body string) (stdinFile, error) {
+ 	// as pipe writes may block once the buffer gets full.
+ 	// We still construct and buffer the entire heredoc first,
+ 	// as doing it concurrently would lead to different semantics and be racy.
+-	go func() {
++	feed := func() {
+ 		io.WriteString(pw, body)
+ 		pw.Close()
++	}
++	if len(body) <= 4096 && runtime.GOOS == "linux" {
++		feed() // always fits, so nothing is left to do for a process we may replace
++		return pr, nil
++	}
++	pipeFeeds.Add(1)
++	go func() {
++		defer pipeFeeds.Add(-1)
++		feed()
+ 	}()
+ 	return pr, nil
+ }
+@@ -1721,6 +1731,8 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
+ 	if r.stop(ctx) {
+ 		return
+ 	}
++	tail := r.tailExec
++	r.tailExec = false
+ 	if r.callHandler != nil {
+ 		var err error
+ 		args, err = r.callHandler(r.handlerCtx(ctx, handlerKindCall, pos), args)
+@@ -1771,7 +1783,9 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
+ 		r.exit = exit
+ 		return
+ 	}
++	r.replacing = tail
+ 	r.exec(ctx, pos, args)
++	r.replacing = false
+ }
+ 
+ // maxCallDepth is the maximum number of nested function calls and sourced files,

@@ -33,6 +33,8 @@ type invocation struct {
 	login       bool
 	errexit     bool
 	xtrace      bool
+	setOpts     []string // passed on as they are: -u, -f, -a, -n, +e, -o NAME
+	readStdin   bool     // -s: the script is stdin, the operands are parameters
 	showHelp    bool
 }
 
@@ -57,6 +59,12 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 	}
 	if inv.command == "" && inv.scriptFile == "" && !inv.interactive && isTerminal(stdin) {
 		inv.interactive = true
+	}
+	if inv.readStdin {
+		if inv.scriptFile != "" {
+			inv.positional = append([]string{inv.scriptFile}, inv.positional...)
+		}
+		inv.scriptFile = ""
 	}
 	base := filepath.Base(argv0)
 	// A leading dash in argv[0] means a login shell, as in ash. A dispatcher that
@@ -88,6 +96,15 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 	if login && !strings.HasPrefix(shellName, "-") {
 		shellName = "-" + shellName
 	}
+	switch {
+	case inv.command != "" && len(inv.positional) > 0:
+		// sh -c CMD NAME ARG...: the first operand is $0, not $1. The common
+		// `xargs sh -c '... "$@"' _` lost its first argument otherwise.
+		shellName = inv.positional[0]
+		inv.positional = inv.positional[1:]
+	case inv.scriptFile != "" && inv.scriptFile != "-":
+		shellName = inv.scriptFile
+	}
 	env = append(env, "0="+shellName)
 	if inv.interactive {
 		// The parent process may export its own PS1; a shell must not inherit
@@ -113,7 +130,10 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 	if inv.xtrace {
 		shellOpts = append(shellOpts, "-x")
 	}
-	shellOpts = append(shellOpts, inv.positional...)
+	shellOpts = append(shellOpts, inv.setOpts...)
+	if len(inv.positional) > 0 {
+		shellOpts = append(append(shellOpts, "--"), inv.positional...)
+	}
 	if len(shellOpts) > 0 {
 		opts = append(opts, interp.Params(shellOpts...))
 	}
@@ -122,11 +142,15 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 		// status, does not stop at the first error and knows PS1.
 		opts = append(opts, interp.Interactive(true))
 	}
-	// Two builtins are answered here, in-process, because mvdan/sh lists them
-	// and then reports "unsupported builtin": umask (a builtin in ash and in
-	// every /etc/profile) and kill (acmesh-oxw). CallHandler holds one
-	// function, so they are chained.
-	opts = append(opts, interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr))))
+	// Three builtins are answered here, in-process, because mvdan/sh lists them
+	// and then reports "unsupported builtin" or does only half: umask (a builtin
+	// in ash and in every /etc/profile), kill (acmesh-oxw) and ulimit.
+	// CallHandler holds one function, so they are chained.
+	opts = append(opts, interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr), ulimitCall(stderr))))
+	// This process is the shell and nothing else, so exec may replace it and
+	// its signals belong to the script.
+	traps := new(interp.Traps)
+	opts = append(opts, interp.ReplaceProcess(true), interp.SignalTraps(traps))
 	// Hand the terminal to a foreground program, when this shell leads the
 	// session of a real terminal; otherwise this adds nothing (acmesh-1255).
 	opts = append(opts, jobControlOptions(shellIn, stderr)...)
@@ -147,14 +171,14 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 
 	switch {
 	case inv.command != "":
-		return finish(runner, runSource(runner, inv.command, "<command>"), stderr)
+		return finish(runner, runScript(runner, inv.command), stderr)
 	case inv.scriptFile != "" && inv.scriptFile != "-":
 		data, err := os.ReadFile(inv.scriptFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "sh: %v\n", err)
 			return 127
 		}
-		return finish(runner, runSource(runner, string(data), inv.scriptFile), stderr)
+		return finish(runner, runScript(runner, string(data)), stderr)
 	case inv.interactive:
 		// Ctrl-C must end the line, not the shell (acmesh-43qq).
 		it := newInterrupter()
@@ -176,7 +200,9 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 				interp.Dir(old.Dir),
 				interp.Env(expand.ListEnviron(env...)),
 				interp.Interactive(true),
-				interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr))),
+				interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr), ulimitCall(stderr))),
+				interp.ReplaceProcess(true),
+				interp.SignalTraps(traps),
 			}
 			opts = append(opts, jobControlOptions(shellIn, stderr)...)
 			if len(old.Params) > 0 {
@@ -191,7 +217,7 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 			fmt.Fprintf(stderr, "sh: %v\n", err)
 			return 1
 		}
-		return finish(runner, runSource(runner, string(data), "<stdin>"), stderr)
+		return finish(runner, runScript(runner, string(data)), stderr)
 	}
 }
 
@@ -224,7 +250,7 @@ func splitShortFlags(args []string) []string {
 		}
 		joined := true
 		for _, c := range a[1:] {
-			if !strings.ContainsRune("cilex", c) {
+			if !strings.ContainsRune("cilexufans", c) {
 				joined = false
 				break
 			}
@@ -244,18 +270,44 @@ func splitShortFlags(args []string) []string {
 // stays an error: a shell that swallows every typo hides what went wrong.
 func parseArgs(args []string, stdout, stderr io.Writer) (invocation, bool) {
 	var inv invocation
+	// -c is a flag of its own: the command is the first operand, so that
+	// `sh -c -e CMD` and `sh -c -- CMD` (which apt uses) are understood.
+	command := false
 	args = splitShortFlags(args)
-	for i := range args {
+	operands := func(rest []string) (invocation, bool) {
+		switch {
+		case command && len(rest) == 0:
+			fmt.Fprintln(stderr, "sh: -c needs a command string")
+			return inv, false
+		case command:
+			inv.command = rest[0]
+			if inv.command == "" {
+				inv.command = ":" // sh -c '' does nothing, it does not read stdin
+			}
+			inv.positional = rest[1:]
+		case len(rest) > 0:
+			inv.scriptFile = rest[0]
+			inv.positional = rest[1:]
+		}
+		return inv, true
+	}
+	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "-c":
+			command = true
+		case a == "-s":
+			inv.readStdin = true
+		case a == "-o" || a == "+o":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "sh: -c needs a command string")
+				fmt.Fprintf(stderr, "sh: %s needs an option name\n", a)
 				return inv, false
 			}
-			inv.command = args[i+1]
-			inv.positional = args[i+2:]
-			return inv, true
+			i++
+			inv.setOpts = append(inv.setOpts, a, args[i])
+		case len(a) == 2 && (a[0] == '-' && strings.Contains("ufan", a[1:]) ||
+			a[0] == '+' && strings.Contains("exufan", a[1:])):
+			inv.setOpts = append(inv.setOpts, a)
 		case a == "-i":
 			inv.interactive = true
 		case a == "-l" || a == "--login":
@@ -265,14 +317,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (invocation, bool) {
 		case a == "-x":
 			inv.xtrace = true
 		case a == "--":
-			rest := args[i+1:]
-			if len(rest) > 0 && inv.scriptFile == "" {
-				inv.scriptFile = rest[0]
-				inv.positional = append(inv.positional, rest[1:]...)
-			} else {
-				inv.positional = append(inv.positional, rest...)
-			}
-			return inv, true
+			return operands(args[i+1:])
 		case a == "--help" || a == "-h":
 			inv.showHelp = true
 			return inv, true
@@ -280,24 +325,21 @@ func parseArgs(args []string, stdout, stderr io.Writer) (invocation, bool) {
 			fmt.Fprintf(stderr, "sh: unsupported option %q\n", a)
 			return inv, false
 		default:
-			if inv.scriptFile == "" {
-				inv.scriptFile = a
-				continue
-			}
-			inv.positional = append(inv.positional, a)
+			// Everything from the first operand on belongs to the script.
+			return operands(args[i:])
 		}
 	}
-	return inv, true
+	return operands(nil)
 }
 
 // usage answers --help. It also carries the one decision a reader will ask
 // about: which startup file this shell reads.
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: sh [-c COMMAND] [-i] [-l|--login] [-e] [-x] [SCRIPT [ARGS...]]")
+	fmt.Fprintln(w, "usage: sh [-c COMMAND] [-i] [-l|--login] [-s] [-aefnux] [-o OPTION] [SCRIPT [ARGS...]]")
 	fmt.Fprintln(w, "runs mvdan/sh inside the policy of this process")
 	fmt.Fprintln(w, "short flags may be joined, as in sh -lc 'cmd' or sh -ec 'cmd'")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "  -c COMMAND   run COMMAND and exit")
+	fmt.Fprintln(w, "  -c COMMAND   run COMMAND and exit; the next operand is $0, the rest $1...")
 	fmt.Fprintln(w, "  -i           interactive: read one statement per line")
 	fmt.Fprintln(w, "  -l, --login  login shell: read /etc/profile, then the user profile")
 	fmt.Fprintln(w, "               (.profile; .bash_profile only when called as bash)")
@@ -305,6 +347,8 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "               so -l/--login is the way to a login shell")
 	fmt.Fprintln(w, "  -e           exit on the first failing command (errexit)")
 	fmt.Fprintln(w, "  -x           print each command to stderr before running it (xtrace)")
+	fmt.Fprintln(w, "  -s           read the script from stdin, the operands are $1...")
+	fmt.Fprintln(w, "  -u -f -a -n -o OPTION  as in the set builtin")
 }
 
 // systemProfile is the system-wide startup file. On a normal system that is
@@ -771,6 +815,23 @@ func runSource(r *interp.Runner, src, name string) error {
 	return runStatements(context.Background(), r, file)
 }
 
+// runScript runs a whole program, which ends the shell: its EXIT trap runs.
+func runScript(r *interp.Runner, src string) error {
+	file, err := syntax.NewParser().Parse(strings.NewReader(src), "")
+	if err != nil {
+		return err
+	}
+	// Statement by statement, so that the tracer sees a PS4 the script sets. The
+	// last one as a file: that ends the shell, and a program may replace it.
+	// Without a file name, $0 is what RunAs set.
+	last := max(len(file.Stmts)-1, 0)
+	err = runStatements(context.Background(), r, &syntax.File{Stmts: file.Stmts[:last]})
+	if r.Exited() || err != nil && !isExitStatus(err) {
+		return err
+	}
+	return r.Run(context.Background(), &syntax.File{Stmts: file.Stmts[last:], Last: file.Last})
+}
+
 // runStatements runs one statement at a time. Passing a whole *syntax.File to
 // Runner.Run implies an exit - the runner is then spent, and the next line of
 // an interactive session would do nothing. Statements keep the session alive,
@@ -802,6 +863,11 @@ func finish(_ *interp.Runner, err error, stderr io.Writer) int {
 		return int(status)
 	}
 	fmt.Fprintf(stderr, "sh: %v\n", err)
+	var parse syntax.ParseError
+	var lang syntax.LangError
+	if errors.As(err, &parse) || errors.As(err, &lang) {
+		return 2 // as every shell does for a syntax error
+	}
 	return 1
 }
 
@@ -849,6 +915,14 @@ func (s *switchWriter) WriteString(str string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, _ = io.WriteString(s.w, str)
+}
+
+// UnderlyingFile lets a program write to the shell's own output directly.
+func (s *switchWriter) UnderlyingFile() *os.File {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, _ := s.w.(*os.File)
+	return f
 }
 
 func (s *switchWriter) swap(w io.Writer) io.Writer {

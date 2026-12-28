@@ -1,0 +1,163 @@
+//go:build linux
+
+package sh
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// TestMain lets the test binary be the shell. exec and signals change the whole
+// process, so those tests need a real one.
+func TestMain(m *testing.M) {
+	if os.Getenv("AKMESH_TEST_SHELL") == "1" {
+		os.Exit(RunAs("sh", os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+func shell(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), "AKMESH_TEST_SHELL=1", "SHELL_UNDER_TEST="+os.Args[0])
+	cmd.Dir = t.TempDir()
+	return cmd
+}
+
+// TestScripts compares with what dash and bash print for the same call.
+func TestScripts(t *testing.T) {
+	c := func(script string, args ...string) []string { return append([]string{"-c", script}, args...) }
+	for _, tc := range []struct {
+		name string
+		args []string
+		out  string
+		code int
+	}{
+		{"dollar zero is the first operand", c(`echo "$0|$1|$#"`, "name", "a", "b"), "name|a|2\n", 0},
+		{"options end before the command", []string{"-c", "--", "echo ok"}, "ok\n", 0},
+		{"option after -c", []string{"-c", "-e", "false; echo no"}, "", 1},
+		{"joined -eu", []string{"-eu", "-c", `echo "$NOPE"; echo no`}, "", 1},
+		{"-o name", []string{"-o", "errexit", "-c", "false; echo no"}, "", 1},
+		{"syntax error", c(`if`), "", 2},
+		{"empty command", c(``), "", 0},
+
+		{"printf precision", c(`printf '%.2f|%.3s|%*d|%g\n' 3.14159 abcdef 5 42 0.5`), "3.14|abc|   42|0.5\n", 0},
+
+		{"trap 0", c(`trap 'echo bye' 0; echo a`), "a\nbye\n", 0},
+		{"trap EXIT without exit", c(`trap 'echo bye' EXIT; echo a`), "a\nbye\n", 0},
+		{"exit in EXIT trap", c(`trap 'echo t; exit 6; echo no' EXIT; exit 1`), "t\n", 6},
+		{"EXIT trap of a subshell", c(`(trap 'echo sub' EXIT; echo in); echo out`), "in\nsub\nout\n", 0},
+		{"trap TERM", c(`trap 'echo t; exit 5' TERM; kill -TERM $$; echo no`), "t\n", 5},
+		{"trap keeps status", c(`trap 'true' USR1; false; kill -USR1 $$; (exit 3); echo $?`), "3\n", 0},
+		{"trap by number and list", c(`trap 'echo t' 15 SIGINT; trap`), "trap -- 'echo t' INT\ntrap -- 'echo t' TERM\n", 0},
+		{"ignored signal", c(`trap '' TERM; kill -TERM $$; echo alive`), "alive\n", 0},
+		{"restored default", c(`trap '' TERM; trap - TERM; kill -TERM $$; echo no`), "", -1},
+		{"trap interrupts wait", c(`trap 'echo t; exit 0' TERM; (sleep 0.2; kill -TERM $$) & sleep 1 & wait; echo no`), "t\n", 0},
+
+		{"exec keeps the pid", c(`echo $$ >a; exec sh -c 'echo $$ >b; cmp a b && echo same'`), "same\n", 0},
+		{"exec in a subshell", c(`(exec echo sub); x=$(exec echo cap); exec echo pipe | cat; echo "main $x"`), "sub\npipe\nmain cap\n", 0},
+		{"exec with heredoc", c("exec cat <<X\nbody\nX"), "body\n", 0},
+		{"exec leaves background code running", c(`(sleep 0.1; echo bg) & exec sh -c 'echo fg; sleep 0.4'`), "fg\nbg\n", 0},
+		{"exec swaps streams", c(`exec sh -c 'echo out; echo err >&2' 3>&1 1>/dev/null 2>&3`), "err\n", 0},
+
+		{"fd 3", c(`exec 3>&1 1>f; echo file; echo term >&3; cat f >&3`), "term\nfile\n", 0},
+		{"fd 3 in a program", c(`sh -c 'echo inner >&3' 3>&1`), "inner\n", 0},
+		{"fd 3 of a parent", c(`"$SHELL_UNDER_TEST" -c 'echo own >&3' 3>&1`), "own\n", 0},
+		{"exec in braces keeps the fd", c(`{ exec 4>f; } 2>/dev/null; echo m >&4; cat f`), "m\n", 0},
+		{"closing a fd gives up the lock", c(`exec 9>l; flock 9; exec 9>&-; flock -n l echo free`), "free\n", 0},
+		{"unknown fd", c(`echo x >&7 2>/dev/null; echo $?`), "1\n", 0},
+
+		{"missing interpreter", c("echo '#!/no/such' >s; chmod +x s; ./s || echo $?; exec ./s"), "127\n", 127},
+		{"trap set by an earlier line", c("trap 'echo bye' EXIT\nfalse\necho $?"), "1\nbye\n", 0},
+		{"exit on an earlier line", c("trap 'echo bye' EXIT\nexit 3\necho no"), "bye\n", 3},
+
+		{"ulimit", c(`ulimit -n 100; ulimit -n; sh -c 'ulimit -n'; ulimit -c 0; ulimit -Hc; ulimit -n 40; exec sh -c "ulimit -n"`), "100\n100\n0\n40\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := shell(t, tc.args...)
+			out, _ := cmd.Output()
+			if string(out) != tc.out || cmd.ProcessState.ExitCode() != tc.code {
+				t.Errorf("got %q, exit %d; want %q, exit %d", out, cmd.ProcessState.ExitCode(), tc.out, tc.code)
+			}
+		})
+	}
+}
+
+// TestSingleCommandReplacesTheShell: CMD ./app in a Dockerfile is `sh -c ./app`,
+// without an exec, and has to get the signals as well.
+func TestSingleCommandReplacesTheShell(t *testing.T) {
+	cmd := shell(t, "-c", `sh -c 'echo $$'`)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strconv.Itoa(cmd.Process.Pid) + "\n"; string(out) != want {
+		t.Errorf("program ran as pid %q, the shell was %q", out, want)
+	}
+}
+
+// TestTraceUsesPS4OfTheScript: the script is run line by line, because the
+// tracer reads the variables of the lines before.
+func TestTraceUsesPS4OfTheScript(t *testing.T) {
+	out, _ := shell(t, "-c", "PS4='T> '\nset -x\necho hi").CombinedOutput()
+	if want := "T> echo hi\nhi\n"; string(out) != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+func TestScriptFileIsDollarZero(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.sh")
+	writeFile(t, path, `echo "$0|$*"`)
+	out, _ := shell(t, path, "-x", "y").Output()
+	if want := path + "|-x y\n"; string(out) != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+// TestTermReachesTheProgram is `docker stop` on CMD ["sh", "-c", "exec ./app"]:
+// the program gets to shut down, whether it replaced the shell or, because
+// shell code still runs in the background, is its child.
+func TestTermReachesTheProgram(t *testing.T) {
+	app := `trap 'echo down; exit 42' TERM; echo up; while :; do sleep 0.05; done`
+	for name, script := range map[string]string{
+		"replaced": `exec dash -c "$APP"`,
+		"child":    `while :; do sleep 1; done & exec dash -c "$APP"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := exec.LookPath("dash"); err != nil {
+				t.Skip("no dash")
+			}
+			cmd := shell(t, "-c", script)
+			cmd.Env = append(cmd.Env, "APP="+app)
+			var out strings.Builder
+			ready := make(chan struct{})
+			cmd.Stdout = writerFunc(func(p []byte) (int, error) {
+				if out.Len() == 0 {
+					close(ready)
+				}
+				return out.Write(p)
+			})
+			cmd.WaitDelay = 300 * time.Millisecond
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			<-ready
+			cmd.Process.Signal(syscall.SIGTERM)
+			cmd.Wait()
+			if out.String() != "up\ndown\n" || cmd.ProcessState.ExitCode() != 42 {
+				t.Errorf("got %q, exit %d", out.String(), cmd.ProcessState.ExitCode())
+			}
+		})
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

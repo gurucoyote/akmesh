@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
 	"mvdan.cc/sh/v3/interp"
 )
 
@@ -41,7 +43,7 @@ func killCall(stderr io.Writer) interp.CallHandlerFunc {
 		if len(pids) == 0 {
 			return args, nil // only job specs: the builtin holds the job list
 		}
-		good := runKill(pids, sigArgs, stderr)
+		good := runKill(interp.HandlerCtx(ctx), pids, sigArgs, stderr)
 		if len(jobs) > 0 {
 			// Mixed call: the pids are done, the specs go to the builtin.
 			// The exit status is then the builtin's, which is the limit of
@@ -85,7 +87,7 @@ func splitKillArgs(args []string) (sigArgs, targets []string, list, ok bool) {
 
 // runKill sends the signal to the pids. 0 is the caller's process group and a
 // negative number is a process group, both passed through as ash does.
-func runKill(pids, sigArgs []string, stderr io.Writer) bool {
+func runKill(hc interp.HandlerContext, pids, sigArgs []string, stderr io.Writer) bool {
 	sig := syscall.SIGTERM
 	switch len(sigArgs) {
 	case 0:
@@ -112,7 +114,10 @@ func runKill(pids, sigArgs []string, stderr io.Writer) bool {
 			ok = false
 			continue
 		}
-		if err := syscall.Kill(n, sig); err != nil {
+		if n == syscall.Getpid() && hc.RaiseTrap(sig) {
+			continue // the script's own trap, run before its next command
+		}
+		if err := sendSignal(n, sig); err != nil {
 			if err == syscall.ESRCH {
 				fmt.Fprintf(stderr, "kill: %d: no such process\n", n)
 			} else {
@@ -122,6 +127,18 @@ func runKill(pids, sigArgs []string, stderr io.Writer) bool {
 		}
 	}
 	return ok
+}
+
+// sendSignal is kill(2), except that a signal to the shell itself goes to the
+// calling thread: it has then arrived when the call returns, so that
+// `kill -TERM $$; echo no` never gets to the echo.
+func sendSignal(pid int, sig syscall.Signal) error {
+	if pid != syscall.Getpid() {
+		return syscall.Kill(pid, sig)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	return unix.Tgkill(pid, unix.Gettid(), sig)
 }
 
 // parseSignal accepts a number or a name, with or without the SIG prefix and in

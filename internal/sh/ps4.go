@@ -55,6 +55,13 @@ func (p *ps4Writer) ps4() string {
 	return expandPrompt(raw)
 }
 
+// UnderlyingFile lets a program write to stderr directly: only the shell's own
+// trace lines need the prefix.
+func (p *ps4Writer) UnderlyingFile() *os.File {
+	f, _ := p.w.(*os.File)
+	return f
+}
+
 func (p *ps4Writer) Write(b []byte) (int, error) {
 	// mvdan does not expose whether xtrace is on ("$-" is not among its
 	// variables), so the decision rests on PS4 alone: with the default "+ "

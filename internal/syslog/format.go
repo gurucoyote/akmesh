@@ -125,8 +125,11 @@ func sanitizeTag(tag string) string {
 // normalizeLine makes a received datagram safe to store: no newlines inside, one
 // trailing newline at the end.
 func normalizeLine(msg string) (string, bool) {
-	msg = strings.TrimRight(msg, "\r\n")
+	msg = strings.TrimRight(msg, "\r\n\x00")
 	msg = strings.ReplaceAll(msg, "\r", "")
+	// /dev/log is world writable: a newline would let anyone write a line that
+	// looks like another program's.
+	msg = strings.ReplaceAll(msg, "\n", " ")
 	if strings.TrimSpace(msg) == "" {
 		return "", false
 	}

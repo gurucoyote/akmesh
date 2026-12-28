@@ -64,7 +64,13 @@ func RunLogread(name string, args []string, stdout, stderr io.Writer) int {
 	// What is already in the file is printed first, also with -f: that is what
 	// BusyBox' logread -f does, and an operator who starts it wants the history
 	// as well as the new lines.
-	lines, err := readTail(path, tail)
+	f, err := os.Open(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return 1
+	}
+	defer func() { _ = f.Close() }()
+	lines, err := readTail(f, tail)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return 1
@@ -75,16 +81,11 @@ func RunLogread(name string, args []string, stdout, stderr io.Writer) int {
 	if !follow {
 		return 0
 	}
-	return followFile(name, path, stdout, stderr)
+	return followFile(name, path, &f, stdout, stderr)
 }
 
 // readTail reads the file and keeps the last n non-empty lines (n <= 0: all).
-func readTail(path string, n int) ([]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+func readTail(f io.Reader, n int) ([]string, error) {
 	var lines []string
 	scanner := newLineScanner(f)
 	for scanner.Scan() {
@@ -101,21 +102,14 @@ func readTail(path string, n int) ([]string, error) {
 
 // followFile prints new lines until the process is killed. It polls instead of
 // using inotify: a container's log file is written by us and a 100 ms poll costs
-// nothing, while inotify needs a second syscall family and misses rotation.
-func followFile(name, path string, stdout, stderr io.Writer) int {
-	f, err := os.OpenFile(path, os.O_RDONLY, 0)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", name, err)
-		return 1
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.Seek(0, io.SeekEnd); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", name, err)
-		return 1
-	}
+// nothing, while inotify needs a second syscall family and misses rotation. It
+// goes on where fp stands, so no line falls between the history and the new ones.
+func followFile(name, path string, fp **os.File, stdout, stderr io.Writer) int {
+	replaced := false
 	buf := make([]byte, 0, 64*1024)
 	chunk := make([]byte, 32*1024)
 	for {
+		f := *fp
 		n, err := f.Read(chunk)
 		if n > 0 {
 			buf = append(buf, chunk[:n]...)
@@ -130,12 +124,20 @@ func followFile(name, path string, stdout, stderr io.Writer) int {
 		}
 		if err == io.EOF {
 			// Rotation: the file this handle points at shrinks or is replaced.
+			// A replaced one is read once more before the switch: its last lines
+			// may have come between the read above and the rename.
 			if st, statErr := os.Stat(path); statErr == nil {
-				if cur, posErr := f.Seek(0, io.SeekCurrent); posErr == nil && st.Size() < cur {
-					_ = f.Close()
-					newF, openErr := os.Open(path)
-					if openErr == nil {
-						f = newF
+				own, ownErr := f.Stat()
+				cur, posErr := f.Seek(0, io.SeekCurrent)
+				gone := ownErr == nil && !os.SameFile(st, own)
+				if gone && !replaced {
+					replaced = true
+					continue
+				}
+				if gone || posErr == nil && st.Size() < cur {
+					if newF, openErr := os.Open(path); openErr == nil {
+						_ = f.Close()
+						*fp, replaced = newF, false
 						continue
 					}
 				}

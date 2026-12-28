@@ -52,7 +52,10 @@ func (w *FileWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	if w.Max > 0 && w.size+int64(len(p)) > w.Max && w.size > 0 {
 		if err := w.rotate(); err != nil {
-			return 0, err
+			// The old file is still open: a log that is too long beats none.
+			// The next try is one limit further on.
+			w.size = 0
+			fmt.Fprintf(os.Stderr, "syslogd: cannot rotate: %v\n", err)
 		}
 	}
 	n, err := w.f.Write(p)
@@ -61,18 +64,14 @@ func (w *FileWriter) Write(p []byte) (int, error) {
 }
 
 func (w *FileWriter) rotate() error {
-	if err := w.f.Close(); err != nil {
-		return err
-	}
-	backup := w.Path + ".0"
-	_ = os.Remove(backup)
-	if err := os.Rename(w.Path, backup); err != nil {
+	if err := os.Rename(w.Path, w.Path+".0"); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(w.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
+	w.f.Close()
 	w.f = f
 	w.size = 0
 	return nil

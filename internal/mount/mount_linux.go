@@ -81,6 +81,7 @@ var mountFlags = map[string]struct {
 	flag  uintptr
 	clear bool
 }{
+	"defaults":   {0, false},
 	"ro":         {unix.MS_RDONLY, false},
 	"rw":         {unix.MS_RDONLY, true},
 	"nosuid":     {unix.MS_NOSUID, false},
@@ -138,6 +139,7 @@ func splitOptions(list []string) (uintptr, string) {
 func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	var (
 		readOnly bool
+		fake     bool
 		fsType   string
 		options  []string
 		pos      []string
@@ -151,13 +153,19 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			return 0
 		// Flags that change nothing here but that WSL and util-linux pass:
 		// --internal-only marks the mount WSL starts itself, -i says "do not
-		// consult fstab", -n "do not write mtab", -v "be verbose", -f "fake",
+		// consult fstab", -n "do not write mtab", -v "be verbose",
 		// -s "sloppy", -w "read-write". Without this, "-i" is taken for the
 		// source and the mount lands on the wrong paths (measured 25.11.2026:
 		// /init calls back into /bin/mount with "-i -t 9p ...").
 		case a == "--internal-only" || a == "-i" || a == "--internal-only=true" ||
-			a == "-n" || a == "-v" || a == "-f" || a == "-s" || a == "-w" ||
+			a == "-n" || a == "-v" || a == "-s" || a == "-w" ||
 			a == "-l" || a == "-a":
+		case a == "-f" || a == "--fake":
+			fake = true
+		case a == "--bind" || a == "-B":
+			options = append(options, "bind")
+		case a == "--rbind" || a == "-R":
+			options = append(options, "rbind")
 		case a == "-r" || a == "--read-only":
 			readOnly = true
 		case a == "-t" && i+1 < len(args):
@@ -173,6 +181,10 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		case a == "--":
 			pos = append(pos, args[i+1:]...)
 			i = len(args)
+		case strings.HasPrefix(a, "-"):
+			// Taken for the source it would make a mount point out of the real one.
+			fmt.Fprintf(stderr, "mount: unsupported option %q (known: -r -w -t -o -f -i -n -v -s -l -a --bind --rbind)\n", a)
+			return 1
 		default:
 			pos = append(pos, a)
 		}
@@ -193,6 +205,9 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		return 1
 	}
 	source, target := pos[0], pos[1]
+	if fake {
+		return 0
+	}
 	optString := strings.Join(options, ",")
 
 	// A missing target is created first (acmesh-y3ej): WSL starts with only
@@ -213,7 +228,16 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	if readOnly {
 		flags |= unix.MS_RDONLY
 	}
-	if err := unix.Mount(source, target, fsType, flags, data); err != nil {
+	err := unix.Mount(source, target, fsType, flags, data)
+	if extra := flags &^ (unix.MS_BIND | unix.MS_REC | unix.MS_SILENT); err == nil && extra != 0 &&
+		flags&unix.MS_BIND != 0 && flags&unix.MS_REMOUNT == 0 {
+		// The kernel ignores every other flag on a bind, so "bind,ro" was
+		// writable; a second call sets them, as mount(8) does.
+		if err = unix.Mount("none", target, "", unix.MS_REMOUNT|unix.MS_BIND|extra, ""); err != nil {
+			_ = unix.Unmount(target, unix.MNT_DETACH)
+		}
+	}
+	if err != nil {
 		// The type is named in the message: when a kernel refuses it, that is
 		// the word the next person searches for (see the package comment).
 		if fsType != "" {

@@ -79,3 +79,28 @@ func TestEnsureTargetReportsFailure(t *testing.T) {
 		t.Fatalf("want an error for a path below a regular file")
 	}
 }
+
+// TestOptionsAreNotPaths: an unknown option was taken for the source, and the
+// real source became a new directory. -f must not mount.
+func TestOptionsAreNotPaths(t *testing.T) {
+	dir := t.TempDir()
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	for _, c := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"--make-private", dir + "/a", dir + "/b"}, 1},
+		{[]string{"-f", "-t", "tmpfs", "none", dir + "/a"}, 0},
+	} {
+		if code := Run(c.args, null, null, null); code != c.code {
+			t.Errorf("%q: exit %d, want %d", c.args, code, c.code)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("created %v", entries)
+	}
+}

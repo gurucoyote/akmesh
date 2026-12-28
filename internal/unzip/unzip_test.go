@@ -139,3 +139,89 @@ func TestSingleMember(t *testing.T) {
 		t.Fatalf("the asked entry is missing: %v", err)
 	}
 }
+
+// writeZip writes entries in order; a mode with ModeSymlink makes a link.
+func writeZip(t *testing.T, entries ...[2]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "l.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	for _, e := range entries {
+		h := &zip.FileHeader{Name: strings.TrimPrefix(e[0], "@")}
+		h.SetMode(0o644)
+		if strings.HasPrefix(e[0], "@") {
+			h.SetMode(os.ModeSymlink | 0o777)
+		}
+		w, _ := zw.CreateHeader(h)
+		w.Write([]byte(e[1]))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestLinksAreLinks: a link becomes a link, but one that points outside does not
+// carry the entries after it there.
+func TestLinksAreLinks(t *testing.T) {
+	host, target := t.TempDir(), t.TempDir()
+	if err := os.Symlink("x", filepath.Join(target, "probe")); err != nil {
+		t.Skip(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Run("unzip", []string{"-d", target, writeZip(t, [2]string{"@l", "a"}, [2]string{"a", "A"})}, nil, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if to, err := os.Readlink(filepath.Join(target, "l")); to != "a" {
+		t.Fatalf("link: %q %v", to, err)
+	}
+	if code := Run("unzip", []string{"-d", target, writeZip(t, [2]string{"@evil", host}, [2]string{"evil/f", "x"})}, nil, &out, &errb); code == 0 {
+		t.Error("exit 0 for a link and a directory of the same name")
+	}
+	if entries, _ := os.ReadDir(host); len(entries) != 0 {
+		t.Fatalf("written through the link: %v", entries)
+	}
+}
+
+// TestDamagedEntryKeepsTheOldFile, also when the target is a link to another one.
+func TestDamagedEntryKeepsTheOldFile(t *testing.T) {
+	archive := writeZip(t, [2]string{"a", "content"})
+	target := t.TempDir()
+	old := filepath.Join(target, "a")
+	os.WriteFile(old, []byte("old"), 0o644)
+	data, _ := os.ReadFile(archive)
+	bad := filepath.Join(target, "bad.zip")
+	os.WriteFile(bad, bytes.Replace(data, []byte("content"), []byte("CONTENT"), 1), 0o644)
+	var out, errb bytes.Buffer
+	if code := Run("unzip", []string{"-o", "-d", target, bad}, nil, &out, &errb); code == 0 {
+		t.Error("exit 0 for a wrong checksum")
+	}
+	if body, _ := os.ReadFile(old); string(body) != "old" {
+		t.Fatalf("old file: %q", body)
+	}
+	other := filepath.Join(target, "other")
+	os.Rename(old, other)
+	if err := os.Symlink(other, old); err != nil {
+		t.Skip(err)
+	}
+	Run("unzip", []string{"-o", "-d", target, archive}, nil, &out, &errb)
+	if body, _ := os.ReadFile(other); string(body) != "old" {
+		t.Fatalf("written through the link: %q", body)
+	}
+}
+
+// TestMemberPatterns: "*" covers "/" too, and a member that is not there is exit 11.
+func TestMemberPatterns(t *testing.T) {
+	archive := makeZip(t)
+	var out, errb bytes.Buffer
+	if code := Run("unzip", []string{"-p", archive, "d*.txt"}, nil, &out, &errb); code != 0 || out.String() != "inhalt-b\n" {
+		t.Fatalf("%d %q %s", code, out.String(), errb.String())
+	}
+	if code := Run("unzip", []string{"-p", archive, "nix"}, nil, &out, &errb); code != 11 || !strings.Contains(errb.String(), "not matched:  nix") {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+}

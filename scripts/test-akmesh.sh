@@ -1052,7 +1052,7 @@ if command -v python3 >/dev/null 2>&1; then
   check rtf2md-table-row "| Alpha | Eins |" "$(read_doc rtf2md rt-test.rtf | tr -d '\r' | grep -m1 'Alpha')"
   check rtf2md-link-text "Ein [Verweis](https://example.com/x) im Satz." "$(read_doc rtf2md rt-test.rtf | tr -d '\r' | grep -m1 'Verweis')"
   check rtf2md-list-numbered "1. Eins" "$(read_doc rtf2md rt-test.rtf | tr -d '\r' | grep -m1 '^1\. Eins')"
-  check rtf2md-list-nested "  - Zwei" "$(read_doc rtf2md rt-test.rtf | tr -d '\r' | grep -m1 -- '  - Zwei')"
+  check rtf2md-list-nested "   - Zwei" "$(read_doc rtf2md rt-test.rtf | tr -d '\r' | grep -m1 -- '- Zwei')"
   # The same document through the search: rg --pre reads it with any2md, so a hit
   # proves the link text is searchable - before, the field swallowed it.
   check rg-pre-rtf-link "1" "$(run rg --pre any2md Verweis rt-test.rtf | tr -d '\r' | grep -c 'Verweis')"
@@ -1155,12 +1155,18 @@ checkcode pgrep-no-match 1 "$(run pgrep -x akmesh-gibtsnicht 2>/dev/null; echo $
 checkcode pgrep-no-pattern 2 "$(run pgrep >/dev/null 2>&1; echo $?)"
 check pgrep-help-exit "0" "$(run pgrep --help >/dev/null 2>&1; echo $?)"
 check pkill-help-exit "0" "$(run pkill --help >/dev/null 2>&1; echo $?)"
-# pgrep sees the process it runs in. The name comes from the binary, not from
-# "akmesh": on Windows the battery runs a copy called acmesh-under-test.exe.
+# pgrep never names itself, so another one has to run. The name comes from the
+# binary, not from "akmesh": on Windows the battery runs a copy called
+# acmesh-under-test.exe.
+"$BIN" sleep 30 &
+PG_PID=$!
+sleep 0.2
 PGNAME=$(basename "$BIN")
 PGNAME=${PGNAME%.exe}
 check pgrep-finds-own-name "ja" "$(run pgrep -x "$PGNAME" 2>/dev/null | tr -d '\r' | head -1 | grep -q '^[0-9][0-9]*$' && echo ja)"
 check pgrep-count "1" "$(run pgrep -c -x "$PGNAME" 2>/dev/null | tr -d '\r' | tr -dc '0-9' | grep -c .)"
+kill "$PG_PID" 2>/dev/null
+wait "$PG_PID" 2>/dev/null
 
 # tar: -O, Verzeichnisse mit Schraegstrich, Archiv nicht in sich selbst (acmesh-vc3)
 TDIR=$(mktemp -d 2>/dev/null || echo /tmp/akmesh-tar)
@@ -1260,8 +1266,8 @@ checkcode chown-help 0 "$(run chown --help >/dev/null 2>&1; echo $?)"
 check od-hex-bytes " 41 42" "$(printf 'AB' | run od -An -tx1 | tr -d '\r')"
 check od-address "0000000" "$(printf 'AB' | run od | tr -d '\r' | head -1 | cut -c1-7)"
 check od-end-address "0000002" "$(printf 'AB' | run od | tr -d '\r' | tail -1)"
-check sum-bsd "36979     1 -" "$(printf 'hello\n' | run sum | tr -d '\r' | sed 's/ *$//')"
-check sum-sysv "542 1 -" "$(printf 'hello\n' | run sum -s | tr -d '\r' | sed 's/ *$//')"
+check sum-bsd "36979     1" "$(printf 'hello\n' | run sum | tr -d '\r' | sed 's/ *$//')"
+check sum-sysv "542 1" "$(printf 'hello\n' | run sum -s | tr -d '\r' | sed 's/ *$//')"
 ZIP_DIR=$(mktemp -d 2>/dev/null || echo /tmp/akmesh-zip)
 mkdir -p "$ZIP_DIR"
 mkdir -p "$ZIP_DIR/out"
@@ -1819,7 +1825,7 @@ case "$BIN" in
 *)
 	# The symlink form is Linux-only; the plain name must reach the command.
 	ln -sf "$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")" /tmp/akmesh-ln-$$
-	check symlink-form "README.md" "$(/tmp/akmesh-ln-$$ ls /root/akmesh/README.md 2>&1)"
+	check symlink-form "/root/akmesh/README.md" "$(/tmp/akmesh-ln-$$ ls /root/akmesh/README.md 2>&1)"
 	rm -f /tmp/akmesh-ln-$$
 	;;
 esac

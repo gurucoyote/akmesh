@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/gurucoyote/akmesh/internal/keypem"
@@ -44,7 +45,8 @@ Make a signature over FILE, or check one.
                        and refuses this flag
   -pss                 RSA-PSS instead of PKCS#1 v1.5
   -saltlen N           PSS salt: 0 is the digest length (default), -1 uses as
-                       much as fits, any other number is taken literally
+                       much as fits, any other number is taken literally;
+                       -verify without it accepts every length
   -p1363               ECDSA as raw r||s instead of the DER SEQUENCE
   -passphrase-file F   passphrase for a sealed key, read from a file
   -ask-passphrase      type the passphrase instead; needs a real terminal and
@@ -106,8 +108,8 @@ func Run(args []string, stdin, stdout, stderr *os.File) int {
 			if !ok {
 				return 2
 			}
-			n := 0
-			if _, err := fmt.Sscanf(v, "%d", &n); err != nil {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < -1 {
 				fmt.Fprintf(stderr, "sign: -saltlen wants a number, got '%s'\n", v)
 				return 2
 			}
@@ -243,9 +245,8 @@ func run(o options, stdin, stdout, stderr *os.File) error {
 	if err != nil {
 		return err
 	}
-	if o.base64 && (o.out == "" || o.out == "-") {
-		fmt.Fprintln(stdout, base64.StdEncoding.EncodeToString(sig))
-		return nil
+	if o.base64 {
+		sig = []byte(base64.StdEncoding.EncodeToString(sig) + "\n")
 	}
 	return write(o.out, sig, stdout)
 }
@@ -269,6 +270,14 @@ func checkKey(data []byte, o options) (crypto.PublicKey, error) {
 // first and signing that would be a different, unverifiable thing.
 func parmsFor(key any, o options) (parms, error) {
 	p := parms{pss: o.pss, saltLen: o.salt, p1363: o.p1363}
+	// crypto/rsa numbers them the other way round: its 0 is "as much as fits",
+	// and "any length" when it verifies.
+	switch {
+	case o.salt == -1 || o.verify != "" && !o.seenSalt:
+		p.saltLen = rsa.PSSSaltLengthAuto
+	case o.salt == 0:
+		p.saltLen = rsa.PSSSaltLengthEqualsHash
+	}
 	if isEd25519(key) {
 		if o.hashSet {
 			return p, fmt.Errorf("ed25519 hashes the file itself; -hash does not apply")
@@ -308,8 +317,8 @@ func describeParms(p parms) string {
 	switch {
 	case p.pss:
 		salt := "salt = digest length"
-		if p.saltLen == -1 {
-			salt = "salt as large as fits"
+		if p.saltLen == rsa.PSSSaltLengthAuto {
+			salt = "salt of any length"
 		} else if p.saltLen > 0 {
 			salt = fmt.Sprintf("salt = %d bytes", p.saltLen)
 		}
@@ -337,7 +346,7 @@ func readOrStdin(path string, stdin *os.File) ([]byte, error) {
 		if stdin == nil {
 			return nil, errors.New("no stdin")
 		}
-		return io.ReadAll(io.LimitReader(stdin, 1<<30))
+		return io.ReadAll(stdin)
 	}
 	return os.ReadFile(path)
 }

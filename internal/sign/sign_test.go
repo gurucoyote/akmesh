@@ -133,7 +133,7 @@ func TestRoundTripSignsAndChecks(t *testing.T) {
 	}{
 		{"rsa-pkcs1", k.rsa, k.rsaPub, nil, "sha256"},
 		{"rsa-pss", k.rsa, k.rsaPub, []string{"-pss"}, "rsa-pss"},
-		{"rsa-pss-maxsalt", k.rsa, k.rsaPub, []string{"-pss", "-saltlen", "-1"}, "as large as fits"},
+		{"rsa-pss-maxsalt", k.rsa, k.rsaPub, []string{"-pss", "-saltlen", "-1"}, "any length"},
 		{"rsa-sha512", k.rsa, k.rsaPub, []string{"-hash", "sha512"}, "sha512"},
 		{"ecdsa-der", k.ecdsa, k.ecPub, nil, "sha256"},
 		{"ecdsa-p1363", k.ecdsa, k.ecPub, []string{"-p1363"}, "r||s"},
@@ -312,6 +312,9 @@ func TestAgainstOpenSSL(t *testing.T) {
 	}{
 		{"rsa", nil, []string{"dgst", "-sha256", "-verify", k.rsaPub, "-signature"}},
 		{"pss", []string{"-pss", "-saltlen", "32"}, []string{"dgst", "-sha256", "-verify", k.rsaPub, "-sigopt", "rsa_padding_mode:pss", "-signature"}},
+		// The names are what counts: openssl refuses another salt length.
+		{"pss", []string{"-pss"}, []string{"dgst", "-sha256", "-verify", k.rsaPub, "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:digest", "-signature"}},
+		{"pss", []string{"-pss", "-saltlen", "-1"}, []string{"dgst", "-sha256", "-verify", k.rsaPub, "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:max", "-signature"}},
 		{"ecdsa", nil, []string{"dgst", "-sha256", "-verify", k.ecPub, "-signature"}},
 	}
 	for _, c := range ours {
@@ -425,4 +428,24 @@ func TestStdin(t *testing.T) {
 		t.Fatalf("both stdin: exit %d, %q", code, stderr)
 	}
 
+}
+
+// TestBase64IntoAFile: -base64 was ignored with -out, and a salt length was read
+// up to the first letter.
+func TestBase64IntoAFile(t *testing.T) {
+	dir := t.TempDir()
+	k := makeKeys(t, dir)
+	body := file(t, dir, "payload", "x")
+	sig := filepath.Join(dir, "sig")
+	if _, stderr, code := harness(t, dir, nil, "-key", k.rsa, "-base64", "-out", sig, body); code != 0 {
+		t.Fatal(stderr)
+	}
+	if _, stderr, code := harness(t, dir, nil, "-key", k.rsaPub, "-base64", "-verify", sig, body); code != 0 {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+	for _, salt := range []string{"12abc", "-2"} {
+		if _, _, code := harness(t, dir, nil, "-key", k.rsa, "-pss", "-saltlen", salt, body); code != 2 {
+			t.Errorf("-saltlen %s: exit %d, want 2", salt, code)
+		}
+	}
 }

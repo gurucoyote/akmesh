@@ -11,19 +11,23 @@
 package seq
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
-// decimals counts the digits after the decimal point in a literal.
+// decimals counts the digits after the decimal point in a literal, moved by its
+// exponent: 1.5e1 has none, 1e-2 has two.
 func decimals(s string) int {
-	if i := strings.IndexAny(s, "."); i >= 0 {
-		return len(s) - i - 1
-	}
-	return 0
+	mantissa, exp, _ := strings.Cut(strings.ToLower(s), "e")
+	e, _ := strconv.Atoi(exp)
+	_, frac, _ := strings.Cut(mantissa, ".")
+	return max(len(frac)-e, 0)
 }
 
 // formatNumber writes v with exactly d decimals.
@@ -43,37 +47,51 @@ func padZero(s string, n int) string {
 	return zeros + s
 }
 
-// applyFormat renders one number through the -f format. Go's fmt takes the
-// same verbs as printf, but a zero flag on %g (GNU's "x%02g") is not allowed
-// there, so it is done here: the number is formatted and padded by hand.
-func applyFormat(format string, v float64) string {
-	i := strings.IndexByte(format, '%')
-	if i < 0 {
-		return format
-	}
-	tail := format[i:]
-	end := strings.IndexAny(tail[1:], "feEgGaA")
-	if end < 0 {
-		return fmt.Sprintf(format, v)
-	}
-	spec := tail[:end+2]
-	verb := spec[len(spec)-1]
-	if verb == 'g' || verb == 'G' {
-		body := strings.TrimPrefix(strings.TrimSuffix(spec, string(verb)), "%")
-		zero := strings.Contains(body, "0") && !strings.Contains(body, ".")
-		num := strconv.FormatFloat(v, 'g', -1, 64)
-		if zero {
-			w := 0
-			for _, r := range body {
-				if r >= '1' && r <= '9' {
-					w = w*10 + int(r-'0')
-				}
-			}
-			num = padZero(num, w)
+// parseFormat turns the -f format into one for Go's fmt. Like GNU it wants
+// exactly one directive for a floating point number.
+func parseFormat(format string) (string, error) {
+	var b strings.Builder
+	found := false
+	for i := 0; i < len(format); i++ {
+		b.WriteByte(format[i])
+		if format[i] != '%' {
+			continue
 		}
-		return format[:i] + num + format[i+len(spec):]
+		if strings.HasPrefix(format[i+1:], "%") {
+			i++
+			b.WriteByte('%')
+			continue
+		}
+		if found {
+			return "", fmt.Errorf("format '%s' has too many %% directives", format)
+		}
+		found = true
+		spec := format[i+1:]
+		n := len(spec) - len(strings.TrimLeft(spec, "-+#0 "))
+		n += len(spec[n:]) - len(strings.TrimLeft(spec[n:], "0123456789"))
+		precision := false
+		if strings.HasPrefix(spec[n:], ".") {
+			precision = true
+			n++
+			n += len(spec[n:]) - len(strings.TrimLeft(spec[n:], "0123456789"))
+		}
+		if n == len(spec) {
+			return "", fmt.Errorf("format '%s' ends in %%", format)
+		}
+		if !strings.ContainsRune("feEgG", rune(spec[n])) {
+			return "", fmt.Errorf("format '%s' has unknown %%%c directive", format, spec[n])
+		}
+		b.WriteString(spec[:n])
+		if !precision {
+			b.WriteString(".6") // C's default, Go prints as many digits as needed
+		}
+		b.WriteByte(spec[n])
+		i += n + 1
 	}
-	return format[:i] + fmt.Sprintf(spec, v) + format[i+len(spec):]
+	if !found {
+		return "", fmt.Errorf("format '%s' has no %% directive", format)
+	}
+	return b.String(), nil
 }
 
 // Run is the command.
@@ -154,89 +172,98 @@ Print numbers from FIRST to LAST, in steps of INCREMENT.
 	if len(operands) > 3 {
 		return bad(fmt.Errorf("extra operand: '%s'", operands[3]))
 	}
-	first, step, last := 1.0, 1.0, 0.0
-	var d int
-	texts := operands
-	switch len(operands) {
-	case 1:
-		v, err := parse(operands[0])
-		if err != nil {
-			return bad(err)
-		}
-		last = v
-		d = decimals(operands[0])
-	case 2:
-		f, err := parse(operands[0])
-		if err != nil {
-			return bad(err)
-		}
-		l, err := parse(operands[1])
-		if err != nil {
-			return bad(err)
-		}
-		first, last = f, l
-		d = max(decimals(operands[0]), decimals(operands[1]))
-	default:
-		f, err := parse(operands[0])
-		if err != nil {
-			return bad(err)
-		}
-		s, err := parse(operands[1])
-		if err != nil {
-			return bad(err)
-		}
-		l, err := parse(operands[2])
-		if err != nil {
-			return bad(err)
-		}
-		first, step, last = f, s, l
-		d = max(decimals(operands[0]), max(decimals(operands[1]), decimals(operands[2])))
+	// FIRST and INCREMENT decide how many decimals are printed, LAST does not.
+	texts := [3]string{"1", "1", operands[len(operands)-1]}
+	if len(operands) > 1 {
+		texts[0] = operands[0]
 	}
+	if len(operands) > 2 {
+		texts[1] = operands[1]
+	}
+	var nums [3]float64
+	var ints [3]int64
+	whole := true
+	for i, s := range texts {
+		v, err := parse(s)
+		if err != nil {
+			return bad(err)
+		}
+		nums[i] = v
+		if ints[i], err = strconv.ParseInt(s, 10, 64); err != nil {
+			whole = false
+		}
+	}
+	first, step, last := nums[0], nums[1], nums[2]
+	if step == 0 {
+		return bad(fmt.Errorf("invalid Zero increment value: '%s'", texts[1]))
+	}
+	if format != "" {
+		f, err := parseFormat(format)
+		if err != nil {
+			return bad(err)
+		}
+		if sameWidth {
+			return bad(fmt.Errorf("format string may not be specified when printing equal width strings"))
+		}
+		format = f
+	}
+	d := max(decimals(texts[0]), decimals(texts[1]))
 
-	// The width that -w pads to: the longest of the endpoints as printed.
+	// The width that -w pads to: the longer of the endpoints as printed.
 	w := 0
 	if sameWidth {
-		for _, t := range texts {
-			if n, err := parse(t); err == nil {
-				if l := len(formatNumber(n, d)); l > w {
-					w = l
-				}
-			}
-		}
+		w = max(len(formatNumber(first, d)), len(formatNumber(last, d)))
 	}
-	render := func(v float64) string {
-		if format != "" {
-			return applyFormat(format, v)
+
+	// The numbers go out as they are made: the range may be endless, and the
+	// reader may leave early.
+	out := bufio.NewWriter(stdout)
+	any := false
+	put := func(s string) bool {
+		if any {
+			out.WriteString(sep)
 		}
-		s := formatNumber(v, d)
+		any = true
 		if sameWidth {
 			s = padZero(s, w)
 		}
-		return s
+		_, err := out.WriteString(s)
+		return err == nil
 	}
-
-	// float steps drift; run on the count of steps and multiply, as GNU does.
-	if step == 0 {
-		return bad(fmt.Errorf("invalid Zero increment value: '0'"))
-	}
-	n := max(int(math.Floor((last-first)/step+1e-9))+1, 0)
-	var b strings.Builder
-	for i := range n {
-		if i > 0 {
-			b.WriteString(sep)
+	if whole && format == "" {
+		// A float64 loses digits from 2^53 on.
+		by := ints[1]
+		for v := ints[0]; (by > 0 && v <= ints[2]) || (by < 0 && v >= ints[2]); v += by {
+			if !put(strconv.FormatInt(v, 10)) || (by > 0 && v > math.MaxInt64-by) || (by < 0 && v < math.MinInt64-by) {
+				break
+			}
 		}
-		b.WriteString(render(first + float64(i)*step))
+	} else {
+		// Steps drift; count them and multiply, as GNU does.
+		n := math.Floor((last-first)/step+1e-9) + 1
+		for i := 0.0; i < n; i++ {
+			v := first + i*step
+			s := formatNumber(v, d)
+			if format != "" {
+				s = fmt.Sprintf(format, v)
+			}
+			if !put(s) {
+				break
+			}
+		}
 	}
-	if n > 0 {
-		b.WriteString("\n")
+	if any {
+		out.WriteString("\n")
 	}
-	fmt.Fprint(stdout, b.String())
-	return 0
+	return textout.Finish(out, "seq", stderr, 0, 1)
 }
 
 // parse reads a number the way GNU reads one, with its own error text.
 func parse(s string) (float64, error) {
 	v, err := strconv.ParseFloat(s, 64)
+	if err == nil && math.IsNaN(v) {
+		return 0, fmt.Errorf("invalid 'not-a-number' argument: '%s'", s)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("invalid floating point argument: '%s'", s)
 	}

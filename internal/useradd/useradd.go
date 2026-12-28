@@ -110,6 +110,16 @@ func (r *runner) addUser(args []string) error {
 		return fmt.Errorf("usage: adduser [OPTIONS] USER [GROUP]")
 	}
 	name := rest[0]
+	if err := checkName(name); err != nil {
+		return err
+	}
+	// A colon or a newline would shift the fields of the line, or add a second
+	// account to the file.
+	for _, field := range []string{gecos, home, shell} {
+		if strings.ContainsAny(field, ":\n") {
+			return fmt.Errorf("invalid field %q: ':' and newline separate accounts", field)
+		}
+	}
 
 	if _, found, err := userdb.FindUser(name); err != nil {
 		return err
@@ -137,7 +147,7 @@ func (r *runner) addUser(args []string) error {
 
 	uid := 0
 	if uidFlag != "" {
-		uid, err = strconv.Atoi(uidFlag)
+		uid, err = parseID(uidFlag)
 		if err != nil {
 			return fmt.Errorf("invalid uid '%s'", uidFlag)
 		}
@@ -158,8 +168,14 @@ func (r *runner) addUser(args []string) error {
 		}
 	}
 
-	// Group: -G wins; otherwise a group of the same name is created, and the
+	// Group: -G wins; a system account joins nogroup (65533) where the system has
+	// it, as in busybox; otherwise a group of the same name is created, and the
 	// user's gid follows the uid when that gid is free (busybox).
+	if nogroup, found, err := userdb.FindGroupByID(65533); err != nil {
+		return err
+	} else if group == "" && system && found {
+		group = nogroup.Name
+	}
 	gid := uid
 	createGroup := true
 	if group != "" {
@@ -189,6 +205,10 @@ func (r *runner) addUser(args []string) error {
 	}
 	if shell == "" {
 		shell = "/bin/sh"
+		if system {
+			// Alpine's busybox: a service account is not a login.
+			shell = "/sbin/nologin"
+		}
 	}
 
 	passwdField := "x"
@@ -268,6 +288,9 @@ func (r *runner) addGroup(args []string) error {
 		return fmt.Errorf("usage: addgroup [-g GID] [-S] [USER] GROUP")
 	}
 	name := rest[0]
+	if err := checkName(name); err != nil {
+		return err
+	}
 	if _, found, err := userdb.FindGroup(name); err != nil {
 		return err
 	} else if found {
@@ -285,7 +308,7 @@ func (r *runner) addGroup(args []string) error {
 
 	gid := 0
 	if gidFlag != "" {
-		gid, err = strconv.Atoi(gidFlag)
+		gid, err = parseID(gidFlag)
 		if err != nil {
 			return fmt.Errorf("invalid gid '%s'", gidFlag)
 		}
@@ -348,6 +371,10 @@ func (r *runner) delUser(args []string) error {
 	}
 	if !found {
 		return fmt.Errorf("unknown user %s", name)
+	}
+	if removeHome && filepath.Clean(user.Home) == "/" {
+		// Service accounts often live in "/": that is not theirs to remove.
+		return fmt.Errorf("not removing '%s', the home of %s", user.Home, name)
 	}
 	if _, err := userdb.RemoveLine(userdb.PasswdFile, name); err != nil {
 		return err
@@ -442,15 +469,24 @@ func (r *runner) delGroup(args []string) error {
 }
 
 // makeHome creates the home directory and copies the skeleton into it, owned
-// by the new account. A missing skeleton is not an error: alpine has none.
+// by the new account. A missing skeleton is not an error: alpine has none. A
+// home that is already there keeps its files and only changes its owner, as in
+// busybox: the skeleton would overwrite them.
 func makeHome(home, skel string, uid, gid int) error {
+	_, statErr := os.Lstat(home)
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		return err
+	}
+	if err := os.Chown(home, uid, gid); err != nil {
+		return err
+	}
+	if statErr == nil {
+		return nil
 	}
 	entries, err := os.ReadDir(skel)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return os.Chown(home, uid, gid)
+			return nil
 		}
 		return err
 	}
@@ -502,6 +538,35 @@ func copyTree(src, dst string, uid, gid int) error {
 		return err
 	}
 	return os.Chown(dst, uid, gid)
+}
+
+// checkName refuses what does not fit into a passwd or group line, with
+// busybox' rule: letters, digits, "_", "." and "-", the last two not in front,
+// and a trailing "$" for Samba machine accounts.
+func checkName(name string) error {
+	for i, c := range name {
+		switch {
+		case c == '_', c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c > 127:
+		case (c == '.' || c == '-') && i > 0:
+		case c == '$' && i > 0 && i == len(name)-1:
+		default:
+			return fmt.Errorf("illegal character %q in name '%s'", c, name)
+		}
+	}
+	if name == "" {
+		return fmt.Errorf("empty name")
+	}
+	return nil
+}
+
+// parseID reads a uid or gid. The last value of the range is the kernel's "no
+// id" (-1).
+func parseID(s string) (int, error) {
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || n == 1<<32-1 {
+		return 0, fmt.Errorf("invalid id '%s'", s)
+	}
+	return int(n), nil
 }
 
 // parseFlags reads busybox-style short options, including the combined form

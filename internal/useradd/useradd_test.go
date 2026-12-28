@@ -170,3 +170,54 @@ func TestDelgroup(t *testing.T) {
 		t.Fatalf("delgroup USER removed the group itself:\n%s", got)
 	}
 }
+
+// TestRefusesWhatWouldBreakTheFile: a colon or a newline in one field shifts the
+// others - "x:0:0" became an account line of its own making - and a number is a
+// name, not an id: "deluser 1000" said success and removed that user's home.
+func TestRefusesWhatWouldBreakTheFile(t *testing.T) {
+	dir := fakeEtc(t)
+	home := filepath.Join(dir, "home")
+	if code, err := run("adduser", "-D", "-h", home, "-u", "1000", "u5"); code != 0 {
+		t.Fatalf("adduser: %d %s", code, err)
+	}
+	passwd, group := read(t, dir, "passwd"), read(t, dir, "group")
+	for _, args := range [][]string{
+		{"adduser", "-D", "-H", "x:0:0"},
+		{"adduser", "-D", "-H", "-g", "a\nroot2:x:0:0::/:/bin/sh", "u6"},
+		{"adduser", "-D", "-H", "-g", "a:b", "u6"},
+		{"adduser", "-D", "-H", "-u", "-5", "u6"},
+		{"adduser", "-D", "-H", "-u", "4294967296", "u6"},
+		{"adduser", "-D", "-H", "-G", "100", "u6"},
+		{"addgroup", "a,b"},
+		{"addgroup", ""},
+		{"deluser", "--remove-home", "1000"},
+	} {
+		if code, _ := run(args[0], args[1:]...); code == 0 {
+			t.Errorf("%q was accepted", args)
+		}
+	}
+	if read(t, dir, "passwd") != passwd || read(t, dir, "group") != group {
+		t.Fatalf("a refused call changed the files:\n%s%s", read(t, dir, "passwd"), read(t, dir, "group"))
+	}
+	if _, err := os.Stat(home); err != nil {
+		t.Fatalf("the home is gone: %v", err)
+	}
+}
+
+// TestSystemAccountIsNoLogin: busybox gives a -S account without -G and -s the
+// group nogroup and a shell that refuses logins.
+func TestSystemAccountIsNoLogin(t *testing.T) {
+	dir := fakeEtc(t)
+	if err := userdb.AppendGroup("nogroup:x:65533:"); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := run("adduser", "-S", "-H", "svc"); code != 0 {
+		t.Fatalf("adduser: %d %s", code, err)
+	}
+	if got := read(t, dir, "passwd"); !strings.Contains(got, "svc:x:100:65533::/home/svc:/sbin/nologin") {
+		t.Fatalf("passwd line wrong:\n%s", got)
+	}
+	if got := read(t, dir, "group"); !strings.Contains(got, "nogroup:x:65533:svc") {
+		t.Fatalf("group line wrong:\n%s", got)
+	}
+}

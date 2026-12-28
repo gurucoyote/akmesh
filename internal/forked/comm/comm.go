@@ -38,8 +38,9 @@
 //	-3              suppress column 3 (lines in both)
 //	--output-delimiter=STR  separate columns with STR instead of a tab
 //	--total         print a final line with the counts per column and the sum
-//	--check-order   fail when a file is not sorted
-//	--nocheck-order accept unsorted files (the default, as in GNU)
+//	--check-order   stop when a file is not sorted
+//	--nocheck-order accept unsorted files; without either, an unsorted file is
+//	                reported once a line had no partner, and the status is 1
 package comm
 
 import (
@@ -48,6 +49,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 // params is the parsed command line.
@@ -55,6 +58,7 @@ type params struct {
 	sup        [3]bool
 	total      bool
 	checkOrder bool
+	noOrder    bool
 	delim      string
 	files      []string
 }
@@ -77,9 +81,9 @@ func parse(args []string) (*params, error) {
 			case "total":
 				p.total = true
 			case "check-order":
-				p.checkOrder = true
+				p.checkOrder, p.noOrder = true, false
 			case "nocheck-order":
-				p.checkOrder = false
+				p.checkOrder, p.noOrder = false, true
 			case "output-delimiter":
 				if !hasVal {
 					return nil, fmt.Errorf("option '--output-delimiter' requires an argument")
@@ -119,7 +123,7 @@ func lines(r io.Reader) ([]string, error) {
 	for {
 		s, err := br.ReadString('\n')
 		if s != "" {
-			out = append(out, strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r"))
+			out = append(out, strings.TrimSuffix(s, "\n"))
 		}
 		if err == io.EOF {
 			return out, nil
@@ -128,16 +132,6 @@ func lines(r io.Reader) ([]string, error) {
 			return out, err
 		}
 	}
-}
-
-// sorted reports the first place where the list is out of order, or -1.
-func sorted(list []string) int {
-	for i := 1; i < len(list); i++ {
-		if list[i-1] > list[i] {
-			return i
-		}
-	}
-	return -1
 }
 
 // Run is the entry point for the dispatcher: it returns the exit status.
@@ -173,12 +167,6 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "comm: %s: %v\n", name, err)
 			return 1
 		}
-		if p.checkOrder {
-			if at := sorted(list); at >= 0 {
-				fmt.Fprintf(stderr, "comm: file %d is not in sorted order\n", i+1)
-				return 1
-			}
-		}
 		lists[i] = list
 	}
 
@@ -194,7 +182,6 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return b.String()
 	}
 	w := bufio.NewWriter(stdout)
-	defer w.Flush()
 	var counts [3]int
 	emit := func(col int, text string) {
 		counts[col]++
@@ -205,27 +192,47 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		w.WriteString(text)
 		w.WriteString("\n")
 	}
+	code := 0
+	pos := [2]int{}
+	unpaired := false
+	var warned [2]bool
+	// next steps to the following line of a file. As in GNU comm the order only
+	// matters once a line had no partner, unless --check-order was given.
+	next := func(file int) bool {
+		list := lists[file]
+		pos[file]++
+		at := pos[file]
+		if p.noOrder || warned[file] || at >= len(list) || list[at-1] <= list[at] || !(unpaired || p.checkOrder) {
+			return true
+		}
+		warned[file] = true
+		fmt.Fprintf(stderr, "comm: file %d is not in sorted order\n", file+1)
+		code = 1
+		return !p.checkOrder
+	}
 	a, b := lists[0], lists[1]
-	i, j := 0, 0
-	for i < len(a) && j < len(b) {
+	for pos[0] < len(a) || pos[1] < len(b) {
+		i, j := pos[0], pos[1]
+		ok := true
 		switch {
-		case a[i] < b[j]:
+		case j == len(b) || (i < len(a) && a[i] < b[j]):
 			emit(0, a[i])
-			i++
-		case a[i] > b[j]:
+			unpaired = true
+			ok = next(0)
+		case i == len(a) || a[i] > b[j]:
 			emit(1, b[j])
-			j++
+			unpaired = true
+			ok = next(1)
 		default:
 			emit(2, a[i])
-			i++
-			j++
+			ok = next(0) && next(1)
+		}
+		if !ok {
+			return textout.Finish(w, "comm", stderr, code, 1)
 		}
 	}
-	for ; i < len(a); i++ {
-		emit(0, a[i])
-	}
-	for ; j < len(b); j++ {
-		emit(1, b[j])
+	if code != 0 {
+		fmt.Fprintln(stderr, "comm: input is not in sorted order")
 	}
 	if p.total {
 		// GNU prints all three counts with the delimiter, then the word
@@ -233,7 +240,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// "4\t6\t0\ttotal").
 		fmt.Fprintf(w, "%d%s%d%s%d%stotal\n", counts[0], p.delim, counts[1], p.delim, counts[2], p.delim)
 	}
-	return 0
+	return textout.Finish(w, "comm", stderr, code, 1)
 }
 
 // errText is GNU's wording for a file that cannot be opened.

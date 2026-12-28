@@ -1,6 +1,7 @@
 package comm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,16 +67,39 @@ func TestEmptyCommonLine(t *testing.T) {
 	}
 }
 
-// TestCheckOrder: --check-order fails on an unsorted file, the default accepts.
+// TestCheckOrder: --check-order stops at an unsorted file. The default prints
+// everything but still ends with 1, --nocheck-order accepts it (GNU comm 9.4).
 func TestCheckOrder(t *testing.T) {
 	dir := t.TempDir()
 	a := write(t, dir, "a", "b\na\n")
 	b := write(t, dir, "b", "a\n")
-	if _, _, code := runC(t, a, b); code != 0 {
-		t.Fatalf("default: exit %d", code)
+	got, errOut, code := runC(t, a, b)
+	if code != 1 || got != "\ta\nb\na\n" || !strings.Contains(errOut, "file 1 is not in sorted order") {
+		t.Fatalf("default: exit %d, %q, %q", code, got, errOut)
 	}
-	_, errOut, code := runC(t, "--check-order", a, b)
+	if _, _, code := runC(t, "--nocheck-order", a, b); code != 0 {
+		t.Fatalf("--nocheck-order: exit %d", code)
+	}
+	_, errOut, code = runC(t, "--check-order", a, b)
 	if code != 1 || !strings.Contains(errOut, "not in sorted order") {
 		t.Fatalf("--check-order: code %d, err %q", code, errOut)
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("no space left") }
+
+// TestBytesAndWriteErrors: a CR belongs to the line, and lost output must not
+// end with status 0.
+func TestBytesAndWriteErrors(t *testing.T) {
+	dir := t.TempDir()
+	a := write(t, dir, "a", "x\r\n")
+	if got, _, code := runC(t, "-12", a, a); code != 0 || got != "x\r\n" {
+		t.Errorf("CR: %d, %q", code, got)
+	}
+	var errOut strings.Builder
+	if code := Run([]string{a, a}, nil, fullDisk{}, &errOut); code != 1 || errOut.Len() == 0 {
+		t.Errorf("exit %d, %q", code, errOut.String())
 	}
 }

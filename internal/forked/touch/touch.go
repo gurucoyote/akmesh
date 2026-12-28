@@ -47,6 +47,7 @@ type params struct {
 	access       bool
 	modification bool
 	create       bool
+	noDeref      bool
 }
 
 type cmd struct {
@@ -128,6 +129,12 @@ func parseDate(value string) (time.Time, error) {
 func (c *cmd) run() error {
 	var errs error
 	for _, arg := range c.args {
+		if fi, err := os.Lstat(arg); c.noDeref && err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			if err := c.touchLink(arg); err != nil {
+				errs = errors.Join(errs, err)
+			}
+			continue
+		}
 		_, existsErr := os.Stat(arg)
 		notExist := os.IsNotExist(existsErr)
 		if notExist {
@@ -135,7 +142,8 @@ func (c *cmd) run() error {
 				continue
 			}
 
-			f, err := os.Create(arg)
+			// Not os.Create: it would empty a file that appeared meanwhile.
+			f, err := os.OpenFile(arg, os.O_WRONLY|os.O_CREATE, 0o666)
 			if err != nil {
 				errs = errors.Join(errs, err)
 				continue
@@ -164,9 +172,9 @@ func (c *cmd) run() error {
 // Run implements touch for the akmesh dispatcher.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var (
-		access, modification, noCreate bool
-		dateValue, stampValue, refFile string
-		files                          []string
+		access, modification, noCreate, noDeref bool
+		dateValue, stampValue, refFile          string
+		files                                   []string
 	)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -220,7 +228,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				case 'c':
 					noCreate = true
 				case 'h':
-					// no dereference; os.Chtimes follows, so nothing to do here
+					noDeref = true
 				case 't', 'd', 'r':
 					v, ok := value("-" + string(letters[j]))
 					if !ok {
@@ -278,7 +286,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		time:         when,
 		access:       access || (!access && !modification),
 		modification: modification || (!access && !modification),
-		create:       noCreate, args: files}
+		create:       noCreate, noDeref: noDeref, args: files}
 	if err := c.run(); err != nil {
 		fmt.Fprintf(stderr, "touch: %v\n", err)
 		return 1

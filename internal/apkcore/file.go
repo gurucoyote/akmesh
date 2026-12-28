@@ -1,6 +1,7 @@
 package apkcore
 
 import (
+	"crypto/sha1"
 	"fmt"
 	"strconv"
 	"strings"
@@ -27,7 +28,9 @@ func ParsePackageFile(data []byte, src string, trusted []*Key) (*Package, bool, 
 		}
 		ok = len(verified) > 0
 	}
+	sum := sha1.Sum(control.raw)
 	p := &Package{
+		Hash:        q1(sum[:]),
 		Name:        field(pkginfo, "pkgname"),
 		Version:     field(pkginfo, "pkgver"),
 		Arch:        field(pkginfo, "arch"),

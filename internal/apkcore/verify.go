@@ -3,7 +3,6 @@ package apkcore
 import (
 	"crypto/sha1"
 	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"strings"
 )
@@ -24,7 +23,7 @@ func VerifyPackage(data []byte, p *Package, keys ...*Key) error {
 	// The index is what vouches for the package, so a record without a checksum
 	// vouches for nothing.
 	sum := sha1.Sum(control.raw)
-	if got := "Q1" + base64.StdEncoding.EncodeToString(sum[:]); got != p.Hash {
+	if got := q1(sum[:]); got != p.Hash {
 		return fmt.Errorf("%s: checksum mismatch: index says %q, control segment is %s", p.FullName(), p.Hash, got)
 	}
 	if signature != nil && len(keys) > 0 {

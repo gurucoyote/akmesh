@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -46,13 +47,17 @@ func joinRoot(root, path string) string {
 type Installed struct {
 	Package
 	Files []InstalledFile
+	// Extra holds the package fields we have no use for (s:, q:, f: ...). apk
+	// wrote them, so they go back into the database as they were.
+	Extra []string
 }
 
-// InstalledFile is one F:/R:/Z:/a: block.
+// InstalledFile is one file (R:, a:, Z:) or, with an empty Base, one directory
+// (F:, M:) of a package.
 type InstalledFile struct {
 	Dir  string
 	Base string
-	Hash string // Q1... of the content, empty for directories and links
+	Hash string // Q1... of the content or the link target, empty for directories
 	Mode int64
 	UID  int64
 	GID  int64
@@ -129,26 +134,26 @@ func ReadInstalled(root string) ([]*Installed, error) {
 			cur.Replaces = splitWords(val)
 		case 'k':
 			cur.ProviderPrio = int(atoi64(val))
+		case 'i':
+			cur.InstallIf = splitWords(val)
 		case 'F':
-			cur.Files = append(cur.Files, InstalledFile{Dir: val})
+			cur.Files = append(cur.Files, InstalledFile{Dir: val, Mode: 0o755})
 		case 'R':
+			// One F: line is followed by all the files of that directory.
 			if n := len(cur.Files); n > 0 {
-				cur.Files[n-1].Base = val
+				cur.Files = append(cur.Files, InstalledFile{Dir: cur.Files[n-1].Dir, Base: val, Mode: 0o644})
 			}
-		case 'a':
+		case 'a', 'M':
 			if n := len(cur.Files); n > 0 {
-				parts := strings.Split(val, ":")
-				if len(parts) >= 3 {
-					cur.Files[n-1].UID = atoi64(parts[0])
-					cur.Files[n-1].GID = atoi64(parts[1])
-					cur.Files[n-1].Mode = atoi64(parts[2])
-				}
+				f := &cur.Files[n-1]
+				fmt.Sscanf(val, "%d:%d:%o", &f.UID, &f.GID, &f.Mode)
 			}
-		}
-		if line[0] == 'Z' && len(cur.Files) > 0 && cur.Files[len(cur.Files)-1].Hash == "" {
-			// The file hash line follows a: and is uppercase Z as well; the
-			// package-level hash is the first Z of a record, before any F.
-			cur.Files[len(cur.Files)-1].Hash = val
+		case 'Z':
+			if n := len(cur.Files); n > 0 {
+				cur.Files[n-1].Hash = val
+			}
+		default:
+			cur.Extra = append(cur.Extra, line)
 		}
 	}
 	flush()
@@ -233,17 +238,50 @@ func WriteInstalled(root string, pkgs []*Installed) error {
 		if p.ProviderPrio > 0 {
 			fmt.Fprintf(&b, "k:%d\n", p.ProviderPrio)
 		}
-		for _, f := range p.Files {
-			fmt.Fprintf(&b, "F:%s\n", f.Dir)
-			fmt.Fprintf(&b, "R:%s\n", f.Base)
-			if f.Hash != "" {
-				fmt.Fprintf(&b, "Z:%s\n", f.Hash)
-			}
-			fmt.Fprintf(&b, "a:%d:%d:%o\n", f.UID, f.GID, f.Mode)
+		if len(p.InstallIf) > 0 {
+			fmt.Fprintf(&b, "i:%s\n", strings.Join(p.InstallIf, " "))
 		}
+		for _, line := range p.Extra {
+			b.WriteString(line + "\n")
+		}
+		writeFiles(&b, p.Files)
 		b.WriteString("\n")
 	}
 	return writeFileAtomic(path, []byte(b.String()), 0o644)
+}
+
+// writeFiles writes the file list in apk's shape: every directory once, its
+// files behind it, and owner and mode only where they are not the default.
+func writeFiles(b *strings.Builder, files []InstalledFile) {
+	var dirs []string
+	byDir := map[string][]InstalledFile{}
+	for _, f := range files {
+		if _, seen := byDir[f.Dir]; !seen {
+			dirs = append(dirs, f.Dir)
+		}
+		byDir[f.Dir] = append(byDir[f.Dir], f)
+	}
+	for _, dir := range dirs {
+		fmt.Fprintf(b, "F:%s\n", dir)
+		for _, f := range byDir[dir] {
+			if f.Base == "" && (f.UID != 0 || f.GID != 0 || f.Mode != 0o755) {
+				fmt.Fprintf(b, "M:%d:%d:%o\n", f.UID, f.GID, f.Mode)
+				break
+			}
+		}
+		for _, f := range byDir[dir] {
+			if f.Base == "" {
+				continue
+			}
+			fmt.Fprintf(b, "R:%s\n", f.Base)
+			if f.UID != 0 || f.GID != 0 || f.Mode != 0o644 {
+				fmt.Fprintf(b, "a:%d:%d:%o\n", f.UID, f.GID, f.Mode)
+			}
+			if f.Hash != "" {
+				fmt.Fprintf(b, "Z:%s\n", f.Hash)
+			}
+		}
+	}
 }
 
 // ReadWorld reads /etc/apk/world: one constraint per line.
@@ -300,6 +338,10 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	name := tmp.Name()
 	defer os.Remove(name)
 	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -423,23 +465,32 @@ func (s *stream) files(root string) []InstalledFile {
 		if err != nil {
 			break
 		}
-		dir := ""
-		base := hdr.Name
-		if i := strings.LastIndex(strings.TrimSuffix(hdr.Name, "/"), "/"); i >= 0 {
-			dir = strings.TrimSuffix(hdr.Name, "/")[:i]
-			base = strings.TrimSuffix(hdr.Name, "/")[i+1:]
+		name := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
+		if name == "" {
+			continue
 		}
-		f := InstalledFile{Dir: dir, Base: base, Mode: int64(hdr.Mode), UID: int64(hdr.Uid), GID: int64(hdr.Gid)}
-		if hdr.Typeflag == tar.TypeReg {
+		f := InstalledFile{Dir: name, Mode: hdr.Mode & 0o7777, UID: int64(hdr.Uid), GID: int64(hdr.Gid)}
+		if hdr.Typeflag != tar.TypeDir {
+			dir, base := path.Split(name)
+			f.Dir, f.Base = strings.TrimSuffix(dir, "/"), base
+		}
+		switch hdr.Typeflag {
+		case tar.TypeReg:
 			sum := sha1.New()
 			if _, err := io.Copy(sum, tr); err == nil {
-				f.Hash = "Q1" + base64.StdEncoding.EncodeToString(sum.Sum(nil))
+				f.Hash = q1(sum.Sum(nil))
 			}
+		case tar.TypeSymlink:
+			sum := sha1.Sum([]byte(hdr.Linkname))
+			f.Hash = q1(sum[:])
 		}
 		out = append(out, f)
 	}
 	return out
 }
+
+// q1 is apk's spelling of a sha1 sum.
+func q1(sum []byte) string { return "Q1" + base64.StdEncoding.EncodeToString(sum) }
 
 func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 	gz := gzipReader(raw)
@@ -591,10 +642,10 @@ func writeMember(dir, target string, mode os.FileMode, r io.Reader) error {
 func RemoveFiles(root string, files []InstalledFile) (removed, kept int, err error) {
 	dirs := map[string]bool{}
 	for _, f := range files {
-		path := f.Path(root)
-		if f.Base == "" {
-			continue
+		if f.Dir == "" && f.Base == "" {
+			continue // the root itself
 		}
+		path := f.Path(root)
 		st, statErr := os.Lstat(path)
 		if statErr != nil {
 			continue
@@ -602,6 +653,9 @@ func RemoveFiles(root string, files []InstalledFile) (removed, kept int, err err
 		if st.IsDir() {
 			dirs[path] = true
 			continue
+		}
+		if f.Base == "" {
+			continue // a link now stands where the package had a directory
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return removed, kept, err

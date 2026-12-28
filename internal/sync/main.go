@@ -17,18 +17,22 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		}
 		return 0
 	}
+	code := 0
 	for _, name := range args {
-		f, err := os.OpenFile(name, os.O_RDWR, 0o644)
+		// Windows flushes only a handle that may write; a directory or a file
+		// that is read-only opens for reading alone.
+		f, err := os.OpenFile(name, os.O_RDWR, 0)
 		if err != nil {
-			fmt.Fprintf(stderr, "sync: %v\n", err)
-			return 1
+			f, err = os.Open(name)
 		}
-		err = f.Sync()
-		f.Close()
+		if err == nil {
+			err = f.Sync()
+			f.Close()
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "sync: %v\n", err)
-			return 1
+			code = 1
 		}
 	}
-	return 0
+	return code
 }

@@ -4,6 +4,7 @@
 package odump
 
 import (
+	"bufio"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 // format is one -t specification.
@@ -136,28 +139,40 @@ func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		}
 	}
 
-	var r io.Reader = stdin
-	var closers []io.Closer
-	for _, name := range files {
-		if name == "-" {
-			continue
+	for _, f := range formats {
+		if perLine <= 0 || perLine%f.size != 0 {
+			return badOpt(fmt.Errorf("invalid width %d: not a multiple of %d", perLine, f.size))
 		}
-		f, err := os.Open(name)
-		if err != nil {
-			fmt.Fprintf(stderr, "od: %v\n", err)
-			return 1
-		}
-		closers = append(closers, f)
-		r = f
-		break
 	}
-	defer func() {
-		for _, c := range closers {
-			c.Close()
+	// Several files are dumped as one stream.
+	code := 0
+	r := stdin
+	if len(files) > 0 {
+		var readers []io.Reader
+		for _, name := range files {
+			if name == "-" {
+				readers = append(readers, stdin)
+				continue
+			}
+			f, err := os.Open(name)
+			if err != nil {
+				fmt.Fprintf(stderr, "od: %v\n", err)
+				code = 1
+				continue
+			}
+			defer f.Close()
+			readers = append(readers, f)
 		}
-	}()
+		if len(readers) == 0 {
+			return code
+		}
+		r = io.MultiReader(readers...)
+	}
 	if skip > 0 {
-		if _, err := io.CopyN(io.Discard, r, skip); err != nil && err != io.EOF {
+		if _, err := io.CopyN(io.Discard, r, skip); err != nil {
+			if err == io.EOF {
+				err = fmt.Errorf("cannot skip past end of combined input")
+			}
 			fmt.Fprintf(stderr, "od: %v\n", err)
 			return 1
 		}
@@ -167,8 +182,9 @@ func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "od: %v\n", err)
 		return 1
 	}
-	dump(stdout, data, radix, formats, squash, skip, perLine)
-	return 0
+	out := bufio.NewWriter(stdout)
+	dump(out, data, radix, formats, squash, skip, perLine)
+	return textout.Finish(out, "od", stderr, code, 1)
 }
 
 // parseCount reads a decimal or 0x hexadecimal count.
@@ -482,17 +498,20 @@ func cField(b byte) string {
 	return pad(strconv.FormatUint(uint64(b), 8), 3)
 }
 
-// namedChar is one character for -t a: the ASCII names, else an escaped octet.
+var controlNames = [33]string{
+	"nul", "soh", "stx", "etx", "eot", "enq", "ack", "bel", "bs", "ht", "nl",
+	"vt", "ff", "cr", "so", "si", "dle", "dc1", "dc2", "dc3", "dc4", "nak",
+	"syn", "etb", "can", "em", "sub", "esc", "fs", "gs", "rs", "us", "sp",
+}
+
+// namedChar is one character for -t a: its ASCII name, without the high bit.
 func namedChar(b byte) string {
-	names := map[byte]string{
-		0: "nul", 7: "bel", 8: "bs", 9: "ht", 10: "nl", 11: "vt", 12: "ff",
-		13: "cr", 27: "esc", 32: "sp", 127: "del",
+	b &= 0x7f
+	switch {
+	case int(b) < len(controlNames):
+		return controlNames[b]
+	case b == 0x7f:
+		return "del"
 	}
-	if n, ok := names[b]; ok {
-		return n
-	}
-	if b >= 0x20 && b < 0x7f {
-		return string(rune(b))
-	}
-	return pad(strconv.FormatUint(uint64(b), 8), 3)
+	return string(rune(b))
 }

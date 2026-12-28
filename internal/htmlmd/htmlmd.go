@@ -26,7 +26,7 @@
 package htmlmd
 
 import (
-	"fmt"
+	"bytes"
 	"html"
 	"regexp"
 	"strings"
@@ -48,8 +48,12 @@ func ConvertGFM(fragment string) string {
 }
 
 func convert(fragment string, gfm bool) string {
-	p := &parser{src: fragment, lineStart: true, gfmTables: gfm}
+	p := &parser{src: fragment, lineStart: true, gfmTables: gfm, itemPos: -1}
 	p.run()
+	p.endCode()
+	if p.inPre {
+		p.endPre()
+	}
 	p.closeLinks()
 	return p.finish()
 }
@@ -58,20 +62,33 @@ func convert(fragment string, gfm bool) string {
 type parser struct {
 	src string
 	pos int
-	out strings.Builder
+	raw string // the tag being handled, as it stands in the source
+	out bytes.Buffer
 	// state that the handlers need
-	listDepth   int
 	listOrdered []bool
+	newList     bool   // a list outside any other has opened, its first item has not
+	itemPos     int    // length of out right after an item marker, -1 before the first
+	marks       []mark // emphasis that is open
 	inPre       bool
 	inCode      bool
+	codePos     int // length of out where the open pre or code began
 	inRow       bool
+	layout      []bool // per open table: it only arranges other tables
 	cells       int
+	cellPos     int // length of out where the current cell began
 	hrefs       []string
 	quoteDepth  int
 	lineStart   bool
 	cdata       string // "script" or "style" while inside one
 	gfmTables   bool   // write a GFM table with its separator row
 	rowIndex    int    // which row of the current table is being written
+}
+
+// mark is an emphasis element that was opened and not closed yet. The markers
+// are written when it closes: only then is it known what they go around.
+type mark struct {
+	marker string
+	pos    int
 }
 
 func (p *parser) run() {
@@ -98,6 +115,7 @@ func (p *parser) run() {
 				continue
 			}
 			p.pos = next
+			p.raw = p.src[start:next]
 			p.tag(name, closing, selfClosing, attrs)
 		default:
 			next := strings.IndexByte(p.src[p.pos:], '<')
@@ -114,11 +132,12 @@ func (p *parser) run() {
 // of it; written out as text it would put JavaScript and URLs on the page.
 // pos stops at the closing tag, which the normal loop then handles.
 func (p *parser) skipCDATA() {
-	lower := strings.ToLower(p.src[p.pos:])
-	if i := strings.Index(lower, "</"+p.cdata); i >= 0 {
-		p.pos += i
-	} else {
-		p.pos = len(p.src)
+	end := "</" + p.cdata
+	for p.pos < len(p.src) {
+		if rest := p.src[p.pos:]; len(rest) >= len(end) && strings.EqualFold(rest[:len(end)], end) {
+			break
+		}
+		p.pos++
 	}
 	p.cdata = ""
 }
@@ -140,17 +159,20 @@ func (p *parser) text(s string) {
 		p.lineStart = strings.HasSuffix(s, "\n")
 		return
 	}
-	if p.quoteDepth > 0 && p.lineStart {
-		p.out.WriteString(p.prefix())
+	if p.inRow {
+		// A row ends at the line end, a cell does not: in HTML that is a space.
+		s = strings.ReplaceAll(s, "\n", " ")
 	}
-	// Indentation in the source is layout, not text: four spaces or a tab at a
-	// line start would make a code block out of the line (CommonMark 4.4).
-	if p.lineStart {
-		s = strings.TrimLeft(s, " 	")
+	// Whitespace at a line start is layout, not text: four spaces or a tab
+	// would make a code block out of the line (CommonMark 4.4), and an empty
+	// line would leave a bare quote marker behind.
+	if p.lineStart || p.out.Len() == p.itemPos || p.inRow && p.cellStart() {
+		s = strings.TrimLeft(s, " \t\n")
 	}
 	if s == "" {
 		return
 	}
+	p.startLine()
 	if i := strings.Index(s, "\n"); i >= 0 {
 		s = trimLineIndents(s)
 	}
@@ -199,6 +221,13 @@ func CodeSpan(text string) string {
 	return ticks + text + ticks
 }
 
+// "a < b" and "a & b" are text to every Markdown reader; "<b>" and "&lt;" are
+// not, and the words between them would be gone.
+var (
+	tagStart    = regexp.MustCompile(`^<[A-Za-z/!?]`)
+	entityStart = regexp.MustCompile(`^&#?[A-Za-z0-9]+;`)
+)
+
 // escapeText is Turndown's escaping: the characters that would start markup are
 // escaped, and nothing else, so that "x := 1" stays readable.
 func escapeText(s string) string { return escapeTextOpt(s, true) }
@@ -219,7 +248,9 @@ func escapeTextOpt(s string, startOfLine bool) string {
 			lineStart = true
 			digitsOnLine = true
 			continue
-		case strings.IndexByte("\\`*_[]|", c) >= 0:
+		case strings.IndexByte("\\`*_[]|", c) >= 0,
+			c == '<' && tagStart.MatchString(s[i:min(i+2, len(s))]),
+			c == '&' && entityStart.MatchString(s[i:min(i+40, len(s))]):
 			b.WriteByte('\\')
 			b.WriteByte(c)
 		case c == '#' && lineStart:
@@ -271,12 +302,15 @@ func digitsBefore(s string) bool {
 
 // block ends the current paragraph and starts a new one.
 func (p *parser) block() {
-	s := p.out.String()
-	if s == "" || strings.HasSuffix(s, "\n\n") {
+	if p.out.Len() == p.itemPos {
+		return // the first paragraph of an item stands next to its marker
+	}
+	b := p.out.Bytes()
+	if len(b) == 0 || bytes.HasSuffix(b, []byte("\n\n")) {
 		p.lineStart = true
 		return
 	}
-	if !strings.HasSuffix(s, "\n") {
+	if !bytes.HasSuffix(b, []byte("\n")) {
 		p.out.WriteString("\n")
 	}
 	p.out.WriteString("\n")
@@ -286,44 +320,154 @@ func (p *parser) block() {
 // itemBreak starts a new list item or table row: one newline, not a paragraph
 // break, or every entry would get a blank line between them.
 func (p *parser) itemBreak() {
-	s := p.out.String()
-	if s == "" {
+	if p.out.Len() == 0 {
 		return
 	}
 	// Whitespace between two rows or items is one newline, however much of it
 	// the source had: a blank line in the middle of a table ends the table.
-	s = strings.TrimRight(s, "\n")
-	p.out.Reset()
-	p.out.WriteString(s)
+	p.out.Truncate(len(bytes.TrimRight(p.out.Bytes(), "\n")))
 	p.out.WriteString("\n")
 	p.lineStart = true
 }
 
-// prefix is what goes in front of every line at this point: quote markers and
-// list indentation.
-func (p *parser) prefix() string {
+// prefix is what goes in front of a line inside the first n open lists: quote
+// markers and the indentation that reaches under the text of an item.
+func (p *parser) prefix(n int) string {
 	var b strings.Builder
 	for i := 0; i < p.quoteDepth; i++ {
 		b.WriteString("> ")
 	}
-	if p.listDepth > 0 {
-		b.WriteString(strings.Repeat("  ", p.listDepth-1))
+	for _, ordered := range p.listOrdered[:n] {
+		if ordered {
+			b.WriteString("   ") // under "1. "
+		} else {
+			b.WriteString("  ") // under "- "
+		}
 	}
 	return b.String()
 }
 
+// startLine writes the prefix when the next thing written starts a line.
+func (p *parser) startLine() {
+	if !p.lineStart || p.out.Len() == p.itemPos {
+		return
+	}
+	p.out.WriteString(p.prefix(len(p.listOrdered)))
+}
+
+// inline starts an inline element, whose own marker comes before any text.
+func (p *parser) inline() {
+	p.startLine()
+	p.lineStart = false
+}
+
+// closeMark writes the markers of the innermost open element with that marker.
+func (p *parser) closeMark(marker string) {
+	for i := len(p.marks) - 1; i >= 0; i-- {
+		m := p.marks[i]
+		if m.marker != marker {
+			continue
+		}
+		text := string(p.out.Bytes()[m.pos:])
+		p.out.Truncate(m.pos)
+		p.out.WriteString(Mark(text, marker))
+		p.marks = p.marks[:i]
+		return
+	}
+}
+
+// endCode closes an inline code element.
+func (p *parser) endCode() {
+	if !p.inCode {
+		return
+	}
+	p.inCode = false
+	text := string(p.out.Bytes()[p.codePos:])
+	p.out.Truncate(p.codePos)
+	p.out.WriteString(CodeSpan(strings.ReplaceAll(text, "\n", " ")))
+}
+
+// endPre writes the fences around a pre element, longer than any inside it.
+func (p *parser) endPre() {
+	p.inPre = false
+	text := strings.TrimSuffix(string(p.out.Bytes()[p.codePos:]), "\n")
+	p.out.Truncate(p.codePos)
+	fence := "```"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+	first, indent := p.prefix(len(p.listOrdered)), p.prefix(len(p.listOrdered))
+	if p.out.Len() == p.itemPos {
+		first = ""
+	}
+	p.out.WriteString(first + fence + "\n")
+	if text != "" {
+		p.out.WriteString(indent + strings.ReplaceAll(text, "\n", "\n"+indent) + "\n")
+	}
+	p.out.WriteString(indent + fence + "\n\n")
+	p.lineStart = true
+}
+
+// cellEnds says whether nothing but a cell end follows: a paragraph that fills
+// its cell is not a paragraph of its own.
+func (p *parser) cellEnds() bool {
+	rest := strings.TrimLeft(p.src[p.pos:min(p.pos+200, len(p.src))], " \t\r\n")
+	return len(rest) > 4 && (strings.EqualFold(rest[:4], "</td") || strings.EqualFold(rest[:4], "</th"))
+}
+
+// arrangesTables says whether a table opens inside the table that starts here.
+// Such a table lays out a page or a mail; it has no rows a reader could use.
+func (p *parser) arrangesTables() bool {
+	m := tableTag.FindStringIndex(p.src[p.pos:])
+	return m != nil && p.src[p.pos+m[0]+1] != '/'
+}
+
+var tableTag = regexp.MustCompile(`(?i)</?table\b`)
+
 // tag handles one start or end tag.
 func (p *parser) tag(name string, closing, selfClosing bool, attrs map[string]string) {
-	if p.inPre && name != "pre" && name != "code" {
-		// Inside pre the text is taken verbatim; tags keep their raw form so
-		// that nothing in a code block is lost.
-		if !closing && !selfClosing {
-			p.rawTag(name, attrs, false)
+	if p.inPre && name != "pre" {
+		switch name {
+		case "code":
+			// The fence already says that this is code.
+		case "br":
+			p.out.WriteString("\n")
+		default:
+			// Inside pre the text is taken verbatim; tags keep their raw form
+			// so that nothing in a code block is lost.
+			p.out.WriteString(p.raw)
+		}
+		return
+	}
+	if p.inCode && name != "code" {
+		if !isBlock(name) {
+			return // no markup works inside a code span
+		}
+		p.endCode()
+	}
+	if isBlock(name) {
+		p.marks = nil // emphasis does not reach over a block
+	}
+	layout := len(p.layout) > 0 && p.layout[len(p.layout)-1]
+	switch name {
+	case "tr", "td", "th", "thead", "tbody", "tfoot":
+		if layout {
+			name = "div"
+		}
+	case "table":
+	default:
+		if !p.inRow || !isBlock(name) && name != "br" {
+			break
+		}
+		if p.gfmTables {
+			// A GFM row is one line, whatever stands in its cells.
+			p.text(" ")
 			return
 		}
-		if closing {
-			p.out.WriteString("</" + name + ">")
-			return
+		if name == "p" || name == "div" {
+			if closing && p.cellEnds() || !closing && p.cellStart() {
+				return
+			}
 		}
 	}
 
@@ -340,7 +484,9 @@ func (p *parser) tag(name string, closing, selfClosing bool, attrs map[string]st
 		p.lineStart = true
 	case "hr":
 		p.block()
-		p.out.WriteString(p.prefix() + "---\n\n")
+		p.startLine()
+		p.out.WriteString("---\n\n")
+		p.lineStart = true
 	case "a":
 		if closing {
 			if href := p.popHref(); href != "" {
@@ -357,6 +503,7 @@ func (p *parser) tag(name string, closing, selfClosing bool, attrs map[string]st
 		}
 		p.hrefs = append(p.hrefs, href)
 		if href != "" {
+			p.inline()
 			p.out.WriteString("[")
 		}
 	case "img":
@@ -365,31 +512,43 @@ func (p *parser) tag(name string, closing, selfClosing bool, attrs map[string]st
 		if src == "" {
 			return
 		}
-		p.out.WriteString("![" + escapeText(alt) + "](" + linkTarget(src) + ")")
-	case "strong", "b":
-		p.out.WriteString("**")
-	case "em", "i":
-		p.out.WriteString("*")
-	case "del", "s", "strike":
-		p.out.WriteString("~~")
-	case "code":
-		if p.inPre {
-			p.out.WriteString("`")
-			return
+		p.inline()
+		p.out.WriteString("![" + EscapeMidLine(strings.Join(strings.Fields(alt), " ")) + "](" + linkTarget(src) + ")")
+	case "strong", "b", "em", "i", "del", "s", "strike":
+		marker := map[string]string{"strong": "**", "b": "**", "em": "*", "i": "*"}[name]
+		if marker == "" {
+			marker = "~~"
 		}
-		p.inCode = !closing
-		p.out.WriteString("`")
+		if closing {
+			p.closeMark(marker)
+		} else if !selfClosing {
+			p.inline()
+			p.marks = append(p.marks, mark{marker, p.out.Len()})
+		}
+	case "code":
+		if closing {
+			p.endCode()
+		} else if !selfClosing && !p.inCode {
+			p.inline()
+			p.inCode, p.codePos = true, p.out.Len()
+		}
 	case "li":
 		if closing {
 			return
 		}
-		p.itemBreak()
+		if p.newList {
+			p.block()
+		} else {
+			p.itemBreak()
+		}
+		p.newList = false
 		marker := "- "
 		if n := len(p.listOrdered); n > 0 && p.listOrdered[n-1] {
 			marker = "1. "
 		}
-		p.out.WriteString(p.prefix() + marker)
+		p.out.WriteString(p.prefix(max(len(p.listOrdered)-1, 0)) + marker)
 		p.lineStart = false
+		p.itemPos = p.out.Len()
 	case "script", "style":
 		// A browser shows nothing of either, so neither the element nor its
 		// content belongs in the Markdown.
@@ -415,35 +574,54 @@ func (p *parser) openBlock(name string, attrs map[string]string) {
 	case "h1", "h2", "h3", "h4", "h5", "h6":
 		p.block()
 		level := int(name[1] - '0')
-		p.out.WriteString(p.prefix() + strings.Repeat("#", level) + " ")
+		p.startLine()
+		p.out.WriteString(strings.Repeat("#", level) + " ")
 		p.lineStart = false
 	case "ul", "ol":
+		if p.out.Len() == p.itemPos {
+			p.itemPos = -1 // an item that is a list: the marker line stays empty
+		}
 		p.block()
-		p.listDepth++
 		p.listOrdered = append(p.listOrdered, name == "ol")
+		p.newList = len(p.listOrdered) == 1
 	case "blockquote":
 		p.block()
 		p.quoteDepth++
 	case "pre":
 		p.block()
-		p.inPre = true
-		p.out.WriteString("```\n")
+		p.inPre, p.codePos = true, p.out.Len()
 	case "table":
 		p.block()
 		p.rowIndex = 0
+		p.layout = append(p.layout, p.arrangesTables())
+		p.inRow = false
 	case "thead", "tbody", "tfoot":
 		// A table section groups rows; it is not a block of its own. Breaking
 		// the block here puts a blank line between the head row and the rows
 		// below, and Markdown sees no table any more.
 	case "tr":
-		p.itemBreak()
+		if p.rowIndex == 0 {
+			p.block()
+		} else {
+			p.itemBreak()
+		}
 		p.inRow = true
 		p.cells = 0
 	case "td", "th":
+		p.trimSpaces()
 		if p.cells > 0 {
 			p.out.WriteString(" | ")
+		} else {
+			p.startLine()
+			if p.gfmTables {
+				// The outer pipes keep an empty first cell and a table of one
+				// column.
+				p.out.WriteString("| ")
+			}
 		}
 		p.cells++
+		p.cellPos = p.out.Len()
+		p.lineStart = false
 	default:
 		p.block()
 	}
@@ -454,9 +632,6 @@ func (p *parser) closeBlock(name string) {
 	p.closeLinks()
 	switch name {
 	case "ul", "ol":
-		if p.listDepth > 0 {
-			p.listDepth--
-		}
 		if n := len(p.listOrdered); n > 0 {
 			p.listOrdered = p.listOrdered[:n-1]
 		}
@@ -467,11 +642,15 @@ func (p *parser) closeBlock(name string) {
 		}
 		p.block()
 	case "pre":
-		p.inPre = false
-		if !strings.HasSuffix(p.out.String(), "\n") {
-			p.out.WriteString("\n")
+		if p.inPre {
+			p.endPre()
 		}
-		p.out.WriteString("```\n\n")
+	case "table":
+		if n := len(p.layout); n > 0 {
+			p.layout = p.layout[:n-1]
+		}
+		p.inRow = false
+		p.block()
 	case "thead", "tbody", "tfoot":
 		// A table section is a grouping, not a paragraph: breaking the block
 		// here would put a blank line between the head row and the separator
@@ -479,15 +658,15 @@ func (p *parser) closeBlock(name string) {
 	case "td", "th":
 		// Closing a cell changes nothing: the separator went in at its start.
 	case "tr":
+		p.trimSpaces()
+		if p.gfmTables && p.cells > 0 {
+			p.out.WriteString(" |")
+		}
 		p.out.WriteString("\n")
 		// The first row of a GFM table is its head; the separator below it is
 		// what makes a Markdown reader see a table at all.
 		if p.gfmTables && p.rowIndex == 0 && p.cells > 0 {
-			parts := make([]string, p.cells)
-			for i := range parts {
-				parts[i] = "---"
-			}
-			p.out.WriteString(strings.Join(parts, " | ") + "\n")
+			p.out.WriteString(p.prefix(len(p.listOrdered)) + "|" + strings.Repeat(" --- |", p.cells) + "\n")
 		}
 		p.rowIndex++
 		p.inRow = false
@@ -498,19 +677,22 @@ func (p *parser) closeBlock(name string) {
 	}
 }
 
-// rawTag writes a tag back out inside pre, so that code samples survive.
-func (p *parser) rawTag(name string, attrs map[string]string, closing bool) {
-	var b strings.Builder
-	b.WriteString("<" + name)
-	for k, v := range attrs {
-		if v == "" {
-			b.WriteString(" " + k)
-			continue
-		}
-		b.WriteString(fmt.Sprintf(" %s=%q", k, v))
+// cellStart says whether the current cell is still empty.
+func (p *parser) cellStart() bool { return p.out.Len() == p.cellPos }
+
+// trimSpaces takes back the layout between two cells.
+func (p *parser) trimSpaces() {
+	p.out.Truncate(max(len(bytes.TrimRight(p.out.Bytes(), " ")), p.cellPos))
+}
+
+// isBlock says whether an element stands on lines of its own.
+func isBlock(name string) bool {
+	switch name {
+	case "p", "div", "section", "article", "header", "footer", "main", "h1", "h2", "h3", "h4", "h5", "h6",
+		"table", "thead", "tbody", "tfoot", "tr", "td", "th", "ul", "ol", "li", "blockquote", "pre", "hr":
+		return true
 	}
-	b.WriteString(">")
-	p.out.WriteString(b.String())
+	return isBlockUnknown(name)
 }
 
 // hrefs is the stack of link targets being written.
@@ -626,6 +808,9 @@ func parseTag(s string, i int) (name string, closing, selfClosing bool, attrs ma
 		}
 		if j >= len(s) {
 			return "", false, false, nil, -1 // unterminated tag
+		}
+		if s[j] == '<' {
+			return "", false, false, nil, -1 // the next tag starts, this one never ended
 		}
 		if s[j] == '>' {
 			return name, closing, selfClosing, attrs, j + 1

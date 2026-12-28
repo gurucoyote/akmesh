@@ -7,7 +7,7 @@ import (
 
 func TestConvertGFMWritesASeparator(t *testing.T) {
 	got := ConvertGFM("<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>")
-	want := "A | B\n--- | ---\n1 | 2\n"
+	want := "| A | B |\n| --- | --- |\n| 1 | 2 |\n"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -22,7 +22,7 @@ func TestConvertGFMWritesASeparator(t *testing.T) {
 func TestGFMTableSurvivesTableSections(t *testing.T) {
 	html := "<table>\n<thead>\n<tr><th>A</th><th>B</th></tr>\n</thead>\n<tbody>\n<tr><td>1</td><td>2</td></tr>\n<tr><td>3</td><td>4</td></tr>\n</tbody>\n</table>"
 	got := ConvertGFM(html)
-	want := "A | B\n--- | ---\n1 | 2\n3 | 4\n"
+	want := "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}

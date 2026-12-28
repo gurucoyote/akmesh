@@ -955,7 +955,7 @@ while [ $rent -lt 20 ] && curl -s -m 1 -o /dev/null "http://127.0.0.1:$HTTPD_POR
   HTTPD_PORT=$((HTTPD_PORT + 7))
   rent=$((rent + 1))
 done
-run httpd -f -p 127.0.0.1:$HTTPD_PORT -h "$HD_DIR" >/dev/null 2>&1 &
+"$BIN" httpd -f -p 127.0.0.1:$HTTPD_PORT -h "$HD_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
 # The .exe starts slower through the WSL interop than the Linux binary: wait
 # for the port instead of guessing a second (acmesh-m5j).
@@ -1774,7 +1774,9 @@ if [ -z "$WINDOWS" ]; then
   check logger-no-socket "1" "$(run logger -S "$SVD/kein-sock" hallo >/dev/null 2>&1; echo $?)"
 
   # The whole chain in one go: the daemon listens, logger sends, logread reads.
-  run syslogd -S "$SVD/sock" -O "$SVD/messages" >/dev/null 2>&1 &
+  # Not through run: $! would be the subshell of the function, and kill would
+  # leave the daemon behind.
+  "$BIN" syslogd -S "$SVD/sock" -O "$SVD/messages" >/dev/null 2>&1 &
   SV_PID=$!
   sv_wait=0
   while [ ! -S "$SVD/sock" ] && [ $sv_wait -lt 40 ]; do sleep 0.1; sv_wait=$((sv_wait+1)); done

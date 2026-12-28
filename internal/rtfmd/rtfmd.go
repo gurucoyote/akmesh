@@ -35,7 +35,14 @@ type writer struct {
 
 	inList   bool
 	listKind ListKind
-	listNo   int
+	levels   []listLevel // the open levels, outermost first
+}
+
+// listLevel is one level of the list being written.
+type listLevel struct {
+	level int
+	no    int
+	width int // of the marker: what is inside the item is indented by it
 }
 
 func (w *writer) block(b Block) {
@@ -47,23 +54,30 @@ func (w *writer) block(b Block) {
 		w.atStart = true
 	case ListItem:
 		w.startList(b.List)
-		indent := ""
-		if b.Level > 1 {
-			indent = strings.Repeat("  ", b.Level-1)
+		for len(w.levels) > 0 && w.levels[len(w.levels)-1].level > b.Level {
+			w.levels = w.levels[:len(w.levels)-1]
 		}
-		body := w.runs(b.Runs)
+		if n := len(w.levels); n == 0 || w.levels[n-1].level < b.Level {
+			w.levels = append(w.levels, listLevel{level: b.Level})
+		}
+		cur := &w.levels[len(w.levels)-1]
+		marker := "- "
 		if b.List == Numbered {
-			w.listNo++
-			body = indent + strconv.Itoa(w.listNo) + ". " + body
-		} else {
-			body = indent + "- " + body
+			cur.no++
+			marker = strconv.Itoa(cur.no) + ". "
 		}
+		cur.width = len(marker)
+		indent := 0
+		for _, l := range w.levels[:len(w.levels)-1] {
+			indent += l.width
+		}
+		body := strings.Repeat(" ", indent) + marker + w.runs(b.Runs)
 		w.out.WriteString(body + "\n")
 		w.atStart = false
 	case Heading:
 		w.endList()
 		w.blank()
-		w.out.WriteString(strings.Repeat("#", b.Level) + " " + w.runs(b.Runs) + "\n")
+		w.out.WriteString(strings.Repeat("#", b.Level) + " " + cellText(w.runs(b.Runs)) + "\n")
 		w.atStart = false
 	default:
 		w.endList()
@@ -77,22 +91,30 @@ func (w *writer) block(b Block) {
 func (w *writer) runs(runs []Run) string {
 	runs = trimRuns(runs)
 	var b strings.Builder
-	for _, r := range runs {
+	for i := 0; i < len(runs); i++ {
+		r := runs[i]
+		// The underline and the size have no marker, so a change of them must not
+		// end one: "**a****b**" shows its asterisks.
+		for i+1 < len(runs) && runs[i+1].Bold == r.Bold && runs[i+1].Italic == r.Italic && runs[i+1].Link == r.Link {
+			i++
+			r.Text += runs[i].Text
+		}
 		text := w.inline(r.Text, b.Len() == 0 && w.atStart)
 		switch {
 		case r.Bold && r.Italic:
-			text = "***" + text + "***"
+			text = htmlmd.Mark(text, "***")
 		case r.Bold:
-			text = "**" + text + "**"
+			text = htmlmd.Mark(text, "**")
 		case r.Italic:
-			text = "*" + text + "*"
+			text = htmlmd.Mark(text, "*")
 		}
 		if r.Link != "" {
 			text = "[" + text + "](" + linkTarget(r.Link) + ")"
 		}
 		b.WriteString(text)
 	}
-	return b.String()
+	// Four spaces or a tab in front would make the paragraph a code block.
+	return strings.TrimLeft(b.String(), " \t")
 }
 
 // inline protects the text of a run. A newline inside a run is a break inside
@@ -143,10 +165,11 @@ func (w *writer) table(b Block) {
 	}
 }
 
-// cellText keeps a table cell on one line: a pipe would end the cell, a newline
-// would end the row.
+// cellText keeps a table cell or a heading on one line. A pipe in the text is
+// escaped already, one in a link address is not.
 func cellText(s string) string {
-	s = strings.ReplaceAll(s, "|", `\|`)
+	s = strings.ReplaceAll(strings.ReplaceAll(s, `\|`, "|"), "|", `\|`)
+	s = strings.ReplaceAll(s, "  \n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	return strings.TrimSpace(s)
 }
@@ -170,14 +193,14 @@ func (w *writer) startList(kind ListKind) {
 	}
 	w.endList()
 	w.blank()
-	w.inList, w.listKind, w.listNo = true, kind, 0
+	w.inList, w.listKind = true, kind
 }
 
 // endList forgets the list state, so the next paragraph starts fresh.
 func (w *writer) endList() {
 	w.inList = false
 	w.listKind = NoList
-	w.listNo = 0
+	w.levels = nil
 }
 
 // escape protects text that is about to be written as Markdown. The rules for

@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // token is one piece of the markup.
@@ -148,7 +150,10 @@ func (t *tokenizer) control() (token, bool) {
 	case '~':
 		t.pos++
 		return token{kind: tokChar, text: " "}, true
-	case '_', '-':
+	case '_':
+		t.pos++
+		return token{kind: tokChar, text: "-"}, true // a hyphen that keeps the line together
+	case '-':
 		t.pos++
 		return token{}, true
 	}
@@ -175,6 +180,10 @@ func (t *tokenizer) control() (token, bool) {
 	}
 	if t.pos < len(t.s) && t.s[t.pos] == ' ' {
 		t.pos++ // one space belongs to the control word
+	}
+	if tok.name == "bin" && tok.param > 0 {
+		// Raw bytes follow; a brace among them is not markup.
+		t.pos += min(tok.param, len(t.s)-t.pos)
 	}
 	return tok, true
 }
@@ -229,7 +238,7 @@ func Parse(data []byte) ([]Block, error) {
 	}
 	p := &parser{
 		styles: stylesheet(text),
-		ucSkip: 1,
+		frames: []frame{{ucSkip: 1}},
 	}
 	p.walk(text)
 	p.endParagraph()
@@ -263,6 +272,8 @@ type frame struct {
 	list                    ListKind
 	link                    string
 	skip                    bool // this group is a destination not shown
+	marker                  bool // this group holds the number or bullet of a list item
+	ucSkip                  int  // how many fallback characters follow a \uN
 	field                   int  // 0 outside a field, 1 collecting fldinst, 2 showing fldrslt
 	starNext                bool // the next control word names a \* destination
 }
@@ -277,7 +288,7 @@ type parser struct {
 	run        []Run
 	buf        strings.Builder
 	pendingSki int
-	ucSkip     int
+	highSurr   rune // the first half of a character written as two \u
 
 	// pendingList and pendingLevel carry a list marker to the paragraph it
 	// belongs to. Word writes the marker in a group of its own before the
@@ -285,6 +296,7 @@ type parser struct {
 	// away when that group closes; it lives on the parser for that reason.
 	pendingList  ListKind
 	pendingLevel int
+	marker       strings.Builder
 
 	// table under construction
 	rows     [][][]Run
@@ -323,9 +335,18 @@ func (p *parser) walk(text string) {
 				p.frames = p.frames[:len(p.frames)-1]
 				depth--
 			}
+			p.pendingSki = 0
 		case tokChar:
 			p.write(tok.text)
 		case tokText:
+			if !utf8.ValidString(tok.text) {
+				// Bytes of the code page that a writer did not escape.
+				var b strings.Builder
+				for i := 0; i < len(tok.text); i++ {
+					b.WriteRune(cp1252(tok.text[i]))
+				}
+				tok.text = b.String()
+			}
 			p.write(tok.text)
 		case tokControl:
 			p.control(tok)
@@ -337,6 +358,10 @@ func (p *parser) walk(text string) {
 // formatting is the same: neighbouring pieces of one bold word must not become
 // two <strong>.
 func (p *parser) write(s string) {
+	if s != "" && p.cur().marker {
+		p.marker.WriteString(s)
+		return
+	}
 	if s == "" || p.skip() {
 		return
 	}
@@ -357,13 +382,7 @@ func (p *parser) write(s string) {
 		return
 	}
 	f := p.cur()
-	text := p.buf.String() + s
-	p.buf.Reset()
-	if text == "" {
-		return
-	}
 	r := Run{
-		Text:      text,
 		Bold:      f.bold,
 		Italic:    f.italic,
 		Underline: f.underline,
@@ -371,13 +390,27 @@ func (p *parser) write(s string) {
 		Link:      f.link,
 	}
 	if n := len(p.current()); n > 0 {
-		last := &p.current()[n-1]
-		if sameFormat(*last, r) {
-			last.Text += r.Text
+		if last := p.current()[n-1]; sameFormat(last, r) {
+			if p.buf.Len() == 0 {
+				p.buf.WriteString(last.Text)
+			}
+			p.buf.WriteString(s)
 			return
 		}
 	}
+	p.flush()
+	r.Text = s
 	p.currentAppend(r)
+}
+
+// flush puts the collected text into the run it belongs to, the last one. It
+// has to happen before that run stops being the last.
+func (p *parser) flush() {
+	if p.buf.Len() == 0 {
+		return
+	}
+	p.current()[len(p.current())-1].Text = p.buf.String()
+	p.buf.Reset()
 }
 
 // current is where a run goes: the cell while a table is open, else the
@@ -411,6 +444,12 @@ var knownDestination = map[string]bool{
 	"fldinst": true, "fldtype": true, "shppict": true, "nonshppict": true,
 }
 
+// namedChar are the characters that have a word of their own.
+var namedChar = map[string]string{
+	"lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”",
+	"endash": "–", "emdash": "—", "enspace": "\u2002", "emspace": "\u2003", "qmspace": "\u2005",
+}
+
 func (p *parser) control(t token) {
 	if p.cur().starNext {
 		p.cur().starNext = false
@@ -418,6 +457,19 @@ func (p *parser) control(t token) {
 			p.cur().skip = true
 			return
 		}
+	}
+	if p.skip() {
+		// Nothing in here is shown, and nothing may act on the paragraph around
+		// it. A list marker is the exception: it says what the paragraph is.
+		switch t.name {
+		case "*", "pnlvlblt", "pnlvlbody", "bullet":
+		default:
+			return
+		}
+	}
+	if s, ok := namedChar[t.name]; ok {
+		p.write(s)
+		return
 	}
 	switch t.name {
 	case "*":
@@ -430,16 +482,20 @@ func (p *parser) control(t token) {
 			}
 		case "uc":
 			if t.hasP {
-				p.ucSkip = t.param
+				p.cur().ucSkip = max(t.param, 0)
 			}
 		}
 	case "fonttbl", "colortbl", "info", "pict", "object", "header", "footer",
-		"headerl", "headerr", "footerl", "footerr", "footnote", "annotation",
+		"headerl", "headerr", "footerl", "footerr", "headerf", "footerf", "footnote", "annotation",
 		"stylesheet", "listtable", "listoverridetable", "rsidtbl", "generator",
 		"xmlnstbl", "themedata", "colorschememapping", "latentstyles", "datastore",
 		"shppict", "nonshppict", "fldtype", "pntext", "pntxta", "pntxtb",
-		"listtext", "bkmkstart", "bkmkend", "xe", "tc":
+		"listtext", "bkmkstart", "bkmkend", "xe", "tc", "ftnsep", "ftnsepc", "aftnsep", "aftnsepc":
 		p.cur().skip = true
+		if t.name == "listtext" || t.name == "pntext" {
+			p.cur().marker = true
+			p.marker.Reset()
+		}
 	case "b":
 		p.cur().bold = !t.hasP || t.param != 0
 	case "i":
@@ -494,7 +550,7 @@ func (p *parser) control(t token) {
 	case "line":
 		// A line break inside the paragraph: the text goes on, on a new line.
 		p.write("\n")
-	case "par":
+	case "par", "sect", "page":
 		p.endParagraph()
 	case "tab":
 		p.write("\t")
@@ -504,8 +560,20 @@ func (p *parser) control(t token) {
 			if r < 0 {
 				r += 65536
 			}
-			p.write(string(rune(r)))
-			p.pendingSki = p.ucSkip
+			p.pendingSki = 0
+			c := rune(r)
+			high := p.highSurr
+			p.highSurr = 0
+			if utf16.IsSurrogate(c) {
+				if c < 0xDC00 {
+					p.highSurr = c // its second half is the next \u
+				} else {
+					p.write(string(utf16.DecodeRune(high, c)))
+				}
+			} else {
+				p.write(string(c))
+			}
+			p.pendingSki = p.cur().ucSkip
 		}
 	case "trowd":
 		p.startRow()
@@ -544,6 +612,9 @@ func hyperlinkTarget(inst string) string {
 		return ""
 	}
 	rest := strings.TrimSpace(s[i+len(kw):])
+	if strings.HasPrefix(rest, `\`) {
+		return "" // a switch: \l names a place in the document itself
+	}
 	if !strings.HasPrefix(rest, `"`) {
 		// HYPERLINK without a quoted address: take the first word.
 		if fields := strings.Fields(rest); len(fields) > 0 {
@@ -560,6 +631,7 @@ func hyperlinkTarget(inst string) string {
 
 // endParagraph closes the runs collected so far into a block.
 func (p *parser) endParagraph() {
+	p.flush()
 	// A table without an open row or cell is finished, and its block belongs
 	// before this paragraph: otherwise the whole table would be appended at the
 	// end of the document.
@@ -571,6 +643,11 @@ func (p *parser) endParagraph() {
 		// ends with \cell, so it must not be dropped as an empty paragraph.
 		p.cell = append(p.cell, p.run...)
 		p.run = nil
+		p.marker.Reset()
+		if len(p.cell) > 0 {
+			p.write("\n")
+			p.flush()
+		}
 		return
 	}
 	f := p.cur()
@@ -579,6 +656,12 @@ func (p *parser) endParagraph() {
 	if listKind == NoList {
 		listKind = p.pendingList
 	}
+	if listKind == NoList && level == 0 {
+		// Word since 2007 describes its lists in tables of their own; the marker
+		// it writes for old readers says the same.
+		listKind = markerKind(p.marker.String())
+	}
+	p.marker.Reset()
 	if listLevel == 0 {
 		listLevel = p.pendingLevel
 	}
@@ -610,6 +693,21 @@ func (p *parser) endParagraph() {
 	p.blocks = append(p.blocks, b)
 }
 
+// markerKind tells a number ("1.", "a)", "iv.") from a bullet. Word takes the
+// letter "o" for the bullet of the second level.
+func markerKind(marker string) ListKind {
+	marker = strings.TrimSpace(marker)
+	switch {
+	case marker == "":
+		return NoList
+	case marker != "o" && strings.ContainsFunc(marker, func(r rune) bool {
+		return r < 0x80 && (isAlpha(byte(r)) || r >= '0' && r <= '9')
+	}):
+		return Numbered
+	}
+	return Bullet
+}
+
 func trimRuns(runs []Run) []Run {
 	for len(runs) > 0 {
 		last := &runs[len(runs)-1]
@@ -626,6 +724,7 @@ func trimRuns(runs []Run) []Run {
 }
 
 func (p *parser) startRow() {
+	p.flush()
 	if p.row == nil {
 		p.row = [][]Run{}
 		p.widths = nil
@@ -635,6 +734,11 @@ func (p *parser) startRow() {
 }
 
 func (p *parser) endCell() {
+	p.flush()
+	if !p.cellOpen {
+		// A row without its own \trowd has the shape of the one before it.
+		p.cell, p.run = p.run, nil
+	}
 	p.row = append(p.row, trimRuns(p.cell))
 	// \cell closes the cell, and the next text belongs to the next cell of the
 	// same row - RTF has no opening control word for a cell.
@@ -643,6 +747,7 @@ func (p *parser) endCell() {
 }
 
 func (p *parser) endRow() {
+	p.flush()
 	// A row whose last cell was not closed by \cell ends here.
 	if p.cellOpen && len(p.cell) > 0 {
 		p.endCell()

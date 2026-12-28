@@ -64,13 +64,14 @@ func TestFieldWithoutHyperlinkKeepsItsText(t *testing.T) {
 }
 
 // TestListLevelsAreIndented: \li carries the indent, 720 twips is one level.
+// An item stands under the text of the one above it, or it is not inside it.
 func TestListLevelsAreIndented(t *testing.T) {
 	body := `\pard\li360{\pntext\f0 1.\tab}\pn\pnlvlbody\li360 Eins\par` +
 		`\pard\li1080{\pntext\f0 a)\tab}\pn\pnlvlblt\li1080 Zwei\par` +
 		`\pard\li1800{\pntext\f0 i.\tab}\pn\pnlvlblt\li1800 Drei\par` +
 		`\pard Ende.\par`
 	got := mustConvert(t, rtf(body))
-	want := "1. Eins\n  - Zwei\n    - Drei\n\nEnde.\n"
+	want := "1. Eins\n   - Zwei\n     - Drei\n\nEnde.\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}

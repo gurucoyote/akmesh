@@ -2,6 +2,7 @@ package epubgen
 
 import (
 	"fmt"
+	"html"
 	"regexp"
 	"strings"
 
@@ -16,11 +17,11 @@ import (
 // carried is decided in internal/imgload - the same loader md2docx uses, so the
 // document and the book agree about which pictures exist.
 
-var imgTag = regexp.MustCompile(`<img\b[^>]*>`)
+var imgTag = regexp.MustCompile(`(?i)<img\b[^>]*>`)
 
 var (
-	attrSrc = regexp.MustCompile(`\bsrc="([^"]*)"`)
-	attrAlt = regexp.MustCompile(`\balt="([^"]*)"`)
+	attrSrc = regexp.MustCompile(`(?i)\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
+	attrAlt = regexp.MustCompile(`(?i)\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
 )
 
 // embedImages copies every referenced picture into the package and rewrites the
@@ -31,27 +32,21 @@ func embedImages(body, baseDir string) (string, []imagePart) {
 	out := imgTag.ReplaceAllStringFunc(body, func(tag string) string {
 		alt := ""
 		if m := attrAlt.FindStringSubmatch(tag); m != nil {
-			alt = m[1]
+			alt = html.UnescapeString(m[1] + m[2] + m[3])
 		}
 		var src string
 		if m := attrSrc.FindStringSubmatch(tag); m != nil {
-			src = m[1]
+			src = html.UnescapeString(m[1] + m[2] + m[3])
 		}
-		img, ok := imgload.Load(htmlUnescape(src), baseDir)
+		img, ok := imgload.Load(src, baseDir)
 		if !ok {
-			return "[" + alt + "]"
+			return "[" + esc(alt) + "]"
 		}
 		name := "images/bild" + fmt.Sprint(len(images)+1) + "." + img.Format
 		images = append(images, imagePart{name: name, data: img.Data})
-		return `<img src="` + name + `" alt="` + alt + `"/>`
+		return `<img src="` + name + `" alt="` + esc(alt) + `"/>`
 	})
 	return out, images
-}
-
-// htmlUnescape is the small part of XML unescaping an attribute can carry.
-func htmlUnescape(s string) string {
-	r := strings.NewReplacer("&amp;", "&", "&quot;", `"`, "&#39;", "'", "&lt;", "<", "&gt;", ">")
-	return r.Replace(s)
 }
 
 // fontName is the file name a face travels under: family and style, lower case,

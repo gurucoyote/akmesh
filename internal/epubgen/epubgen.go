@@ -21,12 +21,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"html"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/renderer/html"
+	mdhtml "github.com/yuin/goldmark/renderer/html"
 
 	"github.com/gurucoyote/akmesh/internal/webfonts"
 )
@@ -62,7 +65,7 @@ type chapter struct {
 func Convert(w io.Writer, markdown []byte, opts Options) error {
 	md := goldmark.New(
 		goldmark.WithExtensions(extension.GFM, extension.Strikethrough),
-		goldmark.WithRendererOptions(html.WithXHTML(), html.WithUnsafe()),
+		goldmark.WithRendererOptions(mdhtml.WithXHTML(), mdhtml.WithUnsafe()),
 	)
 	var rendered bytes.Buffer
 	if err := md.Convert(markdown, &rendered); err != nil {
@@ -254,48 +257,80 @@ func stripTags(s string) string {
 	return b.String()
 }
 
-// ensureXHTML closes the void elements. goldmark writes HTML5 (<br>, <hr>, <img
-// ...>) and an XHTML reader stops at the first unclosed tag.
-func ensureXHTML(s string) string {
-	for _, tag := range []string{"br", "hr", "img", "col", "input", "meta", "link"} {
-		s = closeVoid(s, tag)
-	}
-	return s
-}
+var (
+	notText = regexp.MustCompile(`(?is)<script\b.*?</script\s*>|<!--.*?-->|<![a-z][^>]*>|<\?[^>]*>`)
+	anyTag  = regexp.MustCompile(`<(/?)([A-Za-z][\w:.-]*)((?:"[^"]*"|'[^']*'|[^'"<>])*)>`)
+	anyAttr = regexp.MustCompile(`([A-Za-z_][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?`)
+	void    = regexp.MustCompile(`^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$`)
+	// closesP are the elements that end an open paragraph, as HTML has it.
+	closesP = regexp.MustCompile(`^(?:p|h[1-6]|ul|ol|dl|li|dt|dd|table|tr|td|th|div|section|article|aside|header|footer|main|nav|pre|blockquote|figure|form|hr)$`)
+)
 
-// closeVoid turns <tag> and <tag ...> into self-closing form, leaving the
-// already-closed ones alone.
-func closeVoid(s, tag string) string {
+// siblings are the elements whose end tag HTML lets a page leave out: the next
+// one of the group ends the open one.
+var siblings = map[string]string{"li": "li", "dt": "dt dd", "dd": "dt dd", "td": "td th", "th": "td th", "tr": "td th tr"}
+
+// ensureXHTML writes HTML as well-formed XML: every element closed in order,
+// attributes quoted, entities as characters. An XHTML reader shows an error page
+// instead of the chapter at the first "&nbsp;" or missing "</p>", and a chapter
+// cut out of a page starts and ends in the middle of its containers.
+func ensureXHTML(s string) string {
+	s = notText.ReplaceAllString(s, "")
 	var b strings.Builder
-	rest := s
-	for {
-		i := strings.Index(rest, "<"+tag)
-		if i < 0 {
-			break
+	var open []string
+	pop := func() {
+		b.WriteString("</" + open[len(open)-1] + ">")
+		open = open[:len(open)-1]
+	}
+	endsTop := func(name string) bool {
+		if len(open) == 0 {
+			return false
 		}
-		after := i + 1 + len(tag)
-		if after >= len(rest) {
-			break
+		top := open[len(open)-1]
+		return top == "p" && closesP.MatchString(name) || slices.Contains(strings.Fields(siblings[name]), top)
+	}
+	pos := 0
+	for _, m := range anyTag.FindAllStringSubmatchIndex(s, -1) {
+		b.WriteString(esc(html.UnescapeString(s[pos:m[0]])))
+		pos = m[1]
+		name := s[m[4]:m[5]]
+		if name == strings.ToUpper(name) {
+			name = strings.ToLower(name)
 		}
-		c := rest[after]
-		if c != '>' && c != ' ' && c != '\t' && c != '\n' {
-			b.WriteString(rest[:after])
-			rest = rest[after:]
+		if m[3] > m[2] {
+			// An end tag closes what was left open inside; one without a start
+			// is dropped.
+			if slices.Contains(open, name) {
+				for open[len(open)-1] != name {
+					pop()
+				}
+				pop()
+			}
 			continue
 		}
-		end := strings.Index(rest[after:], ">")
-		if end < 0 {
-			break
+		for endsTop(name) {
+			pop()
 		}
-		end += after
-		b.WriteString(rest[:end])
-		if end > 0 && rest[end-1] != '/' {
-			b.WriteString("/")
+		b.WriteString("<" + name)
+		seen := map[string]bool{}
+		for _, a := range anyAttr.FindAllStringSubmatch(s[m[6]:m[7]], -1) {
+			if seen[a[1]] {
+				continue
+			}
+			seen[a[1]] = true
+			b.WriteString(" " + a[1] + `="` + esc(html.UnescapeString(a[2]+a[3]+strings.TrimSuffix(a[4], "/"))) + `"`)
+		}
+		if void.MatchString(name) || strings.HasSuffix(s[m[6]:m[7]], "/") {
+			b.WriteString("/>")
+			continue
 		}
 		b.WriteString(">")
-		rest = rest[end+1:]
+		open = append(open, name)
 	}
-	b.WriteString(rest)
+	b.WriteString(esc(html.UnescapeString(s[pos:])))
+	for len(open) > 0 {
+		pop()
+	}
 	return b.String()
 }
 
@@ -397,6 +432,10 @@ const containerXML = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
 func esc(s string) string {
 	var b strings.Builder
 	for _, r := range s {
+		// XML 1.0 has no way to write these, not even as a reference.
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+			continue
+		}
 		switch r {
 		case '&':
 			b.WriteString("&amp;")

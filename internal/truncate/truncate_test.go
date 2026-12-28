@@ -126,3 +126,30 @@ func TestShrinkAndGrow(t *testing.T) {
 		}
 	}
 }
+
+// TestSizesAsInGNU: a size below zero empties the file, a bad size touches
+// nothing, a failing file does not stop the others, -r is the base of +N.
+func TestSizesAsInGNU(t *testing.T) {
+	t.Chdir(t.TempDir())
+	size := func(name string) int64 {
+		info, err := os.Stat(name)
+		if err != nil {
+			return -1
+		}
+		return info.Size()
+	}
+	os.WriteFile("a", []byte("12345"), 0o600)
+	os.WriteFile("ref", []byte("123"), 0o600)
+	if _, _, code := capture(t, []string{"-s", "x", "new"}, ""); code != 1 || size("new") != -1 {
+		t.Errorf("bad size: exit %d, file of %d bytes", code, size("new"))
+	}
+	if _, _, code := capture(t, []string{"-r", "ref", "-s", "+1", "a"}, ""); code != 0 || size("a") != 4 {
+		t.Errorf("-r with +1: exit %d, %d bytes, want 4", code, size("a"))
+	}
+	if _, _, code := capture(t, []string{"-s", "2", "missing/x", "a"}, ""); code != 1 || size("a") != 2 {
+		t.Errorf("two files: exit %d, %d bytes, want 2", code, size("a"))
+	}
+	if _, _, code := capture(t, []string{"-s", "-100", "a"}, ""); code != 0 || size("a") != 0 {
+		t.Errorf("-100: exit %d, %d bytes, want 0", code, size("a"))
+	}
+}

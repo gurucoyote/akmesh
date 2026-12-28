@@ -50,6 +50,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			files = append(files, args[i])
 		}
 	}
+	base := int64(-1) // the size a relative -s starts from, -1 for the file's own
 	if reference != "" {
 		// -r takes the size from another file instead of -s.
 		info, err := os.Stat(reference)
@@ -57,22 +58,36 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			fmt.Fprintf(stderr, "truncate: %v\n", err)
 			return 1
 		}
-		size = strconv.FormatInt(info.Size(), 10)
+		switch {
+		case size == "":
+			size = strconv.FormatInt(info.Size(), 10)
+		case size[0] == '+' || size[0] == '-':
+			base = info.Size()
+		default:
+			fmt.Fprintln(stderr, "truncate: you must specify a relative '--size' with '--reference'")
+			return 1
+		}
 	}
 	if size == "" || len(files) == 0 {
 		fmt.Fprintln(stderr, "usage: truncate -s SIZE FILE...")
 		return 2
 	}
+	// Checked before the first file is created or cut.
+	if _, err := shared.ParseSize(size, 0); err != nil {
+		fmt.Fprintf(stderr, "truncate: %v\n", err)
+		return 1
+	}
+	code := 0
 	for _, name := range files {
-		if err := truncateTo(name, size, noCreate); err != nil {
+		if err := truncateTo(name, size, base, noCreate); err != nil {
 			fmt.Fprintf(stderr, "truncate: %v\n", err)
-			return 1
+			code = 1
 		}
 	}
-	return 0
+	return code
 }
 
-func truncateTo(name, size string, noCreate bool) error {
+func truncateTo(name, size string, base int64, noCreate bool) error {
 	info, err := os.Stat(name)
 	if err != nil {
 		if noCreate {
@@ -92,13 +107,14 @@ func truncateTo(name, size string, noCreate bool) error {
 		}
 	}
 	cur := info.Size()
-	target, err := shared.ParseSize(size, cur)
+	if base < 0 {
+		base = cur
+	}
+	target, err := shared.ParseSize(size, base)
 	if err != nil {
 		return err
 	}
-	if target < 0 {
-		return fmt.Errorf("%s: negative size", name)
-	}
+	target = max(target, 0) // "-s -100" on a shorter file empties it
 	if target > cur {
 		f, err := os.OpenFile(name, os.O_WRONLY, 0o644)
 		if err != nil {

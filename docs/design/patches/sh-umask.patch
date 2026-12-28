@@ -1,0 +1,118 @@
+# akmesh fork of mvdan.cc/sh: umask is the mask of the process.
+#
+# Upstream keeps it in the runner, where programs do not see it. With
+# ReplaceProcess the process is the shell, so it gets the mask; a subshell puts
+# back its parent's. This replaces a builtin of our own that wrote past
+# x=$(umask) and leaked the mask out of ( ), and brings umask -S and u=rwx.
+--- a/interp/api.go
++++ b/interp/api.go
+@@ -89,8 +89,13 @@ type Runner struct {
+ 	// umask is the file mode creation mask, as set by the umask builtin.
+ 	// It starts at 022 regardless of the process umask, which the kernel
+ 	// still applies on top, and only affects files created by redirections,
+-	// as external commands do not inherit it.
++	// as external commands do not inherit it. With [ReplaceProcess] it is the
++	// mask of the process.
+ 	umask os.FileMode
++	// parentUmask is what a subshell puts back, as it shares the process with
++	// its parent. shortcut: until then, whatever runs next to the subshell has
++	// its mask too; it would need to be a real process.
++	parentUmask os.FileMode
+ 
+ 	// Params are the current shell parameters, e.g. from running a shell
+ 	// file or calling a function. Accessible via the $@/$* family of vars.
+@@ -1317,6 +1322,9 @@ func (r *Runner) Reset() {
+ 		dirStack: r.dirStack[:0],
+ 		usedNew:  r.usedNew,
+ 	}
++	if r.replaceProcess {
++		r.umask = processUmask()
++	}
+ 	// Ensure we stop referencing any pointers before we reuse bgProcs.
+ 	clear(r.bgProcs)
+ 	r.bgProcs = r.bgProcs[:0]
+@@ -1587,6 +1595,7 @@ func (r *Runner) subshell(background bool) *Runner {
+ 		Dir:                  r.Dir,
+ 		tempDir:              r.tempDir,
+ 		umask:                r.umask,
++		parentUmask:          r.umask,
+ 		Params:               r.Params,
+ 		callHandler:          r.callHandler,
+ 		execHandler:          r.execHandler,
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -246,6 +246,9 @@ dispatch:
+ 				return failf(1, "umask: %s: invalid mode\n", rest[0])
+ 			}
+ 			r.umask = mask
++			if r.replaceProcess {
++				setUmask(mask)
++			}
+ 			if symbolic {
+ 				r.out(umaskString(mask) + "\n")
+ 			}
+--- a/interp/os_other.go
++++ b/interp/os_other.go
+@@ -13,6 +13,10 @@ func getAtime(info fs.FileInfo) time.Time {
+ 	return info.ModTime()
+ }
+ 
++// The umask only exists in the runner where the process has none.
++func setUmask(fs.FileMode)      {}
++func processUmask() fs.FileMode { return 0o022 }
++
+ // setJobPgid has nothing to do where there are no POSIX process groups.
+ func setJobPgid(cmd *exec.Cmd) {}
+ 
+--- a/interp/os_unix.go
++++ b/interp/os_unix.go
+@@ -9,6 +9,7 @@ import (
+ 	"os/exec"
+ 	"context"
+ 	"errors"
++	"os"
+ 	"os/user"
+ 	"strconv"
+ 	"syscall"
+@@ -56,6 +57,16 @@ func isENOEXEC(err error) bool { return errors.Is(err, syscall.ENOEXEC) }
+ // with ETXTBSY, i.e. a process holds it open for writing.
+ func isETXTBSY(err error) bool { return errors.Is(err, syscall.ETXTBSY) }
+ 
++// setUmask sets the process's own mask, which files and programs get.
++func setUmask(mask os.FileMode) { syscall.Umask(int(mask)) }
++
++// processUmask reads the mask, which only setting it can do.
++func processUmask() os.FileMode {
++	mask := syscall.Umask(0o077)
++	syscall.Umask(mask)
++	return os.FileMode(mask)
++}
++
+ // setJobPgid starts the program as the leader of its own process group, so the
+ // shell can hand it the terminal (acmesh-1255).
+ func setJobPgid(cmd *exec.Cmd) {
+--- a/interp/os_windows.go
++++ b/interp/os_windows.go
+@@ -16,6 +16,10 @@ func getAtime(info fs.FileInfo) time.Time {
+ 	return time.Unix(0, stat.LastAccessTime.Nanoseconds())
+ }
+ 
++// The umask only exists in the runner where the process has none.
++func setUmask(fs.FileMode)      {}
++func processUmask() fs.FileMode { return 0o022 }
++
+ // setJobPgid has nothing to do where there are no POSIX process groups.
+ func setJobPgid(cmd *exec.Cmd) {}
+ 
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -690,6 +690,9 @@ func isGroup(cmd syntax.Command) bool {
+ // exitSubshell cleans up once a subshell is done, without exiting its parent.
+ func (r *Runner) exitSubshell(ctx context.Context) {
+ 	r.trapCallback(ctx, r.callbackExit, "exit")
++	if r.replaceProcess && r.umask != r.parentUmask && processUmask() == r.umask {
++		setUmask(r.parentUmask)
++	}
+ 	r.exit.exiting = false
+ 	r.exit.discarding = false
+ 	r.exit.returning = false // a return only exits the subshell

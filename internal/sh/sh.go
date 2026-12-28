@@ -142,11 +142,11 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 		// status, does not stop at the first error and knows PS1.
 		opts = append(opts, interp.Interactive(true))
 	}
-	// Three builtins are answered here, in-process, because mvdan/sh lists them
-	// and then reports "unsupported builtin" or does only half: umask (a builtin
-	// in ash and in every /etc/profile), kill (acmesh-oxw) and ulimit.
+	// Two builtins are answered here, in-process, because mvdan/sh lists them
+	// and then reports "unsupported builtin" or does only half: kill
+	// (acmesh-oxw) and ulimit.
 	// CallHandler holds one function, so they are chained.
-	opts = append(opts, interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr), ulimitCall(stderr))))
+	opts = append(opts, interp.CallHandler(chainCall(killCall, ulimitCall)))
 	// This process is the shell and nothing else, so exec may replace it and
 	// its signals belong to the script.
 	traps := new(interp.Traps)
@@ -200,7 +200,7 @@ func RunAs(argv0 string, args []string, stdin io.Reader, stdout, stderr io.Write
 				interp.Dir(old.Dir),
 				interp.Env(expand.ListEnviron(env...)),
 				interp.Interactive(true),
-				interp.CallHandler(chainCall(killCall(stderr), umaskCall(out, stderr), ulimitCall(stderr))),
+				interp.CallHandler(chainCall(killCall, ulimitCall)),
 				interp.ReplaceProcess(true),
 				interp.SignalTraps(traps),
 			}

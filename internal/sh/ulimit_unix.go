@@ -33,22 +33,21 @@ var limits = []struct {
 }
 
 // ulimitCall answers the ulimit builtin, which mvdan/sh lists but does not
-// have. Like umask it changes the process, so a subshell changes its parent too.
+// have. It changes the process, so a subshell changes its parent too.
 //
 // shortcut: `ulimit -n` shows the soft limit as Go raised it at start (to the
 // hard one), while programs still get the original; it needs a way to ask the
 // runtime for it.
-func ulimitCall(stderr io.Writer) interp.CallHandlerFunc {
-	return func(ctx context.Context, args []string) ([]string, error) {
-		if len(args) == 0 || args[0] != "ulimit" {
-			return args, nil
-		}
-		if err := ulimit(args[1:], interp.HandlerCtx(ctx).Stdout); err != nil {
-			fmt.Fprintf(stderr, "ulimit: %v\n", err)
-			return []string{"false"}, nil
-		}
-		return []string{"true"}, nil
+func ulimitCall(ctx context.Context, args []string) ([]string, error) {
+	if len(args) == 0 || args[0] != "ulimit" {
+		return args, nil
 	}
+	hc := interp.HandlerCtx(ctx)
+	if err := ulimit(args[1:], hc.Stdout); err != nil {
+		fmt.Fprintf(hc.Stderr, "ulimit: %v\n", err)
+		return []string{"false"}, nil
+	}
+	return []string{"true"}, nil
 }
 
 func ulimit(args []string, out io.Writer) error {

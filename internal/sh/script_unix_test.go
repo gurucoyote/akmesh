@@ -96,6 +96,11 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 		{"write error", c(`echo a 2>/dev/null >/dev/full; echo $?; printf a 2>/dev/null >/dev/full; echo $?`), "1\n1\n", 0},
 		{"nobody reads any more", c(`while :; do echo y; done | head -n 1; echo z`), "y\nz\n", 0},
 		{"PIPE ignored", c(`trap '' PIPE; { while echo y; do :; done 2>/dev/null; echo $? >f; } | head -n 1; cat f`), "y\n0\n", 0},
+
+		{"umask in a substitution", c(`umask 027; x=$(umask); echo "[$x]"; umask -S; umask u=rwx,g=,o=; umask`), "[0027]\nu=rwx,g=rx,o=\n0077\n", 0},
+		{"umask of a subshell", c(`umask 022; (umask 077; : >a; touch b); : >c; umask; stat -c %a a b c`), "0022\n600\n600\n644\n", 0},
+		{"kill in silence", c(`kill -0 99999999 2>/dev/null; echo $?`), "1\n", 0},
+		{"kill a group", c(`setsid sleep 20 & p=$!; sleep 0.2; kill -9 -$p; echo $?; wait $p; echo $?`), "0\n137\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

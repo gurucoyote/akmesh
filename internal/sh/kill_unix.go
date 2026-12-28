@@ -5,7 +5,6 @@ package sh
 import (
 	"context"
 	"fmt"
-	"io"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,40 +20,38 @@ import (
 // "no such job" (findJob, and TODO #171 in upstream). A harness kills processes
 // by pid, and a user kills jobs by spec, so the handler takes the pids and hands
 // the job specs to the builtin (acmesh-21i6).
-func killCall(stderr io.Writer) interp.CallHandlerFunc {
-	return func(ctx context.Context, args []string) ([]string, error) {
-		if len(args) == 0 || args[0] != "kill" {
-			return args, nil
-		}
-		sigArgs, targets, list, ok := splitKillArgs(args[1:])
-		if !ok || list || len(targets) == 0 {
-			// -l/-L, a broken flag and a bare "kill" all belong to the
-			// builtin: it lists signals and prints the usage.
-			return args, nil
-		}
-		var pids, jobs []string
-		for _, t := range targets {
-			if strings.HasPrefix(t, "%") {
-				jobs = append(jobs, t)
-			} else {
-				pids = append(pids, t)
-			}
-		}
-		if len(pids) == 0 {
-			return args, nil // only job specs: the builtin holds the job list
-		}
-		good := runKill(interp.HandlerCtx(ctx), pids, sigArgs, stderr)
-		if len(jobs) > 0 {
-			// Mixed call: the pids are done, the specs go to the builtin.
-			// The exit status is then the builtin's, which is the limit of
-			// a mixed call and is written down in the ticket.
-			return append(append([]string{"kill"}, sigArgs...), jobs...), nil
-		}
-		if good {
-			return []string{"true"}, nil
-		}
-		return []string{"false"}, nil
+func killCall(ctx context.Context, args []string) ([]string, error) {
+	if len(args) == 0 || args[0] != "kill" {
+		return args, nil
 	}
+	sigArgs, targets, list, ok := splitKillArgs(args[1:])
+	if !ok || list || len(targets) == 0 {
+		// -l/-L, a broken flag and a bare "kill" all belong to the
+		// builtin: it lists signals and prints the usage.
+		return args, nil
+	}
+	var pids, jobs []string
+	for _, t := range targets {
+		if strings.HasPrefix(t, "%") {
+			jobs = append(jobs, t)
+		} else {
+			pids = append(pids, t)
+		}
+	}
+	if len(pids) == 0 {
+		return args, nil // only job specs: the builtin holds the job list
+	}
+	good := runKill(interp.HandlerCtx(ctx), pids, sigArgs)
+	if len(jobs) > 0 {
+		// Mixed call: the pids are done, the specs go to the builtin.
+		// The exit status is then the builtin's, which is the limit of
+		// a mixed call and is written down in the ticket.
+		return append(append([]string{"kill"}, sigArgs...), jobs...), nil
+	}
+	if good {
+		return []string{"true"}, nil
+	}
+	return []string{"false"}, nil
 }
 
 // splitKillArgs separates the signal flags from the targets, keeping the flags
@@ -71,12 +68,14 @@ func splitKillArgs(args []string) (sigArgs, targets []string, list, ok bool) {
 			}
 			sigArgs = append(sigArgs, a, args[i+1])
 			i++
+		case len(sigArgs) > 0 && len(a) > 1 && a[0] == '-' && isNumber(a[1:]):
+			targets = append(targets, a)
 		case a == "--":
 			targets = append(targets, args[i+1:]...)
 			i = len(args)
 		case len(a) > 1 && a[0] == '-' && (isNumber(a[1:]) || !isFlagLike(a[1:])):
-			// -TERM, -9 and -0 are signals: in kill a leading dash never
-			// means a negative pid, which needs -- first.
+			// -TERM, -9 and -0 are signals. After one, as in kill -9 -123, a
+			// number is a process group.
 			sigArgs = append(sigArgs, a)
 		default:
 			targets = append(targets, a)
@@ -87,7 +86,8 @@ func splitKillArgs(args []string) (sigArgs, targets []string, list, ok bool) {
 
 // runKill sends the signal to the pids. 0 is the caller's process group and a
 // negative number is a process group, both passed through as ash does.
-func runKill(hc interp.HandlerContext, pids, sigArgs []string, stderr io.Writer) bool {
+func runKill(hc interp.HandlerContext, pids, sigArgs []string) bool {
+	stderr := hc.Stderr // where the command's own 2>/dev/null leads
 	sig := syscall.SIGTERM
 	switch len(sigArgs) {
 	case 0:

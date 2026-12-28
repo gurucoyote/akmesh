@@ -387,6 +387,13 @@ func TestInstallWritesTheRootIntoTheTrustStore(t *testing.T) {
 	if _, stderr, code := run(t, dir, "-uninstall", "-ca", caBase); code != 0 {
 		t.Fatalf("second uninstall: exit %d, stderr %q", code, stderr)
 	}
+	other := filepath.Join(dir, "never")
+	if _, stderr, code := run(t, dir, "-uninstall", "-ca", other); code != 0 {
+		t.Fatalf("uninstall of an unknown CA: exit %d, stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(other + "-cert.pem"); err == nil {
+		t.Error("-uninstall made a new CA")
+	}
 }
 
 // TestInstallNeedsACA: -install without -ca is refused, and with a base that
@@ -510,5 +517,36 @@ func TestEncryptedKeys(t *testing.T) {
 	pool.AddCert(caCert)
 	if _, err := leaf2.Verify(x509.VerifyOptions{DNSName: "second.test", Roots: pool}); err != nil {
 		t.Fatalf("leaf from the sealed CA does not verify: %v", err)
+	}
+}
+
+// TestCAIsNeverSilentlyWrong: each of these ended with exit 0 and a file that was
+// not what the options say, or without the CA.
+func TestCAIsNeverSilentlyWrong(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "root")
+	leaf := filepath.Join(dir, "leaf")
+	if _, stderr, code := run(t, dir, "-host", "a.local", "-ca", ca, "-ca-domains", ".local", "-out", leaf); code != 0 {
+		t.Fatal(stderr)
+	}
+	before, err := os.ReadFile(ca + "-cert.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, args := range map[string][]string{
+		"overwrite the CA":     {"-host", "a.local", "-ca", ca, "-out", ca},
+		"not a CA certificate": {"-host", "b.local", "-ca", leaf, "-out", filepath.Join(dir, "x")},
+		"exists for .local":    {"-host", "b.test", "-ca", ca, "-ca-domains", ".test", "-out", filepath.Join(dir, "x")},
+		"seals nothing":        {"-host", "b.local", "-key-cipher", "aes-256-cbc", "-out", filepath.Join(dir, "x")},
+	} {
+		if _, stderr, code := run(t, dir, args...); code != 1 || !strings.Contains(stderr, want) {
+			t.Errorf("%v: exit %d, %q, want %q", args, code, stderr, want)
+		}
+	}
+	if after, _ := os.ReadFile(ca + "-cert.pem"); string(after) != string(before) {
+		t.Error("the CA was replaced")
+	}
+	if _, stderr, code := run(t, dir, "-host", "b.local", "-ca", ca, "-ca-domains", ".local", "-out", filepath.Join(dir, "y")); code != 0 {
+		t.Errorf("same -ca-domains again: %s", stderr)
 	}
 }

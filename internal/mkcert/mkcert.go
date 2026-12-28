@@ -22,6 +22,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,6 +218,10 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintln(stderr, "mkcert: -ask-ca-passphrase and -ca-passphrase-file say where the passphrase comes from; pick one")
 		return 1
 	}
+	if o.cipher != "" && !o.askKey && !o.askCA && o.keyPassphrase == "" && o.caPassphrase == "" {
+		fmt.Fprintln(stderr, "mkcert: -key-cipher seals nothing without a passphrase; give -key-passphrase-file or -ca-passphrase-file")
+		return 1
+	}
 	if o.askKey {
 		pass, err := keypem.ReadPassphraseTerminal(stdin, stderr, "passphrase for the new key: ")
 		if err != nil {
@@ -251,9 +256,13 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		if o.ca != "" && strings.HasSuffix(o.ca, ".pem") {
 			o.ca = strings.TrimSuffix(o.ca, ".pem")
 		}
-		op := installCA
 		if o.uninstall {
-			op = func(base, certPath string) error { return uninstallCA(base) }
+			// The name is enough; a CA must not be made just to take it out.
+			if err := uninstallCA(o.ca); err != nil {
+				fmt.Fprintf(stderr, "mkcert: %v\n", err)
+				return 2
+			}
+			return 0
 		}
 		// -ca-domains applies here too: the certificate that gets installed is
 		// the one that carries the constraint.
@@ -261,7 +270,7 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			fmt.Fprintf(stderr, "mkcert: %v\n", err)
 			return 1
 		}
-		if err := op(o.ca, o.ca+"-cert.pem"); err != nil {
+		if err := installCA(o.ca, o.ca+"-cert.pem"); err != nil {
 			fmt.Fprintf(stderr, "mkcert: %v\n", err)
 			return 2
 		}
@@ -281,6 +290,11 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	}
 	if o.out == "" {
 		o.out = strings.NewReplacer("*", "wildcard", ":", "_", "/", "_").Replace(o.hosts[0])
+	}
+
+	if o.ca != "" && filepath.Clean(o.out) == filepath.Clean(o.ca) {
+		fmt.Fprintf(stderr, "mkcert: the certificate would overwrite the CA %s; give another -out\n", o.ca)
+		return 1
 	}
 
 	if err := issue(o, stdout, stderr); err != nil {
@@ -376,6 +390,9 @@ func loadOrCreateCA(base string, domains []string, org, cipher, passphrase strin
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %v", certPath, err)
 		}
+		if !cert.IsCA {
+			return nil, nil, fmt.Errorf("%s is not a CA certificate; nothing would accept what it signs", certPath)
+		}
 		key, err := parseKey(keyPEM, passphrase)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %v", keyPath, err)
@@ -385,6 +402,9 @@ func loadOrCreateCA(base string, domains []string, org, cipher, passphrase strin
 		// writing a certificate nobody expects.
 		if len(domains) > 0 && len(cert.PermittedDNSDomains) == 0 {
 			return nil, nil, fmt.Errorf("%s exists without name constraints; make a new CA under another name to get -ca-domains", certPath)
+		}
+		if len(domains) > 0 && !slices.Equal(slices.Sorted(slices.Values(domains)), slices.Sorted(slices.Values(cert.PermittedDNSDomains))) {
+			return nil, nil, fmt.Errorf("%s exists for %s; make a new CA under another name for other -ca-domains", certPath, strings.Join(cert.PermittedDNSDomains, ","))
 		}
 		return cert, key, nil
 	case certErr != nil && keyErr != nil:

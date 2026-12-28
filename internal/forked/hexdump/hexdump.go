@@ -17,41 +17,22 @@
 package hexdump
 
 import (
+	"bufio"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
-func hexdump(filenames []string, reader io.Reader, writer io.Writer) error {
-	var readers []io.Reader
-
-	if len(filenames) == 0 {
-		readers = []io.Reader{reader}
-	} else {
-		readers = make([]io.Reader, 0, len(filenames))
-
-		for _, filename := range filenames {
-			f, err := os.Open(filename)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			readers = append(readers, f)
-		}
-	}
-
-	r := io.MultiReader(readers...)
-	w := hex.Dumper(writer)
-	defer w.Close()
-
-	if _, err := io.Copy(w, r); err != nil {
-		return err
-	}
-
-	return nil
+func hexdump(r io.Reader, w io.Writer) error {
+	d := hex.Dumper(w)
+	_, err := io.Copy(d, r)
+	d.Close()
+	return err
 }
 
 // canonical writes the form of "hexdump -C": the offset, the bytes in two
@@ -88,17 +69,21 @@ func canonical(r io.Reader, w io.Writer) error {
 				text.WriteByte('.')
 			}
 		}
-		fmt.Fprintf(w, "%08x  %s |%s|\n", offset, field.String(), text.String())
+		if _, err := fmt.Fprintf(w, "%08x  %s |%s|\n", offset, field.String(), text.String()); err != nil {
+			return err
+		}
 		offset += int64(n)
 	}
-	fmt.Fprintf(w, "%08x\n", offset)
+	if offset > 0 {
+		fmt.Fprintf(w, "%08x\n", offset)
+	}
 	return nil
 }
 
 // Run implements hexdump for the akmesh dispatcher.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	canonicalOut := false
-	var limit int64
+	limit := int64(-1) // none
 	var files []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -119,7 +104,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				value = args[i]
 			}
 			n, err := strconv.ParseInt(value, 0, 64)
-			if err != nil {
+			if err != nil || n < 0 {
 				fmt.Fprintf(stderr, "hexdump: invalid length %q\n", value)
 				return 1
 			}
@@ -132,40 +117,33 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if !canonicalOut {
-		if err := hexdump(files, stdin, stdout); err != nil {
-			fmt.Fprintf(stderr, "hexdump: %v\n", err)
-			return 1
-		}
-		return 0
-	}
-
-	var r io.Reader = stdin
+	code := 0
+	r := stdin
 	if len(files) > 0 {
 		var readers []io.Reader
-		var closers []*os.File
 		for _, name := range files {
 			f, err := os.Open(name)
 			if err != nil {
 				fmt.Fprintf(stderr, "hexdump: %v\n", err)
-				return 1
+				code = 1
+				continue
 			}
-			closers = append(closers, f)
+			defer f.Close()
 			readers = append(readers, f)
 		}
-		defer func() {
-			for _, f := range closers {
-				f.Close()
-			}
-		}()
 		r = io.MultiReader(readers...)
 	}
-	if limit > 0 {
+	if limit >= 0 {
 		r = io.LimitReader(r, limit)
 	}
-	if err := canonical(r, stdout); err != nil {
-		fmt.Fprintf(stderr, "hexdump: %v\n", err)
-		return 1
+	dump := hexdump
+	if canonicalOut {
+		dump = canonical
 	}
-	return 0
+	out := bufio.NewWriter(stdout)
+	if err := dump(r, out); err != nil && out.Flush() == nil {
+		fmt.Fprintf(stderr, "hexdump: %v\n", err)
+		code = 1
+	}
+	return textout.Finish(out, "hexdump", stderr, code, 1)
 }

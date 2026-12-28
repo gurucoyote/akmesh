@@ -19,10 +19,10 @@ package net
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"strings"
-	"time"
 
 	utls "github.com/refraction-networking/utls"
 )
@@ -73,19 +73,18 @@ func httpOneSpec(id utls.ClientHelloID) (*utls.ClientHelloSpec, error) {
 	return &spec, nil
 }
 
+// dialFunc is the shape of http.Transport.DialContext.
+type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
 // impersonateDialer builds the DialTLSContext function that speaks the chosen
-// ClientHello.
-func impersonateDialer(name string, insecure bool, timeout time.Duration) (func(ctx context.Context, network, addr string) (net.Conn, error), error) {
+// ClientHello, over the same dialer and roots a plain request would use.
+func impersonateDialer(name string, insecure bool, roots *x509.CertPool, connect dialFunc) (dialFunc, error) {
 	id, ok := impersonationProfile(name)
 	if !ok {
 		return nil, fmt.Errorf("unknown impersonation profile %q (chrome, edge, firefox, safari, go)", name)
 	}
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		d := &net.Dialer{Timeout: 30 * time.Second}
-		if timeout > 0 {
-			d.Timeout = timeout
-		}
-		raw, err := d.DialContext(ctx, network, addr)
+		raw, err := connect(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}
@@ -103,6 +102,7 @@ func impersonateDialer(name string, insecure bool, timeout time.Duration) (func(
 		conn := utls.UClient(raw, &utls.Config{
 			ServerName:         host,
 			NextProtos:         []string{"http/1.1"},
+			RootCAs:            roots,
 			InsecureSkipVerify: insecure,
 		}, utls.HelloCustom)
 		if err := conn.ApplyPreset(spec); err != nil {

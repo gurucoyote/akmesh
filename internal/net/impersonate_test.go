@@ -1,6 +1,7 @@
 package net
 
 import (
+	"crypto/tls"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -117,4 +118,26 @@ func captureStreams(t *testing.T, fn CmdFunc, args []string) (string, string, in
 		return string(data)
 	}
 	return read(out), read(errFile), code
+}
+
+// TestImpersonateKeepsResolveAndRoots: both options were ignored, so the request
+// went to whatever DNS said and was checked against the wrong roots.
+func TestImpersonateKeepsResolveAndRoots(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	cert, caPEM := selfSignedFor(t, "test1.local")
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	server.StartTLS()
+	defer server.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	port := server.URL[strings.LastIndex(server.URL, ":")+1:]
+	args := []string{"-s", "-m", "5", "--impersonate", "chrome", "--resolve", "test1.local:" + port + ":127.0.0.1", "https://test1.local:" + port}
+	if out, code := capture(t, runCurl, append([]string{"--cacert", ca}, args...)); code != 0 || out != "ok" {
+		t.Errorf("%q, exit %d", out, code)
+	}
+	if _, code := capture(t, runCurl, args); code != 60 {
+		t.Errorf("without --cacert: exit %d, want 60", code)
+	}
 }

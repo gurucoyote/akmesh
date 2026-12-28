@@ -529,11 +529,11 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 		if opts.Proxy != "" {
 			return nil, fmt.Errorf("--impersonate cannot be combined with --proxy")
 		}
-		dial, err := impersonateDialer(opts.Impersonate, opts.Insecure, opts.Connect)
-		if err != nil {
-			return nil, err
+		if u, err := url.Parse(opts.URL); err == nil {
+			if proxy, _ := http.ProxyFromEnvironment(&http.Request{URL: u}); proxy != nil {
+				return nil, fmt.Errorf("--impersonate cannot be combined with a proxy, and the environment names %s", proxy.Redacted())
+			}
 		}
-		transport.DialTLSContext = dial
 	}
 	// The jar comes from a helper: TinyGo's standard library has no
 	// net/http/cookiejar, so a build tag swaps in nil and cookie options then
@@ -545,7 +545,7 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 	if opts.MaxTime > 0 {
 		client.Timeout = opts.MaxTime
 	}
-	if opts.Connect > 0 || len(opts.Resolve) > 0 {
+	if opts.Connect > 0 || len(opts.Resolve) > 0 || opts.Impersonate != "" {
 		dialer := &net.Dialer{Timeout: opts.Connect}
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			// --resolve rewrites where we connect, not what we ask for: the
@@ -555,6 +555,17 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 			}
 			return dialer.DialContext(ctx, network, addr)
 		}
+	}
+	if opts.Impersonate != "" {
+		var roots *x509.CertPool
+		if transport.TLSClientConfig != nil {
+			roots = transport.TLSClientConfig.RootCAs
+		}
+		dial, err := impersonateDialer(opts.Impersonate, opts.Insecure, roots, transport.DialContext)
+		if err != nil {
+			return nil, err
+		}
+		transport.DialTLSContext = dial
 	}
 	if opts.Follow {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {

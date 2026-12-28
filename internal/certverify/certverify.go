@@ -93,7 +93,14 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		roots = pool
 	}
 
+	// Go asks for a server certificate unless told otherwise. That fits a question
+	// about a host; without one a client or signing certificate is fine, too.
+	var usages []x509.ExtKeyUsage
+	if host == "" {
+		usages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
+	}
 	_, err = leaf.Verify(x509.VerifyOptions{
+		KeyUsages:     usages,
 		Roots:         roots,
 		Intermediates: intermediates,
 		DNSName:       host,

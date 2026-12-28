@@ -216,3 +216,30 @@ func TestExitCodesAndMessages(t *testing.T) {
 		t.Fatalf("missing file: exit %d, stderr %q", code, errOut)
 	}
 }
+
+// TestClientCertificateWithoutHost: a good chain was "incompatible key usage",
+// because the check silently asked for a server certificate.
+func TestClientCertificateWithoutHost(t *testing.T) {
+	dir := t.TempDir()
+	ca := makeCert(t, "Test CA", nil, true, time.Now().Add(-time.Hour), nil)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "client"}, DNSNames: []string{"client.test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &ca.key.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caFile, file := write(t, dir, "ca.pem", ca.cert), write(t, dir, "client.pem", cert)
+	if _, stderr, code := run(t, "-ca", caFile, file); code != 0 {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+	if _, _, code := run(t, "-ca", caFile, "-host", "client.test", file); code != 1 {
+		t.Errorf("a client certificate passed as the server client.test: exit %d", code)
+	}
+}

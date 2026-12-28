@@ -9,6 +9,7 @@ package apkcmd
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,8 @@ type options struct {
 	// all is apk's/winget's "everything" switch: "apk upgrade --all" also
 	// upgrades what winget installed, "apk list --all" also lists it.
 	all bool
+	// keepWorld: an upgrade changes versions, not what was asked for.
+	keepWorld bool
 }
 
 // Run answers "apk <subcommand>".
@@ -331,141 +334,126 @@ func (d depSpec) wantedBy() string {
 	return " for " + d.by
 }
 
-// parseDep splits a dependency string. The operators are the ones apk uses; "~"
-// means "same major.minor", which is how Alpine pins a library to its soname.
+// parseDep splits a dependency string. An operator is any mix of "<", ">", "="
+// and "~", as apk reads it.
 func parseDep(spec string) depSpec {
 	d := depSpec{}
-	spec = strings.TrimSpace(spec)
-	if strings.HasPrefix(spec, "!") {
-		d.conflict = true
-		spec = spec[1:]
-	}
+	spec, d.conflict = strings.CutPrefix(strings.TrimSpace(spec), "!")
 	if i := strings.Index(spec, "@"); i > 0 {
-		d.tag = spec[i+1:]
-		spec = spec[:i]
-	}
-	for _, op := range []string{">=", "<=", "=", ">", "<", "~"} {
-		if i := strings.Index(spec, op); i > 0 {
-			d.name = spec[:i]
-			d.op = op
-			d.ver = spec[i+len(op):]
-			return d
-		}
+		spec, d.tag = spec[:i], spec[i+1:]
 	}
 	d.name = spec
+	if i := strings.IndexAny(spec, "<>=~"); i > 0 {
+		d.name = spec[:i]
+		d.ver = strings.TrimLeft(spec[i:], "<>=~")
+		d.op = spec[i : len(spec)-len(d.ver)]
+	}
 	return d
 }
 
 // satisfies reports whether ver meets the constraint. An empty operator accepts
-// anything, which is the common case.
+// anything, which is the common case; "><" pins a checksum, not a version.
 func satisfies(ver, op, want string) bool {
-	if op == "" || want == "" {
+	if op == "" || op == "><" || want == "" {
 		return true
 	}
 	c := apkcore.CompareVersions(ver, want)
-	switch op {
-	case "=":
-		return c == 0
-	case ">=":
-		return c >= 0
-	case "<=":
-		return c <= 0
-	case ">":
-		return c > 0
-	case "<":
-		return c < 0
-	case "~":
-		// Same major.minor: 3.5.9 satisfies 3.5, not 3.4.
-		return c >= 0 && strings.HasPrefix(ver, strings.TrimSuffix(want, "-r")+".") ||
-			ver == want
-	}
-	return true
+	return strings.Contains(op, "=") && c == 0 ||
+		strings.Contains(op, ">") && c > 0 ||
+		strings.Contains(op, "<") && c < 0 ||
+		strings.Contains(op, "~") && apkcore.FuzzyMatch(ver, want)
 }
 
-// bestSatisfying picks the newest package that meets the constraint, first by
-// name and then through provides ("so:libcrypto.so.3=3").
-func bestSatisfying(indexes []*apkcore.Index, d depSpec, tag string) *apkcore.Package {
+// provides reports whether p meets d, by its own name or through a provides
+// entry ("so:libcrypto.so.3=3").
+func provides(p *apkcore.Package, d depSpec) bool {
+	if p.Name == d.name && satisfies(p.Version, d.op, d.ver) {
+		return true
+	}
+	for _, prov := range p.Provides {
+		name, ver, _ := strings.Cut(prov, "=")
+		if name != d.name {
+			continue
+		}
+		// A provider without its own version offers the package version.
+		if ver == "" {
+			ver = p.Version
+		}
+		if satisfies(ver, d.op, d.ver) {
+			return true
+		}
+	}
+	return false
+}
+
+// pick finds the package for d. As in apk, a tagged repository serves only those
+// who name its tag; everybody else sees the untagged ones. Dependencies inherit
+// the tag, so a package from @testing finds its libraries there.
+func pick(indexes []*apkcore.Index, d depSpec) *apkcore.Package {
+	if d.tag != "" {
+		if p := bestIn(indexes, d, d.tag); p != nil {
+			return p
+		}
+	}
+	return bestIn(indexes, d, "")
+}
+
+// bestIn picks the newest package that meets the constraint, first by name and
+// then through provides, where the provider priority goes before the version.
+func bestIn(indexes []*apkcore.Index, d depSpec, tag string) *apkcore.Package {
 	var found *apkcore.Package
+	better := func(p *apkcore.Package) bool {
+		if found == nil {
+			return true
+		}
+		if byName := p.Name == d.name; byName != (found.Name == d.name) {
+			return byName
+		}
+		if p.Name != d.name && p.ProviderPrio != found.ProviderPrio {
+			return p.ProviderPrio > found.ProviderPrio
+		}
+		return apkcore.CompareVersions(p.Version, found.Version) > 0
+	}
 	for _, idx := range indexes {
-		if tag != "" && idx.Tag != tag {
+		if idx.Tag != tag {
 			continue
 		}
 		for _, p := range idx.Packages {
-			if p.Name != d.name || !satisfies(p.Version, d.op, d.ver) {
-				continue
-			}
-			if found == nil || apkcore.CompareVersions(p.Version, found.Version) > 0 {
+			if provides(p, d) && better(p) {
 				found = p
-			}
-		}
-	}
-	if found != nil {
-		return found
-	}
-	bestPrio := -1
-	for _, idx := range indexes {
-		if tag != "" && idx.Tag != tag {
-			continue
-		}
-		for _, p := range idx.Packages {
-			for _, prov := range p.Provides {
-				prov = strings.TrimPrefix(prov, "!")
-				name, ver := prov, ""
-				if i := strings.Index(prov, "="); i > 0 {
-					name, ver = prov[:i], prov[i+1:]
-				}
-				if name != d.name {
-					continue
-				}
-				// A provider without its own version offers the package version.
-				if ver == "" {
-					ver = p.Version
-				}
-				if !satisfies(ver, d.op, d.ver) {
-					continue
-				}
-				if found == nil || p.ProviderPrio > bestPrio ||
-					(p.ProviderPrio == bestPrio && apkcore.CompareVersions(p.Version, found.Version) > 0) {
-					found = p
-					bestPrio = p.ProviderPrio
-				}
 			}
 		}
 	}
 	return found
 }
 
-func bestTagged(indexes []*apkcore.Index, name, tag string) *apkcore.Package {
-	var found *apkcore.Package
-	for _, idx := range indexes {
-		if tag != "" && idx.Tag != tag {
-			continue
-		}
-		for _, p := range idx.Packages {
-			if p.Name != name {
-				continue
-			}
-			if found == nil || apkcore.CompareVersions(p.Version, found.Version) > 0 {
-				found = p
-			}
+// problems lists what does not fit in a set of packages: dependencies nobody
+// provides and conflicts with a package that is there.
+func problems(pkgs []*apkcore.Package) map[string]bool {
+	byName := map[string][]*apkcore.Package{}
+	for _, p := range pkgs {
+		byName[p.Name] = append(byName[p.Name], p)
+		for _, prov := range p.Provides {
+			name := apkcore.EntryName(prov)
+			byName[name] = append(byName[name], p)
 		}
 	}
-	if found != nil {
-		return found
-	}
-	// providers: a package may satisfy a name through provides.
-	for _, idx := range indexes {
-		for _, p := range idx.Packages {
-			for _, prov := range p.Provides {
-				if apkcore.EntryName(strings.TrimPrefix(prov, "!")) == name {
-					if found == nil || p.ProviderPrio > found.ProviderPrio {
-						found = p
-					}
-				}
+	out := map[string]bool{}
+	for _, p := range pkgs {
+		for _, dep := range p.Depends {
+			d := parseDep(dep)
+			met := slices.ContainsFunc(byName[d.name], func(q *apkcore.Package) bool {
+				return provides(q, d) && !(d.conflict && q.Name == p.Name)
+			})
+			switch {
+			case d.conflict && met:
+				out[fmt.Sprintf("%s must not be installed (%s conflicts with it)", dep[1:], p.Name)] = true
+			case !d.conflict && !met:
+				out[fmt.Sprintf("%s would be left without %s", p.Name, dep)] = true
 			}
 		}
 	}
-	return found
+	return out
 }
 
 // replaceWorld puts spec in place of the existing entry for base (channel
@@ -535,38 +523,15 @@ func saveDeinstallScripts(root string, p *apkcore.Package, scripts map[string][]
 	return nil
 }
 
-// splitTag splits "pkg@testing" into name and channel tag.
-func splitTag(spec string) (string, string) {
-	if i := strings.Index(spec, "@"); i > 0 {
-		return spec[:i], spec[i+1:]
-	}
-	return spec, ""
-}
-
-// channelOf returns the tag a package was installed from, by looking at its
-// world entry ("pkg@testing"). Empty means no channel.
-func channelOf(world []string, name string) string {
+// worldSpec is the world entry of a package ("pkg@testing", "pkg=1.0-r0"), or its
+// bare name when it is only there as a dependency.
+func worldSpec(world []string, name string) string {
 	for _, w := range world {
 		if apkcore.EntryName(w) == name {
-			_, tag := splitTag(w)
-			return tag
+			return w
 		}
 	}
-	return ""
-}
-
-func exactTagged(indexes []*apkcore.Index, name, version, tag string) *apkcore.Package {
-	for _, idx := range indexes {
-		if tag != "" && idx.Tag != tag {
-			continue
-		}
-		for _, p := range idx.Packages {
-			if p.Name == name && p.Version == version {
-				return p
-			}
-		}
-	}
-	return nil
+	return name
 }
 
 func update(cmd string, c *apkcore.Client, o options, args []string, stdout, stderr io.Writer) int {
@@ -648,7 +613,7 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 	// "apk add ./pkg.apk": a package that lies on disk needs no repository.
 	localData := map[string][]byte{}
 	var local []*apkcore.Package
-	var wanted []string
+	var wanted, localNames []string
 	for _, spec := range names {
 		if strings.HasSuffix(spec, ".apk") {
 			if st, err := os.Stat(spec); err == nil && !st.IsDir() {
@@ -705,46 +670,48 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 	}
 	have := map[string]bool{}
 	installedVers := map[string]string{}
+	var before []*apkcore.Package
 	for _, p := range installed {
 		have[p.Name] = true
 		installedVers[p.Name] = p.Version
+		before = append(before, &p.Package)
 	}
 
-	// Resolve: requested names plus their depends, dependencies first.
-	var order []*apkcore.Package
-	seen := map[string]bool{}
-	// resolve installs one dependency spec. "=" pins exactly that version; >=, <=,
-	// >, < and ~ filter the newest match; a leading "!" is a conflict.
+	// Resolve: requested names plus their depends, dependencies first. chosen is
+	// what this run installs, known before order has it, which ends cycles.
+	var order, chosen []*apkcore.Package
+	anyProvides := func(pkgs []*apkcore.Package, d depSpec) bool {
+		return slices.ContainsFunc(pkgs, func(p *apkcore.Package) bool { return provides(p, d) })
+	}
 	var resolve func(d depSpec, top bool) int
+	dependsOf := func(p *apkcore.Package, tag string) int {
+		for _, dep := range p.Depends {
+			sub := parseDep(dep)
+			sub.by = p.Name
+			if sub.tag == "" {
+				sub.tag = tag
+			}
+			if code := resolve(sub, false); code != 0 {
+				return code
+			}
+		}
+		order = append(order, p)
+		return 0
+	}
 	resolve = func(d depSpec, top bool) int {
 		if d.conflict {
-			if have[d.name] || seen[d.name] {
-				fmt.Fprintf(stderr, "%s: %s must not be installed (%s conflicts with it)\n", cmd, d.name, d.by)
-				return 1
-			}
+			return 0 // judged on the finished set below
+		}
+		if anyProvides(chosen, d) {
 			return 0
 		}
-		if seen[d.name] {
-			return 0
-		}
+		p := pick(indexes, d)
 		// An installed package is left alone unless the constraint asks for another
-		// version or the repository has a newer one (that is what upgrade relies on).
-		if have[d.name] {
-			switch {
-			case d.op == "":
-				if newer := bestTagged(indexes, d.name, d.tag); newer == nil ||
-					apkcore.CompareVersions(newer.Version, installedVers[d.name]) <= 0 {
-					return 0
-				}
-			case satisfies(installedVers[d.name], d.op, d.ver):
-				return 0
-			}
-		}
-		var p *apkcore.Package
-		if d.op == "=" {
-			p = exactTagged(indexes, d.name, d.ver, d.tag)
-		} else {
-			p = bestSatisfying(indexes, d, d.tag)
+		// version or it was named and the repository has a newer one (that is what
+		// upgrade relies on).
+		if anyProvides(before, d) &&
+			(!top || p == nil || !have[p.Name] || apkcore.CompareVersions(p.Version, installedVers[p.Name]) <= 0) {
+			return 0
 		}
 		if p != nil {
 			if err := checkArch(p, o.arch); err != nil {
@@ -753,6 +720,12 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 			}
 		}
 		if p == nil {
+			for _, idx := range indexes {
+				if idx.Tag != "" && bestIn(indexes, d, idx.Tag) != nil {
+					fmt.Fprintf(stderr, "%s: %s is only in the tagged repository @%s (ask for %s@%s)\n", cmd, d.name, idx.Tag, d.name, idx.Tag)
+					return 1
+				}
+			}
 			switch {
 			case d.op == "=":
 				fmt.Fprintf(stderr, "%s: %s=%s (no such version)\n", cmd, d.name, d.ver)
@@ -772,33 +745,22 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 			}
 			return 1
 		}
-		if seen[p.Name] {
-			return 0
-		}
-		seen[p.Name] = true
-		for _, dep := range p.Depends {
-			sub := parseDep(dep)
-			sub.by = p.Name
-			if code := resolve(sub, false); code != 0 {
-				return code
-			}
-		}
-		order = append(order, p)
-		return 0
+		chosen = append(chosen, p)
+		return dependsOf(p, d.tag)
 	}
+	local = slices.DeleteFunc(local, func(lp *apkcore.Package) bool {
+		same := have[lp.Name] && installedVers[lp.Name] == lp.Version
+		if same {
+			localNames = append(localNames, lp.Name)
+		}
+		return same
+	})
+	chosen = append(chosen, local...)
 	for _, lp := range local {
-		if have[lp.Name] && installedVers[lp.Name] == lp.Version {
-			continue
+		localNames = append(localNames, lp.Name)
+		if code := dependsOf(lp, ""); code != 0 {
+			return code
 		}
-		seen[lp.Name] = true
-		for _, dep := range lp.Depends {
-			sub := parseDep(dep)
-			sub.by = lp.Name
-			if code := resolve(sub, false); code != 0 {
-				return code
-			}
-		}
-		order = append(order, lp)
 	}
 	for _, spec := range wanted {
 		d := parseDep(spec)
@@ -807,11 +769,24 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 			return code
 		}
 	}
-	if len(order) == 0 {
-		if !o.quiet && (wingetFallback == nil || len(*wingetFallback) == 0) {
-			fmt.Fprintf(stdout, "OK: nothing to do\n")
+	// The set as a whole has to fit, with the packages that were there before. What
+	// did not fit already is not this run's doing.
+	after := slices.Clone(order)
+	for _, p := range before {
+		if !slices.ContainsFunc(order, func(q *apkcore.Package) bool { return q.Name == p.Name }) {
+			after = append(after, p)
 		}
-		return 0
+	}
+	known := problems(before)
+	misfit := false
+	for _, problem := range slices.Sorted(maps.Keys(problems(after))) {
+		if !known[problem] {
+			fmt.Fprintf(stderr, "%s: %s\n", cmd, problem)
+			misfit = true
+		}
+	}
+	if misfit {
+		return 1
 	}
 
 	world, err := apkcore.ReadWorld(o.root)
@@ -819,9 +794,31 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
 		return 1
 	}
-	worldSet := map[string]bool{}
-	for _, w := range world {
-		worldSet[apkcore.EntryName(w)] = true
+	if !o.keepWorld {
+		// A local file is recorded by package name, not by its path.
+		for _, name := range localNames {
+			if !slices.ContainsFunc(world, func(w string) bool { return apkcore.EntryName(w) == name }) {
+				world = append(world, name)
+			}
+		}
+		for _, spec := range wanted {
+			if wingetFallback != nil && slices.Contains(*wingetFallback, parseDep(spec).name) {
+				continue
+			}
+			// A channel switch replaces the world line, it does not add one.
+			world = replaceWorld(world, apkcore.EntryName(spec), spec)
+		}
+	}
+	if len(order) == 0 {
+		// Asked for by name now, even if it came as a dependency before.
+		if err := apkcore.WriteWorld(o.root, world); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
+			return 1
+		}
+		if !o.quiet && (wingetFallback == nil || len(*wingetFallback) == 0) {
+			fmt.Fprintf(stdout, "OK: nothing to do\n")
+		}
+		return 0
 	}
 
 	var added int64
@@ -955,23 +952,6 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 		}
 		newFiles = append(newFiles, files...)
 		added += p.Installed
-	}
-	// A local file is recorded by package name, not by its path.
-	for _, lp := range local {
-		if !worldSet[lp.Name] {
-			world = append(world, lp.Name)
-			worldSet[lp.Name] = true
-		}
-	}
-	for _, spec := range wanted {
-		base := apkcore.EntryName(spec)
-		if worldSet[base] {
-			// A channel switch replaces the world line, it does not add one.
-			world = replaceWorld(world, base, spec)
-			continue
-		}
-		world = append(world, spec)
-		worldSet[base] = true
 	}
 	if !o.noScripts {
 		if err := runTriggers(cmd, o, newFiles, stdout, stderr); err != nil {
@@ -1172,17 +1152,6 @@ func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 			return 1
 		}
 		apkNames = append(apkNames, name)
-		for _, other := range installed {
-			if other.Name == name {
-				continue
-			}
-			for _, dep := range other.Depends {
-				if apkcore.EntryName(strings.TrimPrefix(dep, "!")) == name {
-					fmt.Fprintf(stderr, "%s: %s is required by %s\n", cmd, name, other.Name)
-					return 1
-				}
-			}
-		}
 	}
 	if len(apkNames) == 0 {
 		// Nothing apk installed under that name: the whole job is winget's.
@@ -1198,6 +1167,21 @@ func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 	for _, p := range installed {
 		if !remove[p.Name] {
 			keep = append(keep, p)
+		}
+	}
+	for _, other := range keep {
+		for _, dep := range other.Depends {
+			d := parseDep(dep)
+			meets := func(p *apkcore.Installed) bool { return provides(&p.Package, d) }
+			if d.conflict || slices.ContainsFunc(keep, meets) {
+				continue
+			}
+			for _, name := range names {
+				if meets(byName[name]) {
+					fmt.Fprintf(stderr, "%s: %s is required by %s\n", cmd, name, other.Name)
+					return 1
+				}
+			}
 		}
 	}
 	var freed int64
@@ -1303,22 +1287,15 @@ func upgradePackages(cmd string, c *apkcore.Client, o options, stdout, stderr io
 		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
 		return 1
 	}
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
-		return 1
-	}
 	// An upgrade stays inside the channel the package was installed from: a pin
-	// to @testing is not moved to stable (or the other way) by apk upgrade.
+	// to @testing is not moved to stable (or the other way) by apk upgrade, and
+	// "pkg=1.0-r0" in world holds the package where it is.
 	var names []string
 	for _, p := range installed {
-		tag := channelOf(world, p.Name)
-		newer := bestTagged(indexes, p.Name, tag)
-		if newer != nil && apkcore.CompareVersions(newer.Version, p.Version) > 0 {
-			if tag != "" {
-				names = append(names, p.Name+"@"+tag)
-			} else {
-				names = append(names, p.Name)
-			}
+		spec := worldSpec(world, p.Name)
+		newer := pick(indexes, parseDep(spec))
+		if newer != nil && newer.Name == p.Name && apkcore.CompareVersions(newer.Version, p.Version) > 0 {
+			names = append(names, spec)
 		}
 	}
 	if len(names) == 0 {
@@ -1328,6 +1305,7 @@ func upgradePackages(cmd string, c *apkcore.Client, o options, stdout, stderr io
 		return 0
 	}
 	// Reuse add: it replaces the files and rewrites the entry.
+	o.keepWorld = true
 	return add(cmd, c, o, names, stdout, stderr)
 }
 

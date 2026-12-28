@@ -309,6 +309,93 @@ func TestFailureLeavesNoStrayPackage(t *testing.T) {
 	}
 }
 
+// TestResolveLikeApk runs the cases measured against apk 2.14 and 3.0 on
+// 28.12.2026: each step works on the tree the steps before it left.
+func TestResolveLikeApk(t *testing.T) {
+	stable, testing_ := t.TempDir(), t.TempDir()
+	f := func(name string) map[string]string { return map[string]string{"usr/" + name: name} }
+	writeRepo(t, stable, []pkgSpec{
+		{name: "foo", version: "1.0-r0", files: f("foo")},
+		{name: "fuz", version: "3.5-r0", files: f("fuz")},
+		{name: "lib", version: "1.0-r0", files: f("lib"), extra: "p:so:libx.so.1=1.4\n"},
+		{name: "user", version: "1.0-r0", files: f("user"), depends: []string{"so:libx.so.1"}},
+		{name: "user2", version: "1.0-r0", files: f("user2"), depends: []string{"so:libx.so.1"}},
+		{name: "needsold", version: "1.0-r0", files: f("needsold"), depends: []string{"foo<2"}},
+		{name: "conflold", version: "1.0-r0", files: f("conflold"), depends: []string{"!lib<0.5"}},
+		{name: "conflicter", version: "1.0-r0", files: f("conflicter"), depends: []string{"!lib"}},
+	})
+	writeRepo(t, testing_, []pkgSpec{
+		{name: "foo", version: "2.0-r0", files: f("foo")},
+		{name: "bar", version: "1.0-r0", files: f("bar")},
+		{name: "needsbar", version: "1.0-r0", files: f("needsbar"), depends: []string{"bar"}},
+	})
+	root := newRoot(t)
+	if err := os.WriteFile(apkcore.RepoFilePath(root), []byte(stable+"\n@t "+testing_+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args string
+		code int
+		want string // part of the output
+	}{
+		{"add bar", 1, "only in the tagged repository @t"},
+		{"add foo", 0, "Installing foo (1.0-r0)"},
+		{"upgrade", 0, "nothing to upgrade"}, // 2.0 is in @t only
+		{"add fuz~3.5", 0, "Installing fuz (3.5-r0)"},
+		{"add fuz=~3.4", 1, "no package satisfies"},
+		{"add user", 0, "(1/2) Installing lib"},
+		{"add user2", 0, "(1/1) Installing user2"}, // the installed lib is not installed again
+		{"del lib", 1, "lib is required by user"},
+		{"add conflold", 0, "Installing conflold"},
+		{"add conflicter", 1, "conflicter conflicts with it"},
+		{"add needsold", 0, "Installing needsold"},
+		{"add foo@t", 1, "needsold would be left without foo<2"},
+		{"del needsold", 0, "Purging needsold"},
+		{"add foo@t", 0, "Upgrading foo (1.0-r0 -> 2.0-r0)"},
+		{"add needsbar@t", 0, "(1/2) Installing bar"},
+		{"add lib", 0, "nothing to do"},
+		{"del lib user user2", 0, "Purging lib"},
+	} {
+		code, out, errText := runApk(t, root, append([]string{"--allow-untrusted"}, strings.Fields(c.args)...)...)
+		if code != c.code || !strings.Contains(out+errText, c.want) {
+			t.Fatalf("apk %s = %d %q %q, want %d and %q", c.args, code, out, errText, c.code, c.want)
+		}
+		if c.args == "add lib" {
+			world, _ := apkcore.ReadWorld(root)
+			if got := strings.Join(world, " "); got != "foo@t fuz~3.5 user user2 conflold needsbar@t lib" {
+				t.Fatalf("world: %s", got)
+			}
+		}
+	}
+}
+
+// TestUpgradeRespectsWorld: a pin holds, and a dependency that is upgraded does
+// not become a wanted package.
+func TestUpgradeRespectsWorld(t *testing.T) {
+	repo, root := t.TempDir(), newRoot(t)
+	spec := func(name, version string, deps ...string) pkgSpec {
+		return pkgSpec{name: name, version: version, depends: deps, files: map[string]string{"usr/" + name: version}}
+	}
+	first := []pkgSpec{spec("pinned", "1-r0"), spec("app", "1-r0", "dep"), spec("dep", "1-r0")}
+	writeRepo(t, repo, first)
+	run := func(args ...string) string {
+		t.Helper()
+		code, out, errText := runApk(t, root, append([]string{"-X", repo, "--no-cache", "--allow-untrusted"}, args...)...)
+		if code != 0 {
+			t.Fatal(errText)
+		}
+		return out
+	}
+	run("add", "pinned=1-r0", "app")
+	writeRepo(t, repo, append(first, spec("pinned", "2-r0"), spec("dep", "2-r0")))
+	if out := run("upgrade"); strings.Contains(out, "pinned") || !strings.Contains(out, "Upgrading dep (1-r0 -> 2-r0)") {
+		t.Fatalf("upgrade: %q", out)
+	}
+	if world, _ := apkcore.ReadWorld(root); strings.Join(world, " ") != "pinned=1-r0 app" {
+		t.Fatalf("world: %q", world)
+	}
+}
+
 // TestVersionCompare covers the forms a repository of ours will carry.
 func TestVersionCompare(t *testing.T) {
 	cases := []struct {

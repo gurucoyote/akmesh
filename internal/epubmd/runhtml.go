@@ -26,6 +26,16 @@ images/<name> and the files are written beside it.
 
 // RunHTML is the command line of epub2html.
 func RunHTML(args []string, stdin *os.File, stdout, stderr *os.File) int {
+	w := bufio.NewWriter(stdout)
+	code := runHTML(args, stdin, w, stderr)
+	if err := w.Flush(); err != nil {
+		fmt.Fprintf(stderr, "epub2html: %v\n", err)
+		return 1
+	}
+	return code
+}
+
+func runHTML(args []string, stdin *os.File, w *bufio.Writer, stderr *os.File) int {
 	var files []string
 	out := ""
 	for i := 0; i < len(args); i++ {
@@ -51,8 +61,11 @@ func RunHTML(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		}
 	}
 
-	w := bufio.NewWriter(stdout)
-	defer w.Flush()
+	if out != "" && len(files) > 1 {
+		fmt.Fprintf(stderr, "epub2html: -o takes one book, but %d were named; redirect instead\n", len(files))
+		return 2
+	}
+
 	if len(files) == 0 {
 		data, err := io.ReadAll(stdin)
 		if err != nil {

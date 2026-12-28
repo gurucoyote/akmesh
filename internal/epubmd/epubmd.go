@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"strings"
 
@@ -70,15 +71,15 @@ func Convert(data []byte) (string, error) {
 		// The licence page this tool writes itself (internal/epubgen) is not
 		// the author's text. Read back, it must not become a chapter, or a book
 		// made from a book carries the licence twice.
-		if path.Base(it.Href) == "colophon.xhtml" {
-			continue
-		}
 		body, err := readFile(files, path.Join(base, it.Href))
 		if err != nil {
 			// A missing chapter must not silently shorten the book.
 			return "", err
 		}
-		md := strings.TrimSpace(normalizeTables(htmlmd.Convert(collapseTableWhitespace(bodyOf(string(body))))))
+		if isOwnColophon(it.Href, body) {
+			continue
+		}
+		md := strings.TrimSpace(htmlmd.ConvertGFM(bodyOf(string(body))))
 		if md == "" {
 			continue
 		}
@@ -88,6 +89,12 @@ func Convert(data []byte) (string, error) {
 		return "", errors.New("no readable chapter in the spine")
 	}
 	return strings.Join(chapters, "\n\n") + "\n", nil
+}
+
+// isOwnColophon recognizes that page by its heading as well: other books have a
+// colophon.xhtml too, and theirs is text.
+func isOwnColophon(href string, body []byte) bool {
+	return path.Base(href) == "colophon.xhtml" && bytes.Contains(body, []byte("<h1>Schriften und Lizenzen</h1>"))
 }
 
 // bodyOf returns what stands between <body> and </body>.
@@ -113,108 +120,6 @@ func bodyOf(xhtml string) string {
 	return rest
 }
 
-// collapseTableWhitespace removes the source whitespace between cells.
-//
-// goldmark writes every cell of a table on a line of its own. The HTML converter
-// keeps that whitespace, and a table row then arrives as "Name \n  | Ort" - one
-// cell per line with a hanging pipe. Inside a table the whitespace is not text,
-// so it is removed before the conversion; everywhere else it stays, because a
-// source line break between two words is a space a reader may want.
-func collapseTableWhitespace(s string) string {
-	lower := strings.ToLower(s)
-	var b strings.Builder
-	for {
-		start := strings.Index(lower, "<table")
-		if start < 0 {
-			b.WriteString(s)
-			return b.String()
-		}
-		end := strings.Index(lower[start:], "</table>")
-		if end < 0 {
-			b.WriteString(s)
-			return b.String()
-		}
-		end += start + len("</table>")
-		b.WriteString(s[:start])
-		b.WriteString(collapseBetweenTags(s[start:end]))
-		s = s[end:]
-		lower = strings.ToLower(s)
-	}
-}
-
-// collapseBetweenTags turns ">  \n <" into "><".
-func collapseBetweenTags(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '>' {
-			b.WriteByte(c)
-			j := i + 1
-			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
-				j++
-			}
-			if j < len(s) && s[j] == '<' {
-				i = j - 1
-				continue
-			}
-			// Whitespace before text stays as it is.
-			b.WriteString(s[i+1 : j])
-			i = j - 1
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
-
-// normalizeTables turns the pipe-separated table lines of the HTML converter
-// into GFM tables.
-//
-// html2md has its own contract: it writes a table as cells separated by pipes
-// and deliberately does not claim to be a GFM table (see its test), because a
-// terminal reader only wants the cells. A book is different - its Markdown is
-// read on, and a table without the dash line parses as a paragraph. So the
-// shape is restored here, where the requirement exists, instead of changing the
-// meaning of html2md for everyone.
-func normalizeTables(md string) string {
-	lines := strings.Split(md, "\n")
-	var out []string
-	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		if !strings.Contains(line, " | ") || strings.HasPrefix(strings.TrimSpace(line), "- ") {
-			out = append(out, line)
-			continue
-		}
-		// A table needs at least two rows with the same number of cells; a
-		// single line with a pipe is prose.
-		cells := strings.Count(line, " | ") + 1
-		j := i
-		var rows []string
-		for j < len(lines) && strings.Count(lines[j], " | ")+1 == cells && strings.Contains(lines[j], " | ") {
-			rows = append(rows, lines[j])
-			j++
-		}
-		if len(rows) < 2 {
-			out = append(out, line)
-			continue
-		}
-		// A table needs a blank line in front of it, or the line above swallows
-		// the first row as a paragraph continuation.
-		if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
-			out = append(out, "")
-		}
-		for k, r := range rows {
-			out = append(out, "| "+strings.TrimSpace(r)+" |")
-			if k == 0 {
-				out = append(out, "|"+strings.Repeat(" --- |", cells))
-			}
-		}
-		i = j - 1
-	}
-	return strings.Join(out, "\n")
-}
-
 // rootFilePath follows META-INF/container.xml to the package document.
 func rootFilePath(files map[string]*zip.File) (string, error) {
 	body, err := readFile(files, "META-INF/container.xml")
@@ -233,9 +138,19 @@ func rootFilePath(files map[string]*zip.File) (string, error) {
 	return "", errors.New("container.xml names no package document")
 }
 
-// readFile returns the content of one part.
+// maxPart is the most one part may unpack to. Deflate reaches 1000:1, so a book
+// of a few megabytes could otherwise take all the memory there is.
+const maxPart = 128 << 20
+
+// readFile returns the content of one part. A reference is a URL, so a chapter
+// called "Kapitel 1.xhtml" is asked for as "Kapitel%201.xhtml".
 func readFile(files map[string]*zip.File, name string) ([]byte, error) {
 	f, ok := files[name]
+	if !ok {
+		if plain, err := url.PathUnescape(name); err == nil {
+			f, ok = files[plain]
+		}
+	}
 	if !ok {
 		return nil, fmt.Errorf("part %s is missing", name)
 	}
@@ -244,7 +159,11 @@ func readFile(files map[string]*zip.File, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	data, err := io.ReadAll(io.LimitReader(rc, maxPart+1))
+	if err == nil && len(data) > maxPart {
+		err = fmt.Errorf("part %s unpacks to more than %d MiB", name, maxPart>>20)
+	}
+	return data, err
 }
 
 type container struct {

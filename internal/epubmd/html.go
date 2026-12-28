@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"html"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -19,6 +22,7 @@ import (
 type Image struct {
 	Name string
 	Data []byte
+	part string // where it stands in the book
 }
 
 func htmlOf(data []byte, imagesDir string) (string, []Image, error) {
@@ -69,12 +73,12 @@ func htmlOf(data []byte, imagesDir string) (string, []Image, error) {
 		}
 		// The licence page was written by the converter, not by the author;
 		// carrying it over would put it into the next book twice.
-		if path.Base(it.Href) == "colophon.xhtml" {
-			continue
-		}
 		body, err := readFile(files, path.Join(base, it.Href))
 		if err != nil {
 			return "", nil, err
+		}
+		if isOwnColophon(it.Href, body) {
+			continue
 		}
 		inner := strings.TrimSpace(bodyOf(string(body)))
 		if inner == "" {
@@ -144,36 +148,48 @@ func liftPictures(files map[string]*zip.File, base, chapterHref, body, imagesDir
 			alt = "Bild"
 		}
 		if src == "" || strings.HasPrefix(src, "http") {
-			out.WriteString("[Bild]")
-			continue
-		}
-		name := path.Base(src)
-		data, err := readFile(files, path.Join(base, path.Dir(chapterHref), src))
-		if err != nil {
-			out.WriteString("[Bild]")
-			continue
-		}
-		if imagesDir == "" {
 			out.WriteString("[" + escText(alt) + "]")
 			continue
 		}
-		images = append(images, Image{Name: name, Data: data})
+		part := path.Join(base, path.Dir(chapterHref), src)
+		data, err := readFile(files, part)
+		if err != nil || imagesDir == "" {
+			out.WriteString("[" + escText(alt) + "]")
+			continue
+		}
+		name := imageName(images, part)
+		if !slices.ContainsFunc(images, func(img Image) bool { return img.part == part }) {
+			images = append(images, Image{Name: name, Data: data, part: part})
+		}
 		out.WriteString(`<img src="images/` + escAttr(name) + `" alt="` + escAttr(alt) + `"/>`)
 	}
 	out.WriteString(rest)
 	return out.String(), images
 }
 
+// imageName is the file a picture is written to: the one it has already, or its
+// own name, with a number when a picture from another folder took that.
+func imageName(images []Image, part string) string {
+	base := path.Base(strings.NewReplacer("\\", "/", ":", "/").Replace(part))
+	ext := path.Ext(base)
+	name := base
+	for n := 2; ; n++ {
+		i := slices.IndexFunc(images, func(img Image) bool { return img.Name == name })
+		if i < 0 || images[i].part == part {
+			return name
+		}
+		name = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(base, ext), n, ext)
+	}
+}
+
+var attr = regexp.MustCompile(`\s([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+
 // attrValue reads one attribute out of a tag.
 func attrValue(tag, name string) string {
-	i := strings.Index(tag, name+"=\"")
-	if i < 0 {
-		return ""
+	for _, m := range attr.FindAllStringSubmatch(tag, -1) {
+		if m[1] == name {
+			return html.UnescapeString(m[2] + m[3])
+		}
 	}
-	start := i + len(name) + 2
-	end := strings.Index(tag[start:], "\"")
-	if end < 0 {
-		return ""
-	}
-	return tag[start : start+end]
+	return ""
 }

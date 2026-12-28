@@ -9,16 +9,20 @@
 package shufcmd
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/gurucoyote/akmesh/internal/appname"
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 type options struct {
@@ -58,33 +62,39 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		return 1
 	}
 
-	var lines []string
-	switch {
-	case o.echo:
-		lines = files
-		files = nil
-	case o.inputRange != "":
+	// The input is a count and a function, so that "-i 1-2000000000 -n 1" does
+	// not write down two billion numbers first.
+	var total int
+	var item func(int) string
+	if o.inputRange != "" {
+		if len(files) > 0 {
+			fmt.Fprintf(stderr, "shuf: extra operand '%s'\n", files[0])
+			return 1
+		}
 		lo, hi, ok := parseRange(o.inputRange)
 		if !ok {
 			fmt.Fprintf(stderr, "shuf: invalid input range: %s\n", o.inputRange)
 			return 1
 		}
-		for i := lo; i <= hi; i++ {
-			lines = append(lines, strconv.Itoa(i))
+		total = hi - lo + 1
+		item = func(i int) string { return strconv.Itoa(lo + i) }
+	} else {
+		lines := files
+		if !o.echo {
+			if len(files) == 0 {
+				files = []string{"-"}
+			}
+			lines, err = readLines(files, stdin, o.zeroTerm)
+			if err != nil {
+				fmt.Fprintf(stderr, "shuf: %v\n", err)
+				return 1
+			}
 		}
-		files = nil
-	default:
-		if len(files) == 0 {
-			files = []string{"-"}
-		}
-		lines, err = readLines(files, stdin, o.zeroTerm)
-		if err != nil {
-			fmt.Fprintf(stderr, "shuf: %v\n", err)
-			return 1
-		}
+		total = len(lines)
+		item = func(i int) string { return lines[i] }
 	}
 
-	count := len(lines)
+	count := total
 	if o.count != "" {
 		n, err := strconv.Atoi(o.count)
 		if err != nil || n < 0 {
@@ -92,47 +102,70 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			return 1
 		}
 		count = n
+	} else if o.repeat {
+		count = math.MaxInt // until the reader goes away
 	}
-	if o.repeat && count > 0 && len(lines) == 0 {
+	if o.repeat && count > 0 && total == 0 {
 		fmt.Fprintln(stderr, "shuf: no lines to repeat")
 		return 1
 	}
-
-	out := make([]string, 0, count)
-	if o.repeat {
-		for i := 0; i < count; i++ {
-			out = append(out, lines[src.intn(len(lines))])
-		}
-	} else {
-		perm := append([]string(nil), lines...)
-		shuffle(perm, src)
-		if count < len(perm) {
-			perm = perm[:count]
-		}
-		out = perm
+	if !o.repeat {
+		count = min(count, total)
 	}
 
+	dest := stdout
+	if o.output != "" {
+		// Only now: the output may be the file that was read.
+		if dest, err = os.Create(o.output); err != nil {
+			fmt.Fprintf(stderr, "shuf: %v\n", err)
+			return 1
+		}
+	}
 	sep := byte('\n')
 	if o.zeroTerm {
 		sep = 0
 	}
-	var buf []byte
-	for _, l := range out {
-		buf = append(buf, l...)
-		buf = append(buf, sep)
-	}
-	if o.output != "" {
-		if err := os.WriteFile(o.output, buf, 0o644); err != nil {
-			fmt.Fprintf(stderr, "shuf: %s: %v\n", o.output, err)
-			return 1
+	out := bufio.NewWriter(dest)
+	// Fisher-Yates from the front, so every permutation is equally likely; moved
+	// holds only the positions that no longer have their own item.
+	moved := map[int]int{}
+	at := func(i int) int {
+		if v, ok := moved[i]; ok {
+			return v
 		}
-		return 0
+		return i
 	}
-	if _, err := stdout.Write(buf); err != nil {
-		fmt.Fprintf(stderr, "shuf: write failed: %v\n", err)
-		return 1
+	code := 0
+	for i := 0; i < count; i++ {
+		var pick int
+		if o.repeat {
+			pick, err = src.intn(total)
+		} else {
+			var j int
+			j, err = src.intn(total - i)
+			j += i
+			pick = at(j)
+			moved[j] = at(i)
+			delete(moved, i)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "shuf: %v\n", err)
+			code = 1
+			break
+		}
+		out.WriteString(item(pick))
+		if out.WriteByte(sep) != nil {
+			break
+		}
 	}
-	return 0
+	code = textout.Finish(out, "shuf", stderr, code, 1)
+	if o.output != "" {
+		if err := dest.Close(); err != nil && code == 0 {
+			fmt.Fprintf(stderr, "shuf: %v\n", err)
+			code = 1
+		}
+	}
+	return code
 }
 
 // source yields uniformly distributed indices. It reads from --random-source
@@ -153,36 +186,22 @@ func newSource(path string) (*source, error) {
 }
 
 // intn returns a number in [0, n).
-func (s *source) intn(n int) int {
+func (s *source) intn(n int) (int, error) {
 	if n <= 1 {
-		return 0
+		return 0, nil
 	}
 	if s.file == nil {
 		v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
 		if err != nil {
-			// crypto/rand failing is not something to paper over with a
-			// predictable fallback; the caller asked for a shuffle.
-			return 0
+			return 0, err
 		}
-		return int(v.Int64())
+		return int(v.Int64()), nil
 	}
 	b := make([]byte, 8)
-	if _, err := s.file.Read(b); err != nil {
-		return 0
+	if _, err := io.ReadFull(s.file, b); err != nil {
+		return 0, fmt.Errorf("%s: end of file", s.file.Name())
 	}
-	var v uint64
-	for _, c := range b {
-		v = v<<8 | uint64(c)
-	}
-	return int(v % uint64(n))
-}
-
-// shuffle is Fisher-Yates, so every permutation is equally likely.
-func shuffle(s []string, src *source) {
-	for i := len(s) - 1; i > 0; i-- {
-		j := src.intn(i + 1)
-		s[i], s[j] = s[j], s[i]
-	}
+	return int(binary.BigEndian.Uint64(b) % uint64(n)), nil
 }
 
 func parseRange(s string) (int, int, bool) {
@@ -192,7 +211,7 @@ func parseRange(s string) (int, int, bool) {
 	}
 	lo, err1 := strconv.Atoi(strings.TrimSpace(loStr))
 	hi, err2 := strconv.Atoi(strings.TrimSpace(hiStr))
-	if err1 != nil || err2 != nil || hi < lo {
+	if err1 != nil || err2 != nil || lo < 0 || hi < lo-1 || hi-lo == math.MaxInt {
 		return 0, 0, false
 	}
 	return lo, hi, true

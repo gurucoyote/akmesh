@@ -1,6 +1,7 @@
 package shufcmd
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -123,4 +124,47 @@ func TestUsageErrorsExit1(t *testing.T) {
 			t.Errorf("%v: exit %d, want 1", args, code)
 		}
 	}
+}
+
+// TestHugeRange: a few numbers out of a huge range need no list of all of them.
+func TestHugeRange(t *testing.T) {
+	code, out := runShuf(t, []string{"-i", "1-2000000000000", "-n", "3"}, "")
+	if got := lines(out); code != 0 || len(got) != 3 {
+		t.Fatalf("exit %d, %q", code, got)
+	}
+	if code, out := runShuf(t, []string{"-i", "5-4"}, ""); code != 0 || out != "" {
+		t.Fatalf("empty range: exit %d, %q", code, out)
+	}
+	if code, _ := runShuf(t, []string{"-i", "1-3", "file"}, ""); code != 1 {
+		t.Fatalf("extra operand: exit %d", code)
+	}
+}
+
+// TestShortRandomSource: when the source runs out the rest must not come
+// out in a fixed order.
+func TestShortRandomSource(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	if err := os.WriteFile(src, []byte("12345678"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := runShuf(t, []string{"--random-source=" + src, "-i", "1-100"}, ""); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+}
+
+// TestRepeatWithoutCountIsEndless: -r alone goes on until its output fails.
+func TestRepeatWithoutCountIsEndless(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	done := make(chan struct{})
+	go func() { Run([]string{"-r", "-e", "a"}, nil, w, os.Stderr); close(done) }()
+	buf := make([]byte, 100000)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	<-done
 }

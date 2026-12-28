@@ -158,3 +158,20 @@ func TestZstdKeepsSourceWithK(t *testing.T) {
 		t.Errorf("compressed file missing: %v", err)
 	}
 }
+
+// TestEnvsubstFormat: measured with gettext's envsubst.
+func TestEnvsubstFormat(t *testing.T) {
+	t.Setenv("HOST", "db.local")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "a$db.local\n"},                       // $$ is no escape
+		{[]string{""}, "a$$HOST\n"},                 // names nothing, so nothing changes
+		{[]string{"-v", "$B ${HOST}"}, "B\nHOST\n"}, // the names of the format
+	} {
+		if out, code := captureIn(t, runEnvsubst, c.args, "a$$HOST\n"); code != 0 || out != c.want {
+			t.Errorf("envsubst %q: got %q, exit %d, want %q", c.args, out, code, c.want)
+		}
+	}
+}

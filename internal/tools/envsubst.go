@@ -20,7 +20,7 @@ import (
 
 func runEnvsubst(args []string, stdin, stdout, stderr *os.File) int {
 	only := []string(nil)
-	list := false
+	list, format := false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -32,9 +32,16 @@ func runEnvsubst(args []string, stdin, stdout, stderr *os.File) int {
 		case strings.HasPrefix(a, "-") && a != "-":
 			return envsubstUsage(stderr, fmt.Sprintf("unknown option %q", a))
 		default:
-			// A shell format names the variables to substitute.
+			// A shell format names the variables to substitute, maybe none.
+			format = true
 			only = append(only, envsubstNames(a)...)
 		}
+	}
+	if list && format {
+		for _, n := range only {
+			fmt.Fprintln(stdout, n)
+		}
+		return 0
 	}
 	data, err := io.ReadAll(stdin)
 	if err != nil {
@@ -42,7 +49,7 @@ func runEnvsubst(args []string, stdin, stdout, stderr *os.File) int {
 		return 1
 	}
 	allowed := func(name string) bool {
-		if len(only) == 0 {
+		if !format {
 			return true
 		}
 		for _, n := range only {
@@ -55,7 +62,7 @@ func runEnvsubst(args []string, stdin, stdout, stderr *os.File) int {
 	if list {
 		seen := map[string]bool{}
 		for _, n := range envsubstNames(string(data)) {
-			if !seen[n] && allowed(n) {
+			if !seen[n] {
 				seen[n] = true
 				fmt.Fprintln(stdout, n)
 			}
@@ -68,11 +75,6 @@ func runEnvsubst(args []string, stdin, stdout, stderr *os.File) int {
 		c := data[i]
 		if c != '$' {
 			out.WriteByte(c)
-			continue
-		}
-		if i+1 < len(data) && data[i+1] == '$' {
-			out.WriteByte('$')
-			i++
 			continue
 		}
 		name, width := envsubstParse(data[i+1:])

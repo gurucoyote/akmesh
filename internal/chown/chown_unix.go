@@ -17,9 +17,9 @@ import (
 
 // Run implements chown [-R] [-h] [-v] [-c] [-f] OWNER[:GROUP] FILE...
 //
-// OWNER may be a name or a number; ":GROUP", "OWNER.GROUP" and a bare ":GROUP"
-// (group only) are understood, and a missing part is left unchanged, which is
-// what chown's -1 means.
+// OWNER may be a name or a number; "OWNER.GROUP", "OWNER:" (with its login group)
+// and a bare ":GROUP" (group only) are understood, and a missing part is left
+// unchanged, which is what chown's -1 means.
 func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	recursive := false
 	noDeref := false
@@ -55,6 +55,9 @@ func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, "chown: usage: chown [-R] [-h] [-v] OWNER[:GROUP] FILE...")
 		return 1
 	}
+	// A tree is walked without following links, and the links themselves change:
+	// one that points at /etc/shadow would hand that file over otherwise.
+	noDeref = noDeref || recursive
 	uid, gid, err := parseOwner(rest[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "chown: %v\n", err)
@@ -120,16 +123,26 @@ func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 // parseOwner reads "user", "user:group", "user.group" or ":group".
 func parseOwner(spec string) (int, int, error) {
 	uid, gid := -1, -1
-	user, group := spec, ""
-	if i := strings.IndexAny(spec, ":."); i >= 0 {
-		user, group = spec[:i], spec[i+1:]
+	user, group, colon := strings.Cut(spec, ":")
+	if !colon {
+		// The old "user.group" counts only when no user has that name.
+		if _, _, err := lookupUser(spec); err != nil {
+			user, group, _ = strings.Cut(spec, ".")
+		}
 	}
 	if user != "" {
-		n, err := lookupUser(user)
+		n, login, err := lookupUser(user)
 		if err != nil {
 			return 0, 0, err
 		}
 		uid = n
+		if colon && group == "" {
+			// "user:" means the user's login group; a bare number has none.
+			if login < 0 {
+				return 0, 0, fmt.Errorf("invalid spec: '%s'", spec)
+			}
+			gid = login
+		}
 	}
 	if group != "" {
 		n, err := lookupGroup(group)
@@ -144,36 +157,40 @@ func parseOwner(spec string) (int, int, error) {
 	return uid, gid, nil
 }
 
-// lookupUser accepts a name from /etc/passwd or a plain number.
-func lookupUser(s string) (int, error) {
-	if n, err := strconv.Atoi(s); err == nil {
-		if n < 0 {
-			return 0, fmt.Errorf("invalid user '%s'", s)
-		}
-		return n, nil
+// parseID reads a number that fits an id. The last one of the range means "leave
+// it alone" to the kernel, and a larger one would wrap around to root.
+func parseID(s string) (int, bool) {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return int(n), err == nil && n != 1<<32-1
+}
+
+// lookupUser accepts a name from /etc/passwd or a plain number, and returns the
+// login group too: -1 for a number.
+func lookupUser(s string) (uid, gid int, err error) {
+	if n, ok := parseID(s); ok {
+		return n, -1, nil
 	}
 	data, err := os.ReadFile("/etc/passwd")
 	if err != nil {
-		return 0, fmt.Errorf("invalid user '%s': cannot read /etc/passwd: %v", s, err)
+		return 0, 0, fmt.Errorf("invalid user '%s': cannot read /etc/passwd: %v", s, err)
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		f := strings.Split(line, ":")
 		if len(f) < 4 || f[0] != s {
 			continue
 		}
-		if n, err := strconv.Atoi(f[2]); err == nil {
-			return n, nil
+		uid, ok := parseID(f[2])
+		gid, gidOK := parseID(f[3])
+		if ok && gidOK {
+			return uid, gid, nil
 		}
 	}
-	return 0, fmt.Errorf("invalid user '%s'", s)
+	return 0, 0, fmt.Errorf("invalid user '%s'", s)
 }
 
 // lookupGroup accepts a name from /etc/group or a plain number.
 func lookupGroup(s string) (int, error) {
-	if n, err := strconv.Atoi(s); err == nil {
-		if n < 0 {
-			return 0, fmt.Errorf("invalid group '%s'", s)
-		}
+	if n, ok := parseID(s); ok {
 		return n, nil
 	}
 	data, err := os.ReadFile("/etc/group")

@@ -15,10 +15,7 @@ func TestDiffReplaysToTarget(t *testing.T) {
 	for range 200 {
 		a := randomLines(rng, alphabet)
 		b := randomLines(rng, alphabet)
-		ops, err := diffLines(a, b, diffOptions{})
-		if err != nil {
-			t.Fatalf("diffLines: %v", err)
-		}
+		ops := diffLines(a, b, diffOptions{})
 		var got []string
 		for _, op := range ops {
 			if op.kind != opInsert {
@@ -50,10 +47,7 @@ func TestHunkHeaderCounts(t *testing.T) {
 	for range 100 {
 		a := randomLines(rng, alphabet)
 		b := randomLines(rng, alphabet)
-		ops, err := diffLines(a, b, diffOptions{})
-		if err != nil {
-			t.Fatalf("diffLines: %v", err)
-		}
+		ops := diffLines(a, b, diffOptions{})
 		for _, h := range hunks(ops) {
 			aCount, bCount := 0, 0
 			for _, line := range h.lines {
@@ -82,10 +76,7 @@ func TestHunkHeaderCounts(t *testing.T) {
 func TestHunkStartsLineUp(t *testing.T) {
 	a := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
 	b := []string{"1", "2", "3", "4X", "5", "6", "7", "8", "9", "10", "11", "12Y"}
-	ops, err := diffLines(a, b, diffOptions{})
-	if err != nil {
-		t.Fatalf("diffLines: %v", err)
-	}
+	ops := diffLines(a, b, diffOptions{})
 	hs := hunks(ops)
 	if len(hs) != 2 {
 		t.Fatalf("expected two hunks, got %d", len(hs))

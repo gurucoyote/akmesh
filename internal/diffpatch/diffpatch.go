@@ -2,6 +2,8 @@ package diffpatch
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,16 +30,29 @@ type diffOptions struct {
 	newFile           bool
 	unified           bool
 	labelA, labelB    string
+	inTree            bool   // the files come from a comparison of two directories
+	given             string // the options as typed, for the line before each pair of files
 }
+
+// noEOL is what the last line of a file without a final newline carries, so
+// that it differs from the same line with one and prints as GNU prints it.
+const noEOL = "\n\\ No newline at end of file"
 
 // normalise is the form a line takes in the comparison; the printed line stays
 // the original one, exactly as GNU diff prints it.
 func (o diffOptions) normalise(s string) string {
 	out := s
+	if o.ignoreAllSpace || o.ignoreSpaceChange {
+		out = strings.TrimSuffix(out, noEOL)
+	}
 	if o.ignoreAllSpace {
 		out = strings.Join(strings.Fields(out), "")
 	} else if o.ignoreSpaceChange {
-		out = strings.Join(strings.Fields(out), " ")
+		lead := ""
+		if strings.TrimLeft(out, " \t") != out {
+			lead = " " // only the amount of space is ignored, not whether there is any
+		}
+		out = lead + strings.Join(strings.Fields(out), " ")
 	}
 	if o.ignoreCase {
 		out = strings.ToLower(out)
@@ -121,51 +136,82 @@ func runDiff(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintln(stderr, "usage: diff [-u] [-r] [-N] [-q] [-i] [-w] [-b] [-L LABEL -L LABEL] FILE1 FILE2\n       without -u the normal format is written, as GNU does")
 		return 2
 	}
-	if opts.labelA == "" {
-		opts.labelA = files[0]
+	for _, a := range args {
+		if len(a) > 1 && a[0] == '-' {
+			opts.given += a + " "
+		}
 	}
-	if opts.labelB == "" {
-		opts.labelB = files[1]
+	isDir := func(name string) bool {
+		info, err := os.Stat(name)
+		return err == nil && info.IsDir()
 	}
-	infoA, errA := os.Stat(files[0])
-	infoB, errB := os.Stat(files[1])
+	dirA, dirB := isDir(files[0]), isDir(files[1])
 	switch {
-	case errA == nil && infoA.IsDir():
+	case dirA && dirB, opts.recursive && opts.newFile && (dirA || dirB):
 		return diffDirectories(files[0], files[1], opts, stdout, stderr)
-	case errB == nil && infoB.IsDir():
-		return diffDirectories(files[0], files[1], opts, stdout, stderr)
+	case dirA && files[1] != "-":
+		// "diff dir file" means the file of that name in dir.
+		files[0] = filepath.Join(files[0], filepath.Base(files[1]))
+	case dirB && files[0] != "-":
+		files[1] = filepath.Join(files[1], filepath.Base(files[0]))
 	}
-	return diffFiles(files[0], files[1], opts.labelA, opts.labelB, opts, stdout, stderr)
+	return diffFiles(files[0], files[1], opts, stdin, stdout, stderr)
 }
 
-// diffFiles compares one pair and returns the GNU exit status: 0 same, 1
-// different, 2 trouble.
 // stamp is the timestamp column of a unified diff header. A file that does not
 // exist is the epoch, which is what GNU prints for a side that only -N invented.
 func stamp(name string) string {
 	when := time.Unix(0, 0).UTC()
+	if name == "-" {
+		when = time.Now()
+	}
 	if info, err := os.Stat(name); err == nil {
 		when = info.ModTime()
 	}
 	return when.Format("2006-01-02 15:04:05.000000000 -0700")
 }
 
-func diffFiles(nameA, nameB, labelA, labelB string, opts diffOptions, stdout, stderr *os.File) int {
-	a, err := readLinesNoNL(nameA)
-	if err != nil && !(opts.newFile && os.IsNotExist(err)) {
-		fmt.Fprintf(stderr, "diff: %v\n", err)
-		return 2
+// head is the name part of a unified header: a label stands alone, a file name
+// has its timestamp behind it.
+func head(name, label string) string {
+	if label != "" {
+		return label
 	}
-	b, err := readLinesNoNL(nameB)
-	if err != nil && !(opts.newFile && os.IsNotExist(err)) {
-		fmt.Fprintf(stderr, "diff: %v\n", err)
-		return 2
+	return name + "\t" + stamp(name)
+}
+
+// diffFiles compares one pair and returns the GNU exit status: 0 same, 1
+// different, 2 trouble.
+func diffFiles(nameA, nameB string, opts diffOptions, stdin, stdout, stderr *os.File) int {
+	if nameA == "-" && nameB == "-" {
+		return 0
 	}
-	ops, err := diffLines(a, b, opts)
-	if err != nil {
-		fmt.Fprintf(stderr, "diff: %v\n", err)
+	var data [2][]byte
+	missing := 0
+	for i, name := range []string{nameA, nameB} {
+		var err error
+		if name == "-" {
+			data[i], err = io.ReadAll(stdin)
+		} else {
+			data[i], err = os.ReadFile(name)
+		}
+		if opts.newFile && os.IsNotExist(err) && missing == 0 {
+			missing++
+			continue
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "diff: %v\n", err)
+			return 2
+		}
+	}
+	if bytes.Equal(data[0], data[1]) {
+		return 0
+	}
+	if bytes.IndexByte(data[0], 0) >= 0 || bytes.IndexByte(data[1], 0) >= 0 {
+		fmt.Fprintf(stdout, "Binary files %s and %s differ\n", nameA, nameB)
 		return 1
 	}
+	ops := diffLines(splitLines(data[0]), splitLines(data[1]), opts)
 	// Equal lines can still fill the script; what matters is whether any hunk
 	// came out of it. Checking len(ops) alone printed empty headers for files
 	// that differ only in case or spacing.
@@ -177,6 +223,11 @@ func diffFiles(nameA, nameB, labelA, labelB string, opts diffOptions, stdout, st
 		fmt.Fprintf(stdout, "Files %s and %s differ\n", nameA, nameB)
 		return 1
 	}
+	if opts.inTree {
+		// GNU names the file pair before each diff so a reader can tell which
+		// files the hunks belong to.
+		fmt.Fprintf(stdout, "diff %s%s %s\n", opts.given, nameA, nameB)
+	}
 	if !opts.unified {
 		// GNU's normal format is the default: "2c2" and the two lines, no
 		// header. An agent types "diff a b" and expects this (measured
@@ -184,26 +235,29 @@ func diffFiles(nameA, nameB, labelA, labelB string, opts diffOptions, stdout, st
 		writeNormal(stdout, hs)
 		return 1
 	}
-	if opts.recursive {
-		// GNU names the file pair before each diff so a reader can tell which
-		// files the hunks belong to.
-		flags := "diff -r"
-		if opts.newFile {
-			flags += " -N"
-		}
-		fmt.Fprintf(stdout, "%s %s %s\n", flags, nameA, nameB)
-	}
 	// GNU puts the file's timestamp behind the name, separated by a tab, so
 	// patch -p0 can find the file without being told its name (measured
 	// 23.11.2026: "--- d1.txt\t2026-11-23 19:44:46.581456399 +0000").
-	fmt.Fprintf(stdout, "--- %s\t%s\n+++ %s\t%s\n", labelA, stamp(nameA), labelB, stamp(nameB))
+	fmt.Fprintf(stdout, "--- %s\n+++ %s\n", head(nameA, opts.labelA), head(nameB, opts.labelB))
 	for _, h := range hs {
-		fmt.Fprintf(stdout, "@@ -%d,%d +%d,%d @@\n", h.aStart, h.aCount, h.bStart, h.bCount)
+		fmt.Fprintf(stdout, "@@ -%s +%s @@\n", uniRange(h.aStart, h.aCount), uniRange(h.bStart, h.bCount))
 		for _, line := range h.lines {
 			fmt.Fprintln(stdout, line)
 		}
 	}
 	return 1
+}
+
+// uniRange writes a range of a hunk header. An empty one names the line before
+// it: "0,0" is what patch takes for a new file.
+func uniRange(start, count int) string {
+	switch count {
+	case 0:
+		return strconv.Itoa(start-1) + ",0"
+	case 1:
+		return strconv.Itoa(start)
+	}
+	return strconv.Itoa(start) + "," + strconv.Itoa(count)
 }
 
 // numRange writes "N" for a single line and "N,M" for a span, the way GNU
@@ -263,61 +317,86 @@ func writeNormal(stdout io.Writer, hs []hunk) {
 // not depend on the file system. A name that exists on one side only is
 // "Only in ..." unless -N turns the missing side into an empty file.
 func diffDirectories(dirA, dirB string, opts diffOptions, stdout, stderr *os.File) int {
-	seen := map[string]bool{}
-	for _, root := range []string{dirA, dirB} {
+	opts.inTree = true
+	in := [2]map[string]bool{{}, {}}
+	var names []string
+	for i, root := range []string{dirA, dirB} {
 		entries, err := os.ReadDir(root)
-		if err != nil {
+		if err != nil && !(opts.newFile && os.IsNotExist(err)) {
 			fmt.Fprintf(stderr, "diff: %v\n", err)
 			return 2
 		}
 		for _, e := range entries {
-			seen[e.Name()] = true
+			in[i][e.Name()] = true
+			if i == 0 || !in[0][e.Name()] {
+				names = append(names, e.Name())
+			}
 		}
-	}
-	names := make([]string, 0, len(seen))
-	for name := range seen {
-		names = append(names, name)
 	}
 	sort.Strings(names)
 
 	code := 0
 	for _, name := range names {
 		pathA, pathB := filepath.Join(dirA, name), filepath.Join(dirB, name)
-		infoA, errA := os.Stat(pathA)
-		infoB, errB := os.Stat(pathB)
-		switch {
-		case errA == nil && errB == nil && infoA.IsDir() && infoB.IsDir():
-			if c := diffDirectories(pathA, pathB, opts, stdout, stderr); c > code {
-				code = c
-			}
-			continue
-		case errA == nil && errB == nil && infoA.IsDir() != infoB.IsDir():
-			fmt.Fprintf(stderr, "diff: %s and %s: one is a directory, the other a file\n", pathA, pathB)
-			code = 2
-			continue
-		case (errA != nil || errB != nil) && !opts.newFile:
+		if !opts.newFile && in[0][name] != in[1][name] {
 			only := dirA
-			if errA != nil {
+			if in[1][name] {
 				only = dirB
 			}
 			fmt.Fprintf(stdout, "Only in %s: %s\n", only, name)
-			if code < 1 {
-				code = 1
-			}
+			code = max(code, 1)
 			continue
 		}
-		if !opts.recursive && (errA != nil || errB != nil) {
-			fmt.Fprintf(stdout, "Only in %s: %s\n", dirA, name)
-			if code < 1 {
-				code = 1
-			}
+		kindA, errA := kind(pathA, in[0][name])
+		kindB, errB := kind(pathB, in[1][name])
+		if err := errors.Join(errA, errB); err != nil {
+			fmt.Fprintf(stderr, "diff: %v\n", err)
+			code = 2
 			continue
 		}
-		if c := diffFiles(pathA, pathB, pathA, pathB, opts, stdout, stderr); c > code {
-			code = c
+		if kindA == "" {
+			kindA = kindB
+		} else if kindB == "" {
+			kindB = kindA
+		}
+		switch {
+		case kindA == "directory" && kindB == "directory" && opts.recursive:
+			code = max(code, diffDirectories(pathA, pathB, opts, stdout, stderr))
+		case kindA == "directory" && kindB == "directory":
+			fmt.Fprintf(stdout, "Common subdirectories: %s and %s\n", pathA, pathB)
+		case strings.HasPrefix(kindA, "regular") && strings.HasPrefix(kindB, "regular"):
+			code = max(code, diffFiles(pathA, pathB, opts, nil, stdout, stderr))
+		default:
+			// Opening a pipe would wait for ever, so only the kinds are named.
+			fmt.Fprintf(stdout, "File %s is a %s while file %s is a %s\n", pathA, kindA, pathB, kindB)
+			code = max(code, 1)
 		}
 	}
 	return code
+}
+
+// kind names the type of a file as GNU does, "" for one that is not there.
+func kind(name string, exists bool) (string, error) {
+	if !exists {
+		return "", nil
+	}
+	info, err := os.Stat(name)
+	if err != nil {
+		return "", err
+	}
+	switch m := info.Mode(); {
+	case m.IsDir():
+		return "directory", nil
+	case m.IsRegular() && info.Size() == 0:
+		return "regular empty file", nil
+	case m.IsRegular():
+		return "regular file", nil
+	case m&os.ModeNamedPipe != 0:
+		return "fifo", nil
+	case m&os.ModeSocket != 0:
+		return "socket", nil
+	}
+	return "special file", nil
 }
 
 type opKind int
@@ -333,10 +412,13 @@ type opLine struct {
 	text string
 }
 
-// diffLines produces a line edit script with a plain longest-common-subsequence
-// table. Files with more than about 20 million cell pairs are refused instead
-// of eating the memory.
-func diffLines(a, b []string, opts diffOptions) ([]opLine, error) {
+// maxEdits bounds the search of diffLines: its memory grows with the square of
+// the edits, 100 MB at this number.
+const maxEdits = 5000
+
+// diffLines produces the shortest line edit script (Myers, "An O(ND) Difference
+// Algorithm"), so the cost follows the changes and not the size of the files.
+func diffLines(a, b []string, opts diffOptions) []opLine {
 	// The comparison runs on normalised copies; the script keeps the original
 	// lines so -i and -w change only what counts as equal.
 	normA := make([]string, len(a))
@@ -347,47 +429,97 @@ func diffLines(a, b []string, opts diffOptions) ([]opLine, error) {
 	for i, s := range b {
 		normB[i] = opts.normalise(s)
 	}
-	n, m := len(a), len(b)
-	if n*m > 20000000 {
-		return nil, fmt.Errorf("input too large for this diff (%d x %d lines)", n, m)
-	}
-	// table[i][j] = length of the LCS of a[i:] and b[j:]
-	table := make([][]int32, n+1)
-	for i := range table {
-		table[i] = make([]int32, m+1)
-	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if normA[i] == normB[j] {
-				table[i][j] = table[i+1][j+1] + 1
-				continue
-			}
-			table[i][j] = max(table[i+1][j], table[i][j+1])
-		}
-	}
+	keepA, keepB := matches(normA, normB)
+
 	var ops []opLine
-	i, j := 0, 0
-	for i < n && j < m {
+	for i, j := 0, 0; i < len(a) || j < len(b); {
 		switch {
-		case normA[i] == normB[j]:
+		case i < len(a) && !keepA[i]:
+			ops = append(ops, opLine{opDelete, a[i]})
+			i++
+		case j < len(b) && !keepB[j]:
+			ops = append(ops, opLine{opInsert, b[j]})
+			j++
+		default:
 			ops = append(ops, opLine{opEqual, a[i]})
 			i++
 			j++
-		case table[i+1][j] >= table[i][j+1]:
-			ops = append(ops, opLine{opDelete, a[i]})
-			i++
-		default:
-			ops = append(ops, opLine{opInsert, b[j]})
-			j++
 		}
 	}
-	for ; i < n; i++ {
-		ops = append(ops, opLine{opDelete, a[i]})
+	return ops
+}
+
+// matches marks the lines of a and b that stay; the marked ones pair up in order.
+func matches(a, b []string) (keepA, keepB []bool) {
+	keepA, keepB = make([]bool, len(a)), make([]bool, len(b))
+	from, endA, endB := 0, len(a), len(b)
+	for ; from < endA && from < endB && a[from] == b[from]; from++ {
+		keepA[from], keepB[from] = true, true
 	}
-	for ; j < m; j++ {
-		ops = append(ops, opLine{opInsert, b[j]})
+	for ; endA > from && endB > from && a[endA-1] == b[endB-1]; endA, endB = endA-1, endB-1 {
+		keepA[endA-1], keepB[endB-1] = true, true
 	}
-	return ops, nil
+	a, b = a[from:endA], b[from:endB]
+	n, m := len(a), len(b)
+
+	// ends[k+d] is how far a path with d edits gets in a on the diagonal k = x-y;
+	// trace keeps the state before each round for the way back.
+	var trace [][]int32
+	ends := []int32{0}
+	limit := min(n+m, maxEdits)
+	found := false
+	for d := 0; d <= limit && !found; d++ {
+		next := make([]int32, 2*d+1)
+		for k := -d; k <= d; k += 2 {
+			x := 0
+			if d > 0 {
+				x, _ = step(ends, d, k)
+			}
+			y := x - k
+			for x < n && y < m && a[x] == b[y] {
+				x++
+				y++
+			}
+			next[k+d] = int32(x)
+			if k == n-m && x >= n {
+				found = true
+				break
+			}
+		}
+		trace = append(trace, next)
+		ends = next
+	}
+	if !found {
+		// shortcut: past maxEdits the middle is one block of deletions and
+		// insertions, correct but not minimal; use the linear-space variant if
+		// that ever matters.
+		return keepA, keepB
+	}
+	x, y := n, m
+	for d := len(trace) - 1; d >= 0; d-- {
+		start, prevK := 0, 0
+		if d > 0 {
+			start, prevK = step(trace[d-1], d, x-y)
+		}
+		for ; x > start; x, y = x-1, y-1 {
+			keepA[from+x-1], keepB[from+y-1] = true, true
+		}
+		if d > 0 {
+			x = int(trace[d-1][prevK+d-1])
+			y = x - prevK
+		}
+	}
+	return keepA, keepB
+}
+
+// step gives the best start on diagonal k for a path with d edits, from the ends
+// of the paths with one edit less, and the diagonal it comes from.
+func step(ends []int32, d, k int) (x, from int) {
+	at := func(k int) int { return int(ends[k+d-1]) }
+	if k == -d || k != d && at(k-1) < at(k+1) {
+		return at(k + 1), k + 1 // an insertion
+	}
+	return at(k-1) + 1, k - 1 // a deletion
 }
 
 type hunk struct {
@@ -397,7 +529,7 @@ type hunk struct {
 }
 
 // hunks groups the edit script into unified hunks with context. Two changes
-// belong to the same hunk when they are at most 2*context lines apart.
+// belong to the same hunk when at most 2*context lines stand between them.
 func hunks(ops []opLine) []hunk {
 	var changed []int
 	for i, op := range ops {
@@ -412,7 +544,7 @@ func hunks(ops []opLine) []hunk {
 	start := changed[0]
 	last := changed[0]
 	for _, idx := range changed[1:] {
-		if idx-last > 2*contextLines {
+		if idx-last > 2*contextLines+1 {
 			groups = append(groups, [2]int{start, last})
 			start = idx
 		}
@@ -710,16 +842,14 @@ func stripName(name string, count int) string {
 	return strings.Join(parts[count:], "/")
 }
 
-func readLinesNoNL(name string) ([]string, error) {
-	data, err := os.ReadFile(name)
-	if err != nil {
-		return nil, err
+func splitLines(data []byte) []string {
+	if len(data) == 0 {
+		return nil
 	}
-	text := string(data)
-	if text == "" {
-		return nil, nil
+	text, ended := strings.CutSuffix(string(data), "\n")
+	lines := strings.Split(text, "\n")
+	if !ended {
+		lines[len(lines)-1] += noEOL
 	}
-	text = strings.TrimSuffix(text, "\n")
-	text = strings.TrimSuffix(text, "\r")
-	return strings.Split(text, "\n"), nil
+	return lines
 }

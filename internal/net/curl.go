@@ -4,6 +4,7 @@ package net
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -60,23 +61,27 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				if !ok {
 					return curlUsage(stderr, "--data needs a value")
 				}
-				opts.Data = append(opts.Data, v)
+				data, err := dataValue(v, stdin, true)
+				if err != nil {
+					return curlUsage(stderr, err.Error())
+				}
+				opts.Data = append(opts.Data, data)
 			case "data-raw":
 				v, ok := takeValue()
 				if !ok {
 					return curlUsage(stderr, "--data-raw needs a value")
 				}
-				opts.DataRaw = v
+				opts.Data = append(opts.Data, v)
 			case "data-binary":
 				v, ok := takeValue()
 				if !ok {
 					return curlUsage(stderr, "--data-binary needs a value")
 				}
-				if after, ok0 := strings.CutPrefix(v, "@"); ok0 {
-					opts.DataFile = after
-				} else {
-					opts.DataRaw = v
+				data, err := dataValue(v, stdin, false)
+				if err != nil {
+					return curlUsage(stderr, err.Error())
 				}
+				opts.Data = append(opts.Data, data)
 			case "form":
 				v, ok := takeValue()
 				if !ok {
@@ -269,7 +274,7 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 						i++
 						value = args[i]
 					}
-					if code := applyCurlShort(ch, value, &opts, stderr); code != 0 {
+					if code := applyCurlShort(ch, value, &opts, stdin, stderr); code != 0 {
 						return code
 					}
 					pos = len(cluster)
@@ -304,14 +309,41 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	return runNet(opts, stdin, stdout, stderr)
 }
 
-func applyCurlShort(ch byte, value string, opts *netOptions, stderr *os.File) int {
+// dataValue reads what -d and --data-binary take: text, @FILE, or @- for stdin.
+// -d drops line ends and NUL bytes of a file, as curl does.
+func dataValue(v string, stdin *os.File, strip bool) (string, error) {
+	file, ok := strings.CutPrefix(v, "@")
+	if !ok {
+		return v, nil
+	}
+	var data []byte
+	var err error
+	if file == "-" {
+		data, err = io.ReadAll(stdin)
+	} else {
+		data, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return "", err
+	}
+	if strip {
+		return strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(string(data)), nil
+	}
+	return string(data), nil
+}
+
+func applyCurlShort(ch byte, value string, opts *netOptions, stdin, stderr *os.File) int {
 	switch ch {
 	case 'X':
 		opts.Method = strings.ToUpper(value)
 	case 'H':
 		opts.Headers = append(opts.Headers, value)
 	case 'd':
-		opts.Data = append(opts.Data, value)
+		data, err := dataValue(value, stdin, true)
+		if err != nil {
+			return curlUsage(stderr, err.Error())
+		}
+		opts.Data = append(opts.Data, data)
 	case 'u':
 		opts.User = value
 	case 'A':
@@ -391,7 +423,7 @@ func printCurlHelp(stdout *os.File) {
   -H, --header "Name: v"    add a request header
       --cacert FILE         verify the server with these roots, not the system's
       --resolve H:P:ADDR    dial ADDR for host H on port P, the name stays
-  -d, --data DATA           form encoded body, repeatable
+  -d, --data DATA           form encoded body, repeatable, @FILE or @- for stdin
       --data-raw DATA       body as typed
       --data-binary @FILE   body from a file
   -F, --form name=value     multipart form, @file for upload

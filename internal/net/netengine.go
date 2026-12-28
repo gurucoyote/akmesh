@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/gurucoyote/akmesh/internal/policy"
@@ -44,7 +45,6 @@ type netOptions struct {
 	Headers   []string
 	Data      []string
 	DataRaw   string
-	DataFile  string
 	Form      []string
 	User      string
 	UserAgent string
@@ -142,7 +142,7 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 	method := opts.Method
 	if method == "" {
 		method = http.MethodGet
-		if len(opts.Data) > 0 || opts.DataRaw != "" || opts.DataFile != "" || len(opts.Form) > 0 {
+		if len(opts.Data) > 0 || opts.DataRaw != "" || len(opts.Form) > 0 {
 			method = http.MethodPost
 		}
 	}
@@ -195,16 +195,12 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 2
 	}
+	if opts.Upload != "" && (req.URL.Path == "" || strings.HasSuffix(req.URL.Path, "/")) {
+		// curl: a URL that ends in a directory gets the local file name.
+		req.URL = req.URL.JoinPath(url.PathEscape(filepath.Base(opts.Upload)))
+	}
 	if contentType != "" && !opts.AsGet {
 		req.Header.Set("Content-Type", contentType)
-	}
-	for _, h := range opts.Headers {
-		name, value, ok := strings.Cut(h, ":")
-		if !ok {
-			fmt.Fprintf(stderr, "bad header %q, want \"Name: value\"\n", h)
-			return 2
-		}
-		req.Header.Set(strings.TrimSpace(name), strings.TrimSpace(value))
 	}
 	if opts.UserAgent != "" {
 		req.Header.Set("User-Agent", opts.UserAgent)
@@ -214,10 +210,8 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 		// while every other agent got the page (acmesh-ijz).
 		req.Header.Set("User-Agent", agent)
 	}
-	if req.Header.Get("Accept") == "" {
-		// curl and wget both send it; a missing Accept is its own signal.
-		req.Header.Set("Accept", "*/*")
-	}
+	// curl and wget both send it; a missing Accept is its own signal.
+	req.Header.Set("Accept", "*/*")
 	if opts.Referer != "" {
 		req.Header.Set("Referer", opts.Referer)
 	}
@@ -243,6 +237,32 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 	}
 	if opts.Compress {
 		req.Header.Set("Accept-Encoding", "gzip")
+	}
+	// Last, because -H wins over every default; the first use of a name replaces
+	// it, a repeated one adds a line.
+	replaced := map[string]bool{}
+	for _, h := range opts.Headers {
+		name, value, ok := strings.Cut(h, ":")
+		if !ok {
+			fmt.Fprintf(stderr, "bad header %q, want \"Name: value\"\n", h)
+			return 2
+		}
+		name, value = http.CanonicalHeaderKey(strings.TrimSpace(name)), strings.TrimSpace(value)
+		if name == "Host" {
+			// net/http takes the name from here and ignores the header.
+			req.Host = value
+			continue
+		}
+		if !replaced[name] {
+			replaced[name] = true
+			req.Header.Del(name)
+		}
+		if value != "" {
+			req.Header.Add(name, value)
+		} else if name == "User-Agent" {
+			// "Name:" removes a header; without an entry net/http sends its own.
+			req.Header.Set(name, "")
+		}
 	}
 	if opts.NoKeepalive {
 		req.Close = true
@@ -340,7 +360,7 @@ func buildBody(opts netOptions) ([]byte, string, error) {
 				if err != nil {
 					return nil, "", err
 				}
-				part, err := writer.CreateFormFile(name, path)
+				part, err := writer.CreateFormFile(name, filepath.Base(path))
 				if err != nil {
 					f.Close()
 					return nil, "", err
@@ -352,24 +372,25 @@ func buildBody(opts netOptions) ([]byte, string, error) {
 				f.Close()
 				continue
 			}
+			if file, ok := strings.CutPrefix(value, "<"); ok {
+				data, err := os.ReadFile(file)
+				if err != nil {
+					return nil, "", err
+				}
+				value = string(data)
+			}
 			writer.WriteField(name, value)
 		}
 		writer.Close()
 		return buf.Bytes(), writer.FormDataContentType(), nil
 	}
-	if opts.DataFile != "" {
-		data, err := os.ReadFile(opts.DataFile)
-		if err != nil {
-			return nil, "", err
-		}
-		return data, "application/octet-stream", nil
-	}
+
 	if opts.Upload != "" {
 		data, err := os.ReadFile(opts.Upload)
 		if err != nil {
 			return nil, "", err
 		}
-		return data, "application/octet-stream", nil
+		return data, "", nil
 	}
 	if opts.DataRaw != "" {
 		return []byte(opts.DataRaw), "application/x-www-form-urlencoded", nil

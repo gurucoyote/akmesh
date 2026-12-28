@@ -72,18 +72,26 @@ func TestInstallCheckedBinaryReplacesAfterAGoodCheck(t *testing.T) {
 	}
 }
 
-// TestOwnBinaryTargetPointsAtBinName: the protected path is /bin/<name> of the
-// running binary, inside the root that is being installed into.
-func TestOwnBinaryTargetPointsAtBinName(t *testing.T) {
+// TestOwnBinaryTargetFindsTheInstalledPath: our own packages install below
+// /usr/bin, which the protection did not know; it looked at /bin alone.
+func TestOwnBinaryTargetFindsTheInstalledPath(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Skip("eigener Pfad nicht ermittelbar")
 	}
-	base := filepath.Base(exe)
-	if got, want := ownBinaryTarget("/"), filepath.Join("/", "bin", base); got != want {
-		t.Fatalf("ohne root ist das Ziel %q, erwartet %q", got, want)
+	if got := ownBinaryTarget("/"); got != exe {
+		t.Fatalf("ohne root ist das Ziel %q, erwartet %q", got, exe)
 	}
-	if got, want := ownBinaryTarget("/tmp/wurzel"), filepath.Join("/tmp/wurzel", "bin", base); got != want {
-		t.Fatalf("mit root ist das Ziel %q, erwartet %q", got, want)
+	for _, dir := range []string{"bin", "usr/bin"} {
+		root := t.TempDir()
+		if got := ownBinaryTarget(root); got != "" {
+			t.Fatalf("leerer Baum: %q", got)
+		}
+		want := filepath.Join(root, dir, filepath.Base(exe))
+		os.MkdirAll(filepath.Dir(want), 0o755)
+		os.WriteFile(want, nil, 0o755)
+		if got := ownBinaryTarget(root); got != want {
+			t.Fatalf("mit root ist das Ziel %q, erwartet %q", got, want)
+		}
 	}
 }

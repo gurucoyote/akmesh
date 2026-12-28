@@ -15,8 +15,8 @@ import (
 )
 
 // ownBinaryTarget is where this binary sits inside root, or "" when there is
-// nothing to protect. A package that carries akmesh installs it as
-// /bin/<name>, so that is the path an upgrade of the core package replaces.
+// nothing to protect: the running file itself, or its name in another tree's
+// /usr/bin (where scripts/make-apk.sh puts it) or /bin.
 //
 // The point of knowing it: replacing a broken binary takes away the tool that
 // would repair it, so this one file is written aside, checked, and only then
@@ -26,12 +26,20 @@ func ownBinaryTarget(root string) string {
 	if err != nil || exe == "" {
 		return ""
 	}
-	base := filepath.Base(exe)
-	switch root {
-	case "", "/":
-		return filepath.Join("/", "bin", base)
+	if root == "" || root == "/" {
+		return exe
 	}
-	return filepath.Join(root, "bin", base)
+	for _, dir := range []string{"usr/bin", "bin"} {
+		if target := filepath.Join(root, dir, filepath.Base(exe)); isFile(target) {
+			return target
+		}
+	}
+	return ""
+}
+
+func isFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
 }
 
 // checkNewBinary runs the freshly extracted binary the way a user would: the
@@ -85,10 +93,6 @@ func installCheckedBinary(cmdName, deferred, target string, stdout, stderr io.Wr
 func deferOwnBinary(root string, opts *apkcore.ExtractOptions, deferred *string) (target string, ok bool) {
 	target = ownBinaryTarget(root)
 	if target == "" {
-		return "", false
-	}
-	if _, err := os.Stat(target); err != nil {
-		// The root does not carry our binary yet: nothing to protect.
 		return "", false
 	}
 	opts.DeferTarget = target

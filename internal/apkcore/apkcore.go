@@ -16,6 +16,7 @@ package apkcore
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/flate"
 	"crypto"
 	"crypto/rsa"
@@ -25,6 +26,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -199,108 +201,115 @@ func splitWords(s string) []string {
 
 // ---- versions -------------------------------------------------------------
 
-// CompareVersions orders versions the way apk does in the cases that matter
-// for a repository of our own: digit runs compare numerically, everything else
-// bytewise, and the release suffix (-r0) is its own part. It returns -1, 0, 1.
-func CompareVersions(a, b string) int {
-	va, ra := splitRelease(a)
-	vb, rb := splitRelease(b)
-	if c := compareParts(va, vb); c != 0 {
-		return c
-	}
-	return compareParts(ra, rb)
-}
+// CompareVersions orders versions the way apk-tools does (version.c, checked
+// against "apk version -t" of 2.14 and 3.0). It returns -1, 0, 1.
+func CompareVersions(a, b string) int { return compareVersions(a, b, false) }
 
-func splitRelease(v string) (string, string) {
-	if i := strings.LastIndex(v, "-r"); i >= 0 {
-		if _, err := strconv.Atoi(v[i+2:]); err == nil {
-			return v[:i], v[i+2:]
+// FuzzyMatch is apk's "~": have starts with the parts want names, so 3.5.9 and
+// 3.5-r0 match 3.5, and 3.50 does not.
+func FuzzyMatch(have, want string) bool { return compareVersions(have, want, true) == 0 }
+
+// The parts of a version in apk's order: where two versions differ in kind, the
+// one with the lower kind is the newer one (1.0.1 > 1.0a > 1.0_p1 > 1.0-r1 > 1.0).
+const (
+	partFirst = iota // the digits before the first dot
+	partDigit
+	partLetter
+	partSuffix
+	partSuffixNo
+	partHash
+	partRelease
+	partEnd
+	partInvalid
+)
+
+// verSuffixes in apk's order; those before cvs are older than the bare version.
+var verSuffixes = []string{"alpha", "beta", "pre", "rc", "cvs", "svn", "git", "hg", "p"}
+
+const firstPostSuffix = 4 // cvs
+
+func compareVersions(a, b string, fuzzy bool) int {
+	ka, va, a := nextPart(-1, a)
+	kb, vb, b := nextPart(-1, b)
+	for ka == kb && ka < partEnd {
+		if c := comparePart(ka, va, vb); c != 0 {
+			return c
 		}
+		ka, va, a = nextPart(ka, a)
+		kb, vb, b = nextPart(kb, b)
 	}
-	return v, ""
-}
-
-func compareParts(a, b string) int {
-	if a == b {
+	switch {
+	case fuzzy && kb == partEnd:
 		return 0
-	}
-	ta := tokenize(a)
-	tb := tokenize(b)
-	for i := 0; i < len(ta) && i < len(tb); i++ {
-		ca, cb := ta[i], tb[i]
-		na, era := strconv.Atoi(ca)
-		nb, erb := strconv.Atoi(cb)
-		switch {
-		case era == nil && erb == nil:
-			if na != nb {
-				if na < nb {
-					return -1
-				}
-				return 1
-			}
-		case era == nil:
-			return 1 // a number beats a letter, apk's rule
-		case erb == nil:
-			return -1
-		default:
-			if ca != cb {
-				if ca < cb {
-					return -1
-				}
-				return 1
-			}
-		}
-	}
-	// A trailing suffix decides: _alpha, _beta, _pre and _rc are older than the
-	// release they hang on, _p is a patch and newer (apk's ordering).
-	if len(ta) != len(tb) {
-		longer, sign := ta, 1
-		if len(ta) < len(tb) {
-			longer, sign = tb, -1
-		}
-		extra := longer[min(len(ta), len(tb))]
-		switch strings.ToLower(extra) {
-		case "alpha", "beta", "pre", "rc", "cvs", "svn", "git", "hg":
-			return -sign
-		case "p":
-			return sign
-		}
-		if len(ta) < len(tb) {
-			return -1
-		}
+	case ka == kb:
+		return strings.Compare(va, vb) // both at the end, or both not a version
+	case ka == partSuffix && slices.Index(verSuffixes, va) < firstPostSuffix:
+		return -1
+	case kb == partSuffix && slices.Index(verSuffixes, vb) < firstPostSuffix:
 		return 1
 	}
-	return 0
+	return cmp.Compare(kb, ka)
 }
 
-func tokenize(v string) []string {
-	var out []string
-	var cur strings.Builder
-	prevDigit := false
-	for i, r := range v {
-		digit := r >= '0' && r <= '9'
-		alpha := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-		if i > 0 && (digit != prevDigit) && (digit || alpha) && (prevDigit || true) {
-			if cur.Len() > 0 && (digit != prevDigit) {
-				out = append(out, cur.String())
-				cur.Reset()
-			}
+func comparePart(kind int, a, b string) int {
+	switch kind {
+	case partSuffix:
+		return cmp.Compare(slices.Index(verSuffixes, a), slices.Index(verSuffixes, b))
+	case partLetter, partHash:
+		return strings.Compare(a, b)
+	case partDigit:
+		// Behind a dot a leading zero makes it a fraction: 1.01 < 1.1.
+		if a[0] == '0' || b[0] == '0' {
+			return strings.Compare(a, b)
 		}
-		if r == '.' || r == '-' || r == '_' {
-			if cur.Len() > 0 {
-				out = append(out, cur.String())
-				cur.Reset()
-			}
-			prevDigit = false
-			continue
+	}
+	// By length first: a date with a time behind it does not fit an integer.
+	a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+	if c := cmp.Compare(len(a), len(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
+}
+
+// nextPart takes one part off the front of v; prev is the kind before it.
+func nextPart(prev int, v string) (kind int, val, rest string) {
+	digits := func(s string) int { return len(s) - len(strings.TrimLeft(s, "0123456789")) }
+	switch {
+	case v == "" && prev != -1:
+		return partEnd, "", ""
+	case prev == -1 || prev == partSuffix || v[0] == '.' && prev <= partDigit:
+		kind = partFirst
+		if prev == partSuffix {
+			kind = partSuffixNo
+		} else if prev != -1 {
+			kind, v = partDigit, v[1:]
 		}
-		cur.WriteRune(r)
-		prevDigit = digit
+		if n := digits(v); n > 0 {
+			return kind, v[:n], v[n:]
+		}
+		if prev == partSuffix {
+			return nextPart(partSuffixNo, v) // the number after a suffix is optional
+		}
+	case v[0] >= 'a' && v[0] <= 'z' && prev <= partDigit:
+		return partLetter, v[:1], v[1:]
+	case v[0] == '_' && prev <= partSuffixNo:
+		n := 1
+		for n < len(v) && v[n] >= 'a' && v[n] <= 'z' {
+			n++
+		}
+		if slices.Contains(verSuffixes, v[1:n]) {
+			return partSuffix, v[1:n], v[n:]
+		}
+	case v[0] == '~' && prev < partHash:
+		if n := len(v) - len(strings.TrimLeft(v[1:], "0123456789abcdef")); n > 1 {
+			return partHash, v[1:n], v[n:]
+		}
+	case strings.HasPrefix(v, "-r") && prev < partRelease:
+		if n := digits(v[2:]); n > 0 {
+			return partRelease, v[2 : 2+n], v[2+n:]
+		}
 	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
-	return out
+	return partInvalid, v, ""
 }
 
 // ---- keys and signatures --------------------------------------------------

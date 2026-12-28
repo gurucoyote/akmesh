@@ -72,31 +72,30 @@ func promptOverwrite(dst string, out io.Writer, in *bufio.Reader) (bool, error) 
 	return true, nil
 }
 
-func setupPreCallback(recursive, ask, force bool, writer io.Writer, reader bufio.Reader) func(string, string, os.FileInfo) error {
+func setupPreCallback(recursive, ask, force bool, writer io.Writer, reader *bufio.Reader) func(string, string, os.FileInfo) error {
 	return func(src, dst string, srcfi os.FileInfo) error {
 		// check if src is dir
 		if !recursive && srcfi.IsDir() {
-			fmt.Fprintf(writer, "cp: -r not specified, omitting directory %s\n", src)
-			return ErrSkip
+			return fmt.Errorf("-r not specified; omitting directory '%s'", src)
 		}
 
 		dstfi, err := os.Stat(dst)
-		if err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(writer, "cp: %q: can't handle error %v\n", dst, err)
-			return ErrSkip
-		} else if err != nil {
-			// dst does not exist.
+		if err != nil {
+			// dst does not exist, or the copy itself reports what is wrong.
 			return nil
 		}
 
 		// dst does exist.
 
-		if os.SameFile(srcfi, dstfi) {
-			fmt.Fprintf(writer, "cp: %q and %q are the same file\n", src, dst)
-			return ErrSkip
+		// A symlink that is copied as a link still counts as the file behind
+		// it: "cp -P link target" would replace the target by a link to itself.
+		if realfi, err := os.Stat(src); err == nil && os.SameFile(realfi, dstfi) {
+			if dstl, err := os.Lstat(dst); err != nil || srcfi.Mode()&os.ModeSymlink == 0 || dstl.Mode()&os.ModeSymlink == 0 || os.SameFile(srcfi, dstl) {
+				return fmt.Errorf("'%s' and '%s' are the same file", src, dst)
+			}
 		}
-		if ask && !force {
-			overwrite, err := promptOverwrite(dst, writer, &reader)
+		if ask && !force && !dstfi.IsDir() {
+			overwrite, err := promptOverwrite(dst, writer, reader)
 			if err != nil {
 				return err
 			}
@@ -197,10 +196,10 @@ func parse(args []string) (rest []string, f flags, err error) {
 
 // preCallback is upstream's setupPreCallback plus the -n check.
 func preCallback(f flags, writer io.Writer, reader *bufio.Reader) func(string, string, os.FileInfo) error {
-	inner := setupPreCallback(f.recursive, f.ask, f.force, writer, *reader)
+	inner := setupPreCallback(f.recursive, f.ask, f.force, writer, reader)
 	return func(src, dst string, srcfi os.FileInfo) error {
 		if f.noClobber {
-			if _, err := os.Lstat(dst); err == nil {
+			if fi, err := os.Lstat(dst); err == nil && !(srcfi.IsDir() && fi.IsDir()) {
 				return ErrSkip
 			}
 		}
@@ -240,8 +239,10 @@ func run(args []string, stdin io.Reader, w, stderr io.Writer) int {
 	}
 
 	opts := Options{
-		NoFollowSymlinks: f.noFollowSymlinks,
+		// A recursive copy keeps the links it meets, as GNU does.
+		NoFollowSymlinks: f.noFollowSymlinks || f.recursive,
 		Preserve:         f.preserve,
+		Force:            f.force,
 
 		// cp the command makes sure that
 		//
@@ -257,7 +258,10 @@ func run(args []string, stdin io.Reader, w, stderr io.Writer) int {
 	for _, file := range from {
 		dst := to
 		if todir || f.targetDir != "" {
-			dst = filepath.Join(dst, filepath.Base(file))
+			// "cp -r .. dir" copies into dir, not into its parent.
+			if base := filepath.Base(file); base != ".." {
+				dst = filepath.Join(dst, base)
+			}
 		}
 		var err error
 		if f.recursive {
@@ -268,10 +272,12 @@ func run(args []string, stdin io.Reader, w, stderr io.Writer) int {
 		if err != nil {
 			// GNU names the source in its own wording; an agent reads that
 			// line and not the Go error behind it.
-			if errors.Is(err, os.ErrNotExist) {
+			if _, serr := os.Lstat(file); errors.Is(serr, os.ErrNotExist) {
 				fmt.Fprintf(stderr, "cp: cannot stat '%s': No such file or directory\n", file)
 			} else {
-				fmt.Fprintf(stderr, "cp: %v\n", err)
+				for line := range strings.SplitSeq(err.Error(), "\n") {
+					fmt.Fprintf(stderr, "cp: %s\n", line)
+				}
 			}
 			code = 1
 		}

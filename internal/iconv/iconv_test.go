@@ -2,6 +2,7 @@ package iconv
 
 import (
 	"bytes"
+	"os"
 	"testing"
 )
 
@@ -97,8 +98,16 @@ func TestUTF16(t *testing.T) {
 	if got, err := auto.decode(append([]byte{0xFE, 0xFF}, encodedBE...)); err != nil || got != text {
 		t.Fatalf("auto with BE BOM: %q, %v", got, err)
 	}
-	if got, err := auto.decode(encodedBE); err != nil || got != text {
-		t.Fatalf("auto without BOM should assume BE: %q, %v", got, err)
+	// Without one glibc's iconv assumes the byte order of the machine.
+	if got, err := auto.decode(encodedLE); err != nil || got != text {
+		t.Fatalf("auto without BOM should assume LE: %q, %v", got, err)
+	}
+	if got, _ := auto.encode("a"); string(got) != "\xff\xfea\x00" {
+		t.Fatalf("UTF-16 with BOM: %q", got)
+	}
+	// Half of a surrogate pair used to become U+FFFD without an error.
+	if got, err := le.decode([]byte{0x3d, 0xd8, 'a', 0}); err == nil {
+		t.Fatalf("lone surrogate decoded to %q", got)
 	}
 	// An odd byte count cannot be UTF-16.
 	if _, err := le.decode([]byte{0x41}); err == nil {
@@ -116,5 +125,26 @@ func TestUnrepresentable(t *testing.T) {
 	dropped := dropUnrepresentable("Grüße", ascii)
 	if dropped != "Gre" {
 		t.Fatalf("dropUnrepresentable gave %q, want %q", dropped, "Gre")
+	}
+}
+
+// TestDropInvalidInput: "iconv -c -f UTF-8 -t UTF-8" is how invalid bytes are
+// removed from a file.
+func TestDropInvalidInput(t *testing.T) {
+	in, err := os.CreateTemp(t.TempDir(), "in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	in.WriteString("a\xffb\n")
+	in.Seek(0, 0)
+	out, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	code := Run([]string{"-c", "-f", "UTF-8", "-t", "UTF-8"}, in, out, os.Stderr)
+	if got, _ := os.ReadFile(out.Name()); code != 0 || string(got) != "ab\n" {
+		t.Fatalf("exit %d, %q", code, got)
 	}
 }

@@ -1,6 +1,7 @@
 package iconv
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -194,16 +195,16 @@ func decodeUTF16BE(data []byte) (string, error) {
 	return decodeUTF16(data, true)
 }
 
-// decodeUTF16Auto honours a byte order mark; without one it assumes big endian,
-// which is what GNU iconv does.
+// decodeUTF16Auto honours a byte order mark; without one it assumes little endian
+// like glibc's iconv on x86 and arm64, which is also what Windows writes.
 func decodeUTF16Auto(data []byte) (string, error) {
-	bigEndian := true
+	bigEndian := false
 	if len(data) >= 2 {
 		switch {
 		case data[0] == 0xFF && data[1] == 0xFE:
-			bigEndian = false
 			data = data[2:]
 		case data[0] == 0xFE && data[1] == 0xFF:
+			bigEndian = true
 			data = data[2:]
 		}
 	}
@@ -222,14 +223,29 @@ func decodeUTF16(data []byte, bigEndian bool) (string, error) {
 			units = append(units, uint16(data[i+1])<<8|uint16(data[i]))
 		}
 	}
-	return string(utf16.Decode(units)), nil
+	runes := make([]rune, 0, len(units))
+	for i := 0; i < len(units); i++ {
+		r := rune(units[i])
+		if utf16.IsSurrogate(r) {
+			var low rune
+			if i+1 < len(units) {
+				low = rune(units[i+1])
+			}
+			if r = utf16.DecodeRune(r, low); r == utf8.RuneError {
+				return "", fmt.Errorf("lone surrogate at byte %d", 2*i)
+			}
+			i++
+		}
+		runes = append(runes, r)
+	}
+	return string(runes), nil
 }
 
 func encodeUTF16LE(s string) ([]byte, error) { return encodeUTF16(s, false), nil }
 func encodeUTF16BE(s string) ([]byte, error) { return encodeUTF16(s, true), nil }
 
 func encodeUTF16BOM(s string) ([]byte, error) {
-	return append([]byte{0xFE, 0xFF}, encodeUTF16(s, true)...), nil
+	return append([]byte{0xFF, 0xFE}, encodeUTF16(s, false)...), nil
 }
 
 func encodeUTF16(s string, bigEndian bool) []byte {
@@ -323,6 +339,9 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			fmt.Fprintf(stderr, "iconv: %v\n", err)
 			code = 1
 			continue
+		}
+		if ignore && src.name == "UTF-8" {
+			data = bytes.ToValidUTF8(data, nil)
 		}
 		text, err := src.decode(data)
 		if err != nil {

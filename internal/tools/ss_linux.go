@@ -14,8 +14,10 @@ package tools
 // original does and what "is anything connected" means.
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -121,7 +123,7 @@ func runSS(args []string, stdin, stdout, stderr *os.File) int {
 		if listenOnly && !s.listener {
 			continue
 		}
-		if !listenOnly && !all && s.listener {
+		if !listenOnly && !all && (s.listener || s.state == "TIME-WAIT" || s.state == "SYN-RECV") {
 			continue
 		}
 		proc := ""
@@ -166,24 +168,32 @@ func ssRead(path, proto string) ([]ssSocket, error) {
 		if state == "" {
 			state = "UNKNOWN"
 		}
-		queues := strings.SplitN(f[4], ":", 2)
-		recv, send := queues[0], ""
-		if len(queues) == 2 {
-			recv, send = queues[0], queues[1]
+		if strings.HasPrefix(proto, "udp") && state == "CLOSE" {
+			// A bound UDP socket without a peer: what listening means for UDP.
+			state = "UNCONN"
 		}
+		send, recv, _ := strings.Cut(f[4], ":") // tx_queue:rx_queue
 		out = append(out, ssSocket{
 			netid:    proto,
 			state:    state,
 			recvQ:    ssDec(recv),
 			sendQ:    ssDec(send),
 			local:    local,
-			peer:     peer,
+			peer:     strings.TrimSuffix(peer, ":0") + anyPort(peer),
 			uid:      f[7],
 			inode:    f[9],
-			listener: state == "LISTEN",
+			listener: state == "LISTEN" || state == "UNCONN",
 		})
 	}
 	return out, nil
+}
+
+// anyPort is what stands for port 0, which means "any" and not a number.
+func anyPort(addr string) string {
+	if strings.HasSuffix(addr, ":0") {
+		return ":*"
+	}
+	return ""
 }
 
 // ssAddr turns "0100007F:1F90" into "127.0.0.1:8080" (IPv4 and IPv6).
@@ -209,23 +219,15 @@ func ssAddr(s string) (string, error) {
 		}
 		return fmt.Sprintf("%d.%d.%d.%d:%d", b[3], b[2], b[1], b[0], port), nil
 	case 32:
-		var words [4]uint32
-		for w := 0; w < 4; w++ {
+		var ip [16]byte
+		for w := range 4 {
 			v, err := strconv.ParseUint(host[8*w:8*w+8], 16, 32)
 			if err != nil {
 				return "", err
 			}
-			words[w] = uint32(v)
+			binary.LittleEndian.PutUint32(ip[4*w:], uint32(v))
 		}
-		var parts []string
-		for _, w := range words {
-			b0 := byte(w)
-			b1 := byte(w >> 8)
-			b2 := byte(w >> 16)
-			b3 := byte(w >> 24)
-			parts = append(parts, fmt.Sprintf("%02x%02x:%02x%02x", b0, b1, b2, b3))
-		}
-		return "[" + strings.Join(parts, ":") + "]:" + strconv.FormatUint(port, 10), nil
+		return netip.AddrPortFrom(netip.AddrFrom16(ip), uint16(port)).String(), nil
 	}
 	return "", fmt.Errorf("bad address %q", s)
 }
@@ -266,7 +268,14 @@ func ssProcesses() map[string]string {
 				continue
 			}
 			inode := strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")
-			out[inode] = fmt.Sprintf("users:((\"%s\",pid=%s,fd=%s))", name, pid, fd.Name())
+			// Several processes share a socket after a fork, all of them hold it.
+			holders := strings.TrimSuffix(out[inode], ")")
+			if holders == "" {
+				holders = "users:("
+			} else {
+				holders += ","
+			}
+			out[inode] = holders + fmt.Sprintf("(\"%s\",pid=%s,fd=%s))", name, pid, fd.Name())
 		}
 	}
 	return out

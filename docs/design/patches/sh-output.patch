@@ -1,0 +1,95 @@
+# akmesh fork of mvdan.cc/sh: a builtin that cannot write fails.
+#
+# Upstream ignored the error: echo to a full disk exited 0, and
+#   while :; do echo y; done | head -n1
+# never ended, as a builtin gets no SIGPIPE. The shell now ends like a process
+# that does, unless the script traps PIPE.
+--- a/interp/api.go
++++ b/interp/api.go
+@@ -317,6 +317,9 @@ type Runner struct {
+ 	traps        *Traps
+ 	inSignalTrap bool
+ 
++	// outErr is the first failure to write a builtin's output.
++	outErr error
++
+ 	// Fake signal callbacks
+ 	callbackErr  string
+ 	callbackExit string
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -22,6 +22,7 @@ import (
+ 	"strings"
+ 	"sync"
+ 	"sync/atomic"
++	"syscall"
+ 	"time"
+ 
+ 	"mvdan.cc/sh/v3/expand"
+@@ -341,11 +342,29 @@ func (r *Runner) handlerCtx(ctx context.Context, kind handlerKind, pos syntax.Po
+ }
+ 
+ func (r *Runner) out(s string) {
+-	io.WriteString(r.stdout, s)
++	if _, err := io.WriteString(r.stdout, s); err != nil {
++		r.outErr = err
++	}
+ }
+ 
+ func (r *Runner) outf(format string, a ...any) {
+-	fmt.Fprintf(r.stdout, format, a...)
++	r.out(fmt.Sprintf(format, a...))
++}
++
++// checkOut fails a builtin whose output got lost. Nobody reading it any more
++// ends the shell, like the SIGPIPE a real process gets; otherwise
++// `while :; do echo y; done | head -n1` would never end.
++func (r *Runner) checkOut(name string) {
++	err := r.outErr
++	r.outErr = nil
++	switch {
++	case err == nil, r.cmdSubst != nil && r.cmdSubst.failed.Load(): // the latter is reported elsewhere
++	case errors.Is(err, syscall.EPIPE) && !r.traps.has(syscall.SIGPIPE):
++		r.exit = exitStatus{code: 128 + uint8(syscall.SIGPIPE), exiting: true}
++	default:
++		r.errf("%s: %v\n", name, err)
++		r.exit.code = 1
++	}
+ }
+ 
+ func (r *Runner) errf(format string, a ...any) {
+@@ -1795,6 +1814,7 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
+ 	if r.isBuiltin(name) {
+ 		r.reportBgStart(0) // not one external program
+ 		exiting := r.exit.exiting
++		r.outErr = nil
+ 		exit := r.builtin(ctx, pos, name, args[1:])
+ 		if r.exit.exiting && !exiting {
+ 			// An expansion error within the builtin, like in the subscript
+@@ -1802,6 +1822,7 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
+ 			return
+ 		}
+ 		r.exit = exit
++		r.checkOut(name)
+ 		return
+ 	}
+ 	r.replacing = tail
+--- a/interp/traps.go
++++ b/interp/traps.go
+@@ -33,6 +33,16 @@ func (t *Traps) any() bool {
+ 	return len(t.callbacks) > 0
+ }
+ 
++func (t *Traps) has(sig syscall.Signal) bool {
++	if t == nil {
++		return false
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	_, ok := t.callbacks[sig]
++	return ok
++}
++
+ // set changes the trap on one signal, or restores the default.
+ func (t *Traps) set(sig syscall.Signal, callback string, reset bool) {
+ 	if sig == syscall.SIGKILL || signalName(sig) == "STOP" {

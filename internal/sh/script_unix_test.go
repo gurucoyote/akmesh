@@ -92,6 +92,10 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 		{"-a, -o and !", c(`[ ! -f /x -a -f /y ]; echo $?; [ ! -d / -o -d / ]; echo $?; [ a = b -a c = d -o e = e ]; echo $?`), "1\n0\n0\n", 0},
 		{"test of any text", c(`for x in '(' ! -f -a -o ')'; do [ "$x" = y ]; printf $?; [ "$x" = "$x" ]; printf $?; done`), "101010101010", 0},
 		{"test with few arguments", c(`[ ! ]; echo $?; [ -f ]; echo $?; [ ! a ]; echo $?; [ -a -a -a ]; echo $?; [ ! a = a ]; echo $?; [ '(' a = b ')' -o a = a ]; echo $?`), "0\n0\n1\n0\n1\n0\n", 0},
+
+		{"write error", c(`echo a 2>/dev/null >/dev/full; echo $?; printf a 2>/dev/null >/dev/full; echo $?`), "1\n1\n", 0},
+		{"nobody reads any more", c(`while :; do echo y; done | head -n 1; echo z`), "y\nz\n", 0},
+		{"PIPE ignored", c(`trap '' PIPE; { while echo y; do :; done 2>/dev/null; echo $? >f; } | head -n 1; cat f`), "y\n0\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

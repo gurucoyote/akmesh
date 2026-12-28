@@ -1,0 +1,437 @@
+# akmesh fork of mvdan.cc/sh: file descriptors above 2, so that `exec 3>&1`,
+# `exec 9>lock` and 3>&1 1>&2 2>&3 work, are inherited by programs, and are
+# taken over from the parent. Upstream knows 0 to 2 only. debconf's confmodule,
+# and with it many Debian maintainer scripts, needs fd 3. Adds <> as well.
+#
+# Apply with scripts/apply-sh-fork.sh.
+--- a/interp/api.go
++++ b/interp/api.go
+@@ -297,6 +297,11 @@ type Runner struct {
+ 	// then looked up as external commands like bash does.
+ 	disabledBuiltins map[string]bool
+ 
++	// extraFds holds the file descriptors above 2 that redirections opened, or
++	// nil values for those they closed; see fds.go. Shared with subshells,
++	// so it is replaced rather than modified.
++	extraFds map[int]any
++
+ 	// Fake signal callbacks
+ 	callbackErr  string
+ 	callbackExit string
+@@ -1552,6 +1557,7 @@ func (r *Runner) subshell(background bool) *Runner {
+ 		stdin:                r.stdin,
+ 		stdout:               r.stdout,
+ 		stderr:               r.stderr,
++		extraFds:             r.extraFds,
+ 		filename:             r.filename,
+ 		inFunc:               r.inFunc,
+ 		inSource:             r.inSource,
+--- /dev/null
++++ b/interp/fds.go
+@@ -0,0 +1,143 @@
++package interp
++
++import (
++	"errors"
++	"io"
++	"maps"
++	"os"
++	"strconv"
++
++	"mvdan.cc/sh/v3/syntax"
++)
++
++// File descriptors above 2, as in `exec 3>&1` or `exec 9>lock`. The first three
++// stay in the runner's own fields; the others live in [Runner.extraFds].
++
++// maxFd is the highest file descriptor a redirection may name.
++const maxFd = 255
++
++// getFd returns what a file descriptor refers to, or false if it is not open.
++func (r *Runner) getFd(fd int) (any, bool) {
++	switch fd {
++	case 0:
++		return r.stdin, r.stdin != nil
++	case 1:
++		return r.stdout, true
++	case 2:
++		return r.stderr, true
++	}
++	if file, ok := r.extraFds[fd]; ok {
++		return file, file != nil
++	}
++	if f := inheritedFd(fd); f != nil {
++		return f, true
++	}
++	return nil, false
++}
++
++// setFd makes a file descriptor refer to a file or a standard stream.
++func (r *Runner) setFd(fd int, file any) error {
++	switch fd {
++	case 0:
++		in, ok := file.(stdinFile)
++		if !ok {
++			return errors.New("0: cannot read from an output stream")
++		}
++		r.stdin = in
++	case 1, 2:
++		out, ok := file.(io.Writer)
++		if !ok {
++			return errors.New(strconv.Itoa(fd) + ": cannot write to an input stream")
++		}
++		if fd == 1 {
++			r.stdout = out
++		} else {
++			r.stderr = out
++		}
++	default:
++		r.setExtraFd(fd, file)
++	}
++	return nil
++}
++
++func (r *Runner) closeFd(fd int) {
++	switch fd {
++	case 0:
++		r.stdin = nil
++	case 1:
++		r.stdout = io.Discard
++	case 2:
++		r.stderr = io.Discard
++	default:
++		r.setExtraFd(fd, nil)
++	}
++}
++
++func (r *Runner) setExtraFd(fd int, file any) {
++	fds := maps.Clone(r.extraFds)
++	if fds == nil {
++		fds = make(map[int]any)
++	}
++	fds[fd] = file
++	r.extraFds = fds
++}
++
++// restoreFds undoes a statement's own redirections above 2. The others stay, so
++// that `{ exec 9>lock; } 2>/dev/null` keeps fd 9 open.
++func (r *Runner) restoreFds(old map[int]any, redirs []*syntax.Redirect) {
++	for _, rd := range redirs {
++		if rd.N == nil {
++			continue
++		}
++		fd, err := strconv.Atoi(rd.N.Value)
++		if err != nil || fd < 3 {
++			continue
++		}
++		file, ok := old[fd]
++		r.setExtraFd(fd, file)
++		if !ok {
++			delete(r.extraFds, fd) // setExtraFd made a fresh map
++		}
++	}
++}
++
++func (r *Runner) usesExtraFd(file any) bool {
++	for _, f := range r.extraFds {
++		if f == file {
++			return true
++		}
++	}
++	return false
++}
++
++// closeUnusedKept closes the files which "exec" kept open under a descriptor
++// above 2 that it has now closed or replaced: `exec 9>&-` must give up a lock.
++func (r *Runner) closeUnusedKept() {
++	kept := r.keptFiles[:0:0]
++	for _, h := range r.keptFiles {
++		f, ok := h.file.(*os.File)
++		if !ok || f == any(r.stdin) || f == r.stdout || f == r.stderr || r.usesExtraFd(f) {
++			kept = append(kept, h)
++			continue
++		}
++		h.release()
++	}
++	r.keptFiles = kept
++}
++
++// extraFiles is what a program inherits above fd 2, for [os/exec.Cmd.ExtraFiles].
++// A stream that is not a file, such as a command substitution's output saved
++// with `3>&1`, cannot be inherited and is left closed.
++func (r *Runner) extraFiles() []*os.File {
++	last := 2
++	for fd := range r.extraFds {
++		last = max(last, fd)
++	}
++	files := make([]*os.File, last-2)
++	for i := range files {
++		if file, ok := r.getFd(i + 3); ok {
++			files[i], _ = file.(*os.File)
++		}
++	}
++	return files
++}
+--- /dev/null
++++ b/interp/fds_other.go
+@@ -0,0 +1,7 @@
++//go:build !unix
++
++package interp
++
++import "os"
++
++func inheritedFd(fd int) *os.File { return nil }
+--- /dev/null
++++ b/interp/fds_unix.go
+@@ -0,0 +1,40 @@
++//go:build unix
++
++package interp
++
++import (
++	"os"
++	"sync"
++
++	"golang.org/x/sys/unix"
++)
++
++var inherited struct {
++	sync.Mutex
++	files map[int]*os.File
++}
++
++// inheritedFd returns a descriptor above 2 this process was started with, or
++// nil. Everything Go opens is close-on-exec; what our parent left open is not.
++func inheritedFd(fd int) *os.File {
++	inherited.Lock()
++	defer inherited.Unlock()
++	if f, ok := inherited.files[fd]; ok {
++		return f
++	}
++	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
++	if err != nil || flags&unix.FD_CLOEXEC != 0 {
++		return nil
++	}
++	// A duplicate, so that closing the file leaves the original alone.
++	dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3)
++	if err != nil {
++		return nil
++	}
++	if inherited.files == nil {
++		inherited.files = make(map[int]*os.File)
++	}
++	f := os.NewFile(uintptr(dup), "")
++	inherited.files[fd] = f
++	return f
++}
+--- a/interp/handler.go
++++ b/interp/handler.go
+@@ -187,6 +187,7 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
+ 			cmd.Stdin = hc.Stdin
+ 			cmd.Stdout = hc.Stdout
+ 			cmd.Stderr = hc.Stderr
++			cmd.ExtraFiles = hc.runner.extraFiles()
+ 			if killTimeout > 0 && runtime.GOOS != "windows" {
+ 				// On cancellation, send an interrupt signal first, and let
+ 				// WaitDelay escalate to a kill signal if the process does not
+--- a/interp/runner.go
++++ b/interp/runner.go
+@@ -531,7 +531,8 @@ func (r *Runner) dropUnusedHolds(n int) int {
+ 		switch {
+ 		case h.file == nil,
+ 			!reflect.ValueOf(h.file).Comparable(), // comparing it could panic
+-			h.file == any(r.stdin), h.file == any(r.stdout), h.file == any(r.stderr):
++			h.file == any(r.stdin), h.file == any(r.stdout), h.file == any(r.stderr),
++			r.usesExtraFd(h.file):
+ 			kept = append(kept, h)
+ 		default:
+ 			h.release()
+@@ -577,6 +578,7 @@ func (r *Runner) reportBgStart(pid int) {
+ 
+ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ 	oldIn, oldOut, oldErr := r.stdin, r.stdout, r.stderr
++	oldFds := r.extraFds
+ 	n := len(r.holds)
+ 	defer func() { r.releaseHolds(n) }()
+ 	var files []*stmtHold // excluding process substitutions, for exec
+@@ -642,8 +644,10 @@ func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+ 			h.acquire()
+ 		}
+ 		r.keptFiles = append(r.keptFiles, files...)
++		r.closeUnusedKept()
+ 	} else if len(st.Redirs) > 0 {
+ 		r.stdin, r.stdout, r.stderr = oldIn, oldOut, oldErr
++		r.restoreFds(oldFds, st.Redirs)
+ 	}
+ }
+ 
+@@ -1515,21 +1519,26 @@ func (r *Runner) endDiscard() bool {
+ }
+ 
+ func (r *Runner) hdocReader(rd *syntax.Redirect) (stdinFile, error) {
+-	pr, pw, err := newPipe()
+-	if err != nil {
+-		return nil, err
+-	}
+ 	hdoc := r.hdocString(rd)
+ 	if hdocNeedsNewline(rd) {
+ 		// Like Bash, end a body cut short by EOF or a backquote with a newline.
+ 		hdoc += "\n"
+ 	}
++	return feedPipe(hdoc)
++}
++
++// feedPipe returns the reading end of a pipe holding a here-document.
++func feedPipe(body string) (stdinFile, error) {
++	pr, pw, err := newPipe()
++	if err != nil {
++		return nil, err
++	}
+ 	// We write to the pipe in a new goroutine,
+ 	// as pipe writes may block once the buffer gets full.
+ 	// We still construct and buffer the entire heredoc first,
+ 	// as doing it concurrently would lead to different semantics and be racy.
+ 	go func() {
+-		io.WriteString(pw, hdoc)
++		io.WriteString(pw, body)
+ 		pw.Close()
+ 	}()
+ 	return pr, nil
+@@ -1616,98 +1625,76 @@ func hdocNeedsNewline(rd *syntax.Redirect) bool {
+ 
+ // redir applies a redirection, returning a hold on the file it opened, if any.
+ func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (*stmtHold, error) {
++	fd := 1
++	switch rd.Op {
++	case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
++		fd = 0
++	}
++	if rd.N != nil {
++		n, err := strconv.Atoi(rd.N.Value)
++		if err != nil || n > maxFd {
++			return nil, fmt.Errorf("unsupported redirect fd: %v", rd.N.Value)
++		}
++		fd = n
++	}
+ 	// Note that Hdoc is nil for an empty here-document.
+ 	if rd.Op == syntax.Hdoc || rd.Op == syntax.DashHdoc {
+ 		pr, err := r.hdocReader(rd)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		r.stdin = pr
+-		return r.hold(pr, pr), nil
++		return r.hold(pr, pr), r.setFd(fd, pr)
+ 	}
+ 
+-	orig := &r.stdout
+-	if rd.N != nil {
+-		switch rd.N.Value {
+-		case "0":
+-			// Note that the input redirects below always use stdin (0)
+-			// because we don't support anything else right now.
+-		case "1":
+-			// The default for the output redirects below.
+-		case "2":
+-			orig = &r.stderr
+-		default:
+-			return nil, fmt.Errorf("unsupported redirect fd: %v", rd.N.Value)
+-		}
+-	}
+ 	arg := r.literal(rd.Word)
++	mode := os.O_RDONLY
+ 	switch rd.Op {
+ 	case syntax.WordHdoc:
+-		pr, pw, err := newPipe()
++		pr, err := feedPipe(arg + "\n")
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		r.stdin = pr
+-		// We write to the pipe in a new goroutine,
+-		// as pipe writes may block once the buffer gets full.
+-		go func() {
+-			io.WriteString(pw, arg)
+-			io.WriteString(pw, "\n")
+-			pw.Close()
+-		}()
+-		return r.hold(pr, pr), nil
+-	case syntax.DplOut:
+-		switch arg {
+-		case "1":
+-			*orig = r.stdout
+-		case "2":
+-			*orig = r.stderr
+-		case "-":
+-			*orig = io.Discard // closing the output writer
+-		default:
+-			return nil, fmt.Errorf("unhandled %v arg: %q", rd.Op, arg)
++		return r.hold(pr, pr), r.setFd(fd, pr)
++	case syntax.DplOut, syntax.DplIn:
++		if arg == "-" {
++			r.closeFd(fd)
++			return nil, nil
+ 		}
+-		return nil, nil
+-	case syntax.RdrIn, syntax.RdrOut, syntax.AppOut,
+-		syntax.RdrAll, syntax.AppAll:
+-		// done further below
+-	case syntax.DplIn:
+-		switch arg {
+-		case "-":
+-			r.stdin = nil // closing the input file
+-		default:
++		src, err := strconv.Atoi(arg)
++		if err != nil {
+ 			return nil, fmt.Errorf("unhandled %v arg: %q", rd.Op, arg)
+ 		}
+-		return nil, nil
+-	default:
+-		return nil, fmt.Errorf("unhandled redirect op: %v", rd.Op)
+-	}
+-	mode := os.O_RDONLY
+-	switch rd.Op {
++		file, ok := r.getFd(src)
++		if !ok {
++			return nil, fmt.Errorf("%d: bad file descriptor", src)
++		}
++		return nil, r.setFd(fd, file)
++	case syntax.RdrIn:
++	case syntax.RdrInOut:
++		mode = os.O_RDWR | os.O_CREATE
+ 	case syntax.AppOut, syntax.AppAll:
+ 		mode = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+ 	case syntax.RdrOut, syntax.RdrAll:
+ 		mode = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
++	default:
++		return nil, fmt.Errorf("unhandled redirect op: %v", rd.Op)
+ 	}
+ 	f, err := r.open(ctx, arg, mode, 0o666, false)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	switch rd.Op {
+-	case syntax.RdrIn:
++	case syntax.RdrAll, syntax.AppAll:
++		r.stdout = f
++		r.stderr = f
++	case syntax.RdrIn, syntax.RdrInOut:
+ 		stdin, err := newStdinFile(f)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		r.stdin = stdin
+-		return r.hold(f, stdin), nil
+-	case syntax.RdrOut, syntax.AppOut:
+-		*orig = f
+-	case syntax.RdrAll, syntax.AppAll:
+-		r.stdout = f
+-		r.stderr = f
++		return r.hold(f, stdin), r.setFd(fd, stdin)
+ 	default:
+-		return nil, fmt.Errorf("unhandled redirect op: %v", rd.Op)
++		return r.hold(f, f), r.setFd(fd, f)
+ 	}
+ 	return r.hold(f, f), nil
+ }

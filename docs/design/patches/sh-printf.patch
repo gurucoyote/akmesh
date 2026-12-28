@@ -1,0 +1,85 @@
+# akmesh fork of mvdan.cc/sh: printf takes a precision (%.2f, %.3s), a width
+# from the arguments (%*d), the float formats and the '"c' form of a number.
+# Upstream stops with "invalid format char: .".
+#
+# Apply with scripts/apply-sh-fork.sh.
+--- a/expand/expand.go
++++ b/expand/expand.go
+@@ -4,6 +4,7 @@
+ package expand
+ 
+ import (
++	"bytes"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+@@ -574,14 +575,31 @@ func formatInto(sb *strings.Builder, format string, args []string, ansiC bool) (
+ 				}
+ 				sb.WriteByte(b)
+ 				fmts = nil
+-			case '+', '-', ' ':
+-				if len(fmts) > 1 {
++			case '+', '-', ' ', '#':
++				if strings.Trim(string(fmts[1:]), "+- #0") != "" {
+ 					return 0, false, fmt.Errorf("invalid format char: %c", c)
+ 				}
+ 				fmts = append(fmts, c)
++			case '.':
++				if bytes.IndexByte(fmts, '.') >= 0 {
++					return 0, false, fmt.Errorf("invalid format char: %c", c)
++				}
++				fmts = append(fmts, c)
++			case '*':
++				// The width or precision comes from the arguments.
++				var n int64
++				if len(args) > 0 {
++					n, _ = strconv.ParseInt(args[0], 0, 32)
++					args = args[1:]
++				}
++				if n < 0 && bytes.IndexByte(fmts, '.') >= 0 {
++					fmts = fmts[:len(fmts)-1] // a negative precision counts as none
++				} else {
++					fmts = strconv.AppendInt(fmts, n, 10)
++				}
+ 			case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+ 				fmts = append(fmts, c)
+-			case 's', 'b', 'd', 'i', 'u', 'o', 'x':
++			case 's', 'b', 'd', 'i', 'u', 'o', 'x', 'X', 'e', 'E', 'f', 'F', 'g', 'G':
+ 				arg := ""
+ 				if len(args) > 0 {
+ 					arg, args = args[0], args[1:]
+@@ -598,8 +616,20 @@ func formatInto(sb *strings.Builder, format string, args []string, ansiC bool) (
+ 					if stop {
+ 						return initialArgs, true, nil
+ 					}
++				} else if strings.IndexByte("eEfFgG", c) >= 0 {
++					f, _ := strconv.ParseFloat(arg, 64)
++					farg = f
++					if (c == 'g' || c == 'G') && bytes.IndexByte(fmts, '.') < 0 {
++						fmts = append(fmts, ".6"...) // C's default; Go prints the shortest form
++					}
+ 				} else if c != 's' {
+-					n, _ := strconv.ParseInt(arg, 0, 0)
++					var n int64
++					if len(arg) > 1 && (arg[0] == '\'' || arg[0] == '"') {
++						r, _ := utf8.DecodeRuneInString(arg[1:]) // the character's value, per POSIX
++						n = int64(r)
++					} else {
++						n, _ = strconv.ParseInt(arg, 0, 0)
++					}
+ 					if c == 'i' || c == 'd' {
+ 						farg = int(n)
+ 					} else {
+@@ -614,8 +644,10 @@ func formatInto(sb *strings.Builder, format string, args []string, ansiC bool) (
+ 				if farg != nil {
+ 					// Go's fmt prints an error for widths over about ten million;
+ 					// fail properly on those over the limit.
+-					width, _ := strconv.Atoi(strings.TrimLeft(string(fmts[1:]), "+- "))
+-					if width > internal.MaxExpandSize {
++					w, prec, _ := strings.Cut(strings.TrimLeft(string(fmts[1:]), "+- #"), ".")
++					width, _ := strconv.Atoi(w)
++					precision, _ := strconv.Atoi(prec)
++					if max(width, precision) > internal.MaxExpandSize {
+ 						return 0, false, errTooLarge
+ 					}
+ 					fmts = append(fmts, c)

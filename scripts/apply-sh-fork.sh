@@ -16,6 +16,8 @@
 #   sh-jobcontrol.patch   each external program starts in its own process group
 #                         and the shell is told, so it can hand over the
 #                         terminal (acmesh-1255).
+#   sh-printf.patch       printf precision, star width and float formats.
+#   sh-fds.patch          file descriptors above 2 (exec 3>&1, exec 9>lock).
 #
 # The script is idempotent: the patched module carries a stamp naming the
 # patches in it, so a fresh module cache cannot quietly ship the old behaviour
@@ -34,7 +36,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 MOD="mvdan.cc/sh/v3"
-PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch docs/design/patches/sh-jobcontrol.patch"
+PATCHES="docs/design/patches/sh-dollar-zero.patch docs/design/patches/sh-bg-pid.patch docs/design/patches/sh-cd-errors.patch docs/design/patches/sh-jobcontrol.patch docs/design/patches/sh-printf.patch docs/design/patches/sh-fds.patch"
 MARK=".build/sh-fork.applied"
 
 export GOTOOLCHAIN=auto

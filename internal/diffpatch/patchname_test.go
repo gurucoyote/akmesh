@@ -12,8 +12,8 @@ import (
 // old name is read from the header itself.
 func TestPatchNamesTheOldFile(t *testing.T) {
 	dir := t.TempDir()
-	a := filepath.Join(dir, "a.txt")
-	b := filepath.Join(dir, "b.txt")
+	t.Chdir(dir) // an absolute name in a patch is refused, as in GNU patch
+	a, b := "a.txt", "b.txt"
 	if err := os.WriteFile(a, []byte("eins\nzwei\ndrei\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

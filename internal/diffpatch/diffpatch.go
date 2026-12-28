@@ -1,13 +1,15 @@
 package diffpatch
 
 import (
-	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -586,27 +588,73 @@ func hunks(ops []opLine) []hunk {
 	return out
 }
 
-// headerNames collects the "---" names of a patch, in order. A name of
-// /dev/null means "file does not exist yet" and stays empty.
-func headerNames(text string) []string {
-	var names []string
-	var pending string
-	for line := range strings.SplitSeq(text, "\n") {
-		switch {
-		case strings.HasPrefix(line, "--- "):
-			pending = strings.TrimSpace(strings.TrimPrefix(line, "--- "))
-			if i := strings.IndexByte(pending, '\t'); i >= 0 {
-				pending = pending[:i]
+// names are the two file names of a patch as they are written there.
+type names struct{ old, new string }
+
+// headerNames collects the names of every file in a patch, in order: "" where a
+// git header has no "---" line. It steps over the hunks by their counts, since a
+// removed line "-- x" reads "--- x" there.
+func headerNames(text string) []names {
+	var out []names
+	inGit := false // in a "diff --git" header, whose names may follow
+	lines := strings.Split(text, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if frag, ok := strings.CutPrefix(line, "@@ -"); ok {
+			inGit = false
+			oldRange, rest, _ := strings.Cut(frag, " +")
+			newRange, _, _ := strings.Cut(rest, " @@")
+			for a, b := rangeCount(oldRange), rangeCount(newRange); (a > 0 || b > 0) && i+1 < len(lines); i++ {
+				switch next := lines[i+1]; {
+				case strings.HasPrefix(next, "-"):
+					a--
+				case strings.HasPrefix(next, "+"):
+					b--
+				case !strings.HasPrefix(next, "\\"):
+					a--
+					b--
+				}
 			}
-			if pending == "/dev/null" {
-				pending = ""
-			}
-		case strings.HasPrefix(line, "+++ "):
-			names = append(names, pending)
-			pending = ""
+			continue
 		}
+		if strings.HasPrefix(line, "diff --git ") {
+			out = append(out, names{})
+			inGit = true
+			continue
+		}
+		if strings.HasPrefix(line, "--- ") && i+1 < len(lines) && strings.HasPrefix(lines[i+1], "+++ ") {
+			n := names{headerName(line), headerName(lines[i+1])}
+			if inGit {
+				out[len(out)-1] = n
+			} else if i+2 < len(lines) && strings.HasPrefix(lines[i+2], "@@ -") {
+				out = append(out, n)
+			}
+			i++
+			continue
+		}
+		inGit = inGit && gitHeaderLine.MatchString(line)
 	}
-	return names
+	return out
+}
+
+var gitHeaderLine = regexp.MustCompile(`^(old mode|new mode|deleted file mode|new file mode|copy from|copy to|rename (old|new|from|to)|(dis)?similarity index|index) `)
+
+func headerName(line string) string {
+	name, _, _ := strings.Cut(line[len("--- "):], "\t")
+	name = strings.TrimSpace(name)
+	if quoted, err := strconv.Unquote(name); err == nil && name[0] == '"' {
+		return quoted // git quotes a name with special characters
+	}
+	return name
+}
+
+func rangeCount(s string) int {
+	_, count, ok := strings.Cut(s, ",")
+	if !ok {
+		return 1
+	}
+	n, _ := strconv.Atoi(count)
+	return n
 }
 
 // runPatch applies a unified or git patch. The GNU forms are understood:
@@ -616,7 +664,7 @@ func headerNames(text string) []string {
 // so both `patch -p1 < x.diff` and `patch w.txt < x.diff` reach the same code.
 // Files are rewritten in place, a dry run says what would happen.
 func runPatch(args []string, stdin *os.File, stdout, stderr *os.File) int {
-	strip := 0
+	strip := -1 // not given
 	dryRun := false
 	reverse := false
 	forward := false
@@ -687,119 +735,254 @@ func runPatch(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		f, err := os.Open(patchFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "patch: %v\n", err)
-			return 1
+			return 2
 		}
 		defer f.Close()
 		r = f
 	}
 	// The parser behind gitdiff files both names under the post-image name for
 	// a plain unified diff ("--- a.txt" / "+++ b.txt" comes back as b.txt
-	// twice). patch has to write the pre-image file, so the "---" names are
-	// read from the raw patch as well and win (acmesh-bwv).
+	// twice), so the names are read from the raw patch as well (acmesh-bwv).
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		fmt.Fprintf(stderr, "patch: %v\n", err)
-		return 1
+		return 2
 	}
-	oldNames := headerNames(string(raw))
-	list, _, err := gitdiff.Parse(bufio.NewReader(strings.NewReader(string(raw))))
+	list, _, err := gitdiff.Parse(bytes.NewReader(raw))
 	if err != nil {
 		fmt.Fprintf(stderr, "patch: %v\n", err)
-		return 1
+		return 2
 	}
 	if len(list) == 0 {
 		fmt.Fprintln(stderr, "patch: no patch found in the input")
 		return 2
 	}
+	given := headerNames(string(raw))
+	if len(given) != len(list) {
+		fmt.Fprintln(stderr, "patch: cannot tell which hunks belong to which file")
+		return 2
+	}
+	// Names in a patch come from outside. A root refuses "..", absolute names
+	// and symlinks that lead out of the directory; an operand is the user's own.
+	dir := "."
+	if target != "" {
+		dir, target = filepath.Dir(target), filepath.Base(target)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "patch: %v\n", err)
+		return 2
+	}
+	defer root.Close()
+
+	p := patcher{root: root, target: target, strip: strip, dryRun: dryRun, forward: forward, stdout: stdout}
 	code := 0
-	for idx, file := range list {
+	for i, file := range list {
+		n := given[i]
+		// gitdiff has cut the first directory off these.
+		if n.old == "" && file.OldName != "" {
+			n.old = "a/" + file.OldName
+		}
+		if n.new == "" && file.NewName != "" {
+			n.new = "b/" + file.NewName
+		}
 		if reverse {
 			file = reverseFile(file)
-		}
-		if idx < len(oldNames) && oldNames[idx] != "" {
-			file.OldName = oldNames[idx]
-		}
-		name := target
-		if name == "" {
-			// patch modifies the file the "---" line names; the "+++" name
-			// is the result, which does not exist yet on a create patch.
-			// Preferring the new name broke plain `diff a b | patch` once the
-			// labels became real file names (acmesh-bwv).
-			name = stripName(file.OldName, strip)
-			if name == "" {
-				name = stripName(file.NewName, strip)
-			}
-			// Without an explicit -p, GNU falls back to the file name alone
-			// when the full path is not there. That makes a/foo patches apply
-			// after `cd` into the source directory.
-			if strip == 0 && name != "" {
-				if _, err := os.Stat(name); err != nil {
-					if base := stripName(name, len(strings.Split(strings.ReplaceAll(name, "\\", "/"), "/"))-1); base != "" {
-						if _, err := os.Stat(base); err == nil {
-							name = base
-						}
-					}
-				}
+			if file.IsRename || file.IsCopy {
+				n.old, n.new = n.new, n.old
 			}
 		}
-		if file.IsDelete {
-			if name == "" {
-				fmt.Fprintln(stderr, "patch: cannot delete without a file name")
-				code = 1
-				continue
-			}
-			if dryRun {
-				fmt.Fprintf(stdout, "would delete %s\n", name)
-				continue
-			}
-			if err := os.Remove(name); err != nil {
-				fmt.Fprintf(stderr, "patch: %v\n", err)
-				code = 1
-			}
-			continue
-		}
-		src, err := os.Open(name)
-		if err != nil {
-			fmt.Fprintf(stderr, "patch: %v\n", err)
-			code = 1
-			continue
-		}
-		var out strings.Builder
-		if err := gitdiff.Apply(&out, src, file); err != nil {
-			// With -N a patch that is reversed or already applied is skipped
-			// with GNU's wording, instead of being reported as broken input.
-			if forward {
-				if _, seekErr := src.Seek(0, io.SeekStart); seekErr == nil {
-					var probe strings.Builder
-					if gitdiff.Apply(&probe, src, reverseFile(file)) == nil {
-						fmt.Fprintf(stdout, "Reversed (or previously applied) patch detected!  Skipping patch.\n")
-						src.Close()
-						code = 1
-						continue
-					}
-				}
-			}
-			fmt.Fprintf(stderr, "patch: %s: %v\n", name, err)
-			src.Close()
-			code = 1
-			continue
-		}
-		src.Close()
-		if dryRun {
-			fmt.Fprintf(stdout, "would patch %s (%d bytes)\n", name, out.Len())
-			continue
-		}
-		info, err := os.Stat(name)
-		mode := os.FileMode(0o644)
-		if err == nil {
-			mode = info.Mode().Perm()
-		}
-		if err := os.WriteFile(name, []byte(out.String()), mode); err != nil {
+		if err := p.apply(file, n); err != nil {
 			fmt.Fprintf(stderr, "patch: %v\n", err)
 			code = 1
 		}
 	}
 	return code
+}
+
+type patcher struct {
+	root            *os.Root
+	target          string
+	strip           int
+	dryRun, forward bool
+	stdout          io.Writer
+}
+
+// apply changes one file. Nothing is written unless every hunk fits.
+func (p *patcher) apply(file *gitdiff.File, n names) error {
+	const typeBits, regular = 0o170000, 0o100000
+	for _, mode := range []os.FileMode{file.OldMode, file.NewMode} {
+		if mode&typeBits != 0 && mode&typeBits != regular {
+			return fmt.Errorf("%s: symlinks and submodules are not supported", cmp.Or(file.NewName, file.OldName))
+		}
+	}
+	name, err := p.choose(file, n)
+	if err != nil {
+		return err
+	}
+	var data []byte
+	mode := os.FileMode(0o644)
+	info, err := p.root.Lstat(name)
+	switch {
+	case err == nil && !info.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file, refusing to patch", name)
+	case err == nil:
+		mode = info.Mode().Perm()
+		if data, err = p.root.ReadFile(name); err != nil {
+			return err
+		}
+	case !os.IsNotExist(err) || !file.IsNew:
+		return err
+	}
+
+	out, err := applyTo(data, file)
+	if err == nil && file.IsNew && len(data) > 0 {
+		err = errors.New("the file exists already")
+	}
+	if err == nil && file.IsDelete && len(out) > 0 {
+		err = errors.New("not deleted, its content differs from the patch")
+	}
+	if err != nil {
+		if p.forward {
+			// With -N a patch that is reversed or already applied is skipped
+			// with GNU's wording, instead of being reported as broken input.
+			if _, probe := applyTo(data, reverseFile(file)); probe == nil {
+				fmt.Fprintf(p.stdout, "Reversed (or previously applied) patch detected!  Skipping patch.\n")
+				return fmt.Errorf("%s: skipped", name)
+			}
+		}
+		return fmt.Errorf("%s: %w", name, err)
+	}
+
+	if file.IsDelete {
+		if p.dryRun {
+			fmt.Fprintf(p.stdout, "would delete %s\n", name)
+			return nil
+		}
+		return p.root.Remove(name)
+	}
+	dest := name
+	if (file.IsRename || file.IsCopy) && p.target == "" {
+		if dest, err = p.local(n.new, max(p.strip, 0)); err != nil {
+			return err
+		}
+		if _, err := p.root.Lstat(dest); err == nil {
+			return fmt.Errorf("%s: the file exists already", dest)
+		}
+	}
+	chmod := file.NewMode != 0 && (file.IsNew || file.OldMode != 0 && file.OldMode != file.NewMode)
+	if chmod {
+		mode = file.NewMode.Perm()
+	}
+	if p.dryRun {
+		fmt.Fprintf(p.stdout, "would patch %s (%d bytes)\n", dest, len(out))
+		return nil
+	}
+	if parent := filepath.Dir(dest); parent != "." {
+		if err := p.root.MkdirAll(parent, 0o755); err != nil {
+			return err
+		}
+	}
+	if err := p.root.WriteFile(dest, out, mode); err != nil {
+		return err
+	}
+	if chmod && !file.IsNew {
+		if err := p.root.Chmod(dest, mode); err != nil {
+			return err
+		}
+	}
+	if file.IsRename && dest != name {
+		return p.root.Remove(name)
+	}
+	return nil
+}
+
+func applyTo(data []byte, file *gitdiff.File) ([]byte, error) {
+	f := *file
+	f.TextFragments = make([]*gitdiff.TextFragment, len(file.TextFragments))
+	for i, frag := range file.TextFragments {
+		nf := *frag
+		if nf.OldLines == 0 && nf.OldPosition > 0 {
+			// "-5,0" (diff -U0) means behind line 5; gitdiff inserts before it.
+			nf.OldPosition++
+		}
+		f.TextFragments[i] = &nf
+	}
+	var out bytes.Buffer
+	err := gitdiff.Apply(&out, bytes.NewReader(data), &f)
+	return out.Bytes(), err
+}
+
+// choose finds the file to change. As in GNU patch the names on both header
+// lines count, and of two files that exist the plainer name wins: f before
+// f.orig. A tie goes to the "---" line, which makes "diff a b | patch" change a.
+func (p *patcher) choose(file *gitdiff.File, n names) (string, error) {
+	if p.target != "" {
+		return p.target, nil
+	}
+	candidates := []string{n.old, n.new}
+	if file.IsRename || file.IsCopy {
+		candidates = candidates[:1]
+	}
+	var found, create string
+	var refused error
+	for _, raw := range candidates {
+		if raw == "" || raw == "/dev/null" {
+			continue
+		}
+		name, err := p.local(raw, max(p.strip, 0))
+		if err != nil {
+			refused = err
+			continue
+		}
+		_, err = p.root.Lstat(name)
+		if base := filepath.Base(name); err != nil && p.strip < 0 {
+			// Without -p GNU falls back to the file name alone. That makes a/foo
+			// patches apply after a cd into the source directory.
+			_, baseErr := p.root.Lstat(base)
+			_, dirErr := p.root.Stat(filepath.Dir(name))
+			if baseErr == nil || dirErr != nil {
+				name, err = base, baseErr
+			}
+		}
+		if err == nil && (found == "" || plainer(name, found)) {
+			found = name
+		}
+		create = name // the "+++" name, if there is one
+	}
+	switch {
+	case found != "":
+		return found, nil
+	case file.IsNew && create != "":
+		return create, nil
+	case refused != nil:
+		return "", refused
+	case create != "":
+		return "", fmt.Errorf("%s: no such file", create)
+	}
+	return "", errors.New("no file name left to patch, check -p")
+}
+
+// plainer orders names as GNU patch does: fewer directories, then the shorter
+// file name, then the shorter name.
+func plainer(a, b string) bool {
+	rank := func(s string) [3]int {
+		return [3]int{strings.Count(filepath.ToSlash(s), "/"), len(filepath.Base(s)), len(s)}
+	}
+	x, y := rank(a), rank(b)
+	return slices.Compare(x[:], y[:]) < 0
+}
+
+// local strips a name from a patch and refuses one that leads elsewhere.
+func (p *patcher) local(raw string, strip int) (string, error) {
+	name := filepath.Clean(filepath.FromSlash(stripName(raw, strip)))
+	if stripName(raw, strip) == "" {
+		return "", fmt.Errorf("%s: no file name left after -p%d", raw, strip)
+	}
+	if !filepath.IsLocal(name) {
+		return "", fmt.Errorf("ignoring potentially dangerous file name %s", raw)
+	}
+	return name, nil
 }
 
 // reverseFile swaps the two sides of a parsed patch, which is what patch -R

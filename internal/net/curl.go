@@ -107,7 +107,7 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				}
 				opts.Referer = v
 			case "head":
-				opts.Head = true
+				opts.Head, opts.Include = true, true
 			case "include":
 				opts.Include = true
 			case "parallel":
@@ -175,7 +175,7 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			case "show-error":
 				opts.ShowError = true
 			case "fail", "fail-with-body":
-				opts.Fail = true
+				opts.Fail, opts.FailWithBody = true, name == "fail-with-body"
 			case "location":
 				opts.Follow = true
 			case "max-redirs":
@@ -193,9 +193,9 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 				if !ok {
 					return curlUsage(stderr, "--output needs a file")
 				}
-				opts.Output = v
+				opts.Outputs = append(opts.Outputs, outputSpec{file: v})
 			case "remote-name":
-				opts.Remote = true
+				opts.Outputs = append(opts.Outputs, outputSpec{remote: true})
 			case "insecure":
 				opts.Insecure = true
 			case "proxy":
@@ -305,8 +305,18 @@ func runCurl(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	if len(urls) == 0 {
 		return curlUsage(stderr, "no URL given")
 	}
-	opts.URL = urls[0]
-	return runNet(opts, stdin, stdout, stderr)
+	// One after the other; the last one decides the exit code, as in curl.
+	opts.cookies = openCookies(opts, stderr)
+	code := 0
+	for i, target := range urls {
+		one := opts
+		one.URL = target
+		if i < len(opts.Outputs) {
+			one.Output, one.Remote = opts.Outputs[i].file, opts.Outputs[i].remote
+		}
+		code = runNet(one, stdin, stdout, stderr)
+	}
+	return code
 }
 
 // dataValue reads what -d and --data-binary take: text, @FILE, or @- for stdin.
@@ -353,7 +363,7 @@ func applyCurlShort(ch byte, value string, opts *netOptions, stdin, stderr *os.F
 	case 'x':
 		opts.Proxy = value
 	case 'o':
-		opts.Output = value
+		opts.Outputs = append(opts.Outputs, outputSpec{file: value})
 	case 'b':
 		if strings.Contains(value, "=") {
 			opts.Cookies = append(opts.Cookies, value)
@@ -395,7 +405,7 @@ func applyCurlBool(ch byte, opts *netOptions, stderr *os.File) int {
 	case 'i':
 		opts.Include = true
 	case 'I':
-		opts.Head = true
+		opts.Head, opts.Include = true, true
 	case 'k':
 		opts.Insecure = true
 	case 'v':
@@ -403,7 +413,7 @@ func applyCurlBool(ch byte, opts *netOptions, stderr *os.File) int {
 	case 'G':
 		opts.AsGet = true
 	case 'O':
-		opts.Remote = true
+		opts.Outputs = append(opts.Outputs, outputSpec{remote: true})
 	default:
 		return curlUsage(stderr, fmt.Sprintf("unsupported option -%c", ch))
 	}
@@ -434,7 +444,8 @@ func printCurlHelp(stdout *os.File) {
   -i, --include             print response headers
   -s, --silent              no messages (body still printed)
   -S, --show-error          show errors even with -s
-  -f, --fail                HTTP >= 400 is an error (exit 22)
+  -f, --fail                HTTP >= 400 is an error (exit 22), no body
+      --fail-with-body      the same, with the body
   -L, --location            follow redirects
       --max-redirs N        redirect limit (default 50)
   -o, --output FILE         write body to FILE

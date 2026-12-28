@@ -15,9 +15,9 @@ import (
 // deliberately absent, and saying so with a clear message is better than
 // pretending.
 func runWget(args []string, stdin *os.File, stdout, stderr *os.File) int {
-	opts := netOptions{Follow: true, MaxRedirs: 20, ShowError: true, Front: "wget"}
+	opts := netOptions{Follow: true, MaxRedirs: 20, ShowError: true, Fail: true, Front: "wget"}
 	spider := false
-	serverResponse := false
+	user, password := "", ""
 	var urls []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -106,23 +106,17 @@ func runWget(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			if !ok {
 				return 2
 			}
-			opts.User = v
+			user = v
 		case strings.HasPrefix(a, "--user="):
-			opts.User = strings.TrimPrefix(a, "--user=")
+			user = strings.TrimPrefix(a, "--user=")
 		case a == "--password":
 			v, ok := takeValue(a)
 			if !ok {
 				return 2
 			}
-			// --user and --password are separate flags in wget; they are joined
-			// into the user:password form the engine speaks.
-			if strings.Contains(opts.User, ":") {
-				opts.User = strings.SplitN(opts.User, ":", 2)[0]
-			}
-			opts.User = opts.User + ":" + v
+			password = v
 		case strings.HasPrefix(a, "--password="):
-			pass := strings.TrimPrefix(a, "--password=")
-			opts.User = strings.SplitN(opts.User, ":", 2)[0] + ":" + pass
+			password = strings.TrimPrefix(a, "--password=")
 		case a == "--no-check-certificate":
 			opts.Insecure = true
 		case a == "-U" || a == "--user-agent":
@@ -146,8 +140,7 @@ func runWget(args []string, stdin *os.File, stdout, stderr *os.File) int {
 			spider = true
 			opts.Head = true
 		case a == "-S" || a == "--server-response":
-			serverResponse = true
-			opts.Include = true
+			opts.HeadersToStderr = true
 		case a == "-r" || a == "--recursive" || a == "-m" || a == "--mirror":
 			fmt.Fprintln(stderr, "wget: recursive download is not supported (use curl with a script)")
 			return 2
@@ -165,15 +158,30 @@ func runWget(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintln(stderr, "usage: wget [options] URL")
 		return 2
 	}
-	opts.URL = urls[0]
+	if user != "" || password != "" {
+		// Joined into the user:password form the engine speaks.
+		opts.User = user + ":" + password
+	}
 	if spider {
 		opts.Output = "-"
 	}
-	if serverResponse && opts.Silent {
-		// -S wins over -q for the headers, which is what an agent asking for
-		// both wants to see.
-		opts.Include = true
+	// Without -O the file is named after the URL, as in every other wget.
+	opts.Remote = opts.Output == ""
+	result := 0
+	for i, target := range urls {
+		opts.URL = target
+		opts.Append = i > 0 && !opts.Remote
+		if code := wgetOne(opts, spider, stdin, stdout, stderr); result == 0 {
+			result = code
+		}
 	}
+	return result
+}
+
+// wgetServerError is GNU wget's exit code for an HTTP error answer.
+const wgetServerError = 8
+
+func wgetOne(opts netOptions, spider bool, stdin, stdout, stderr *os.File) int {
 	if !opts.Silent && !spider {
 		host := opts.URL
 		if idx := strings.Index(host, "://"); idx >= 0 {
@@ -189,6 +197,9 @@ func runWget(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	if spider && code == 0 {
 		fmt.Fprintf(stderr, "Remote file exists.\n")
 	}
+	if code == exitHTTPError {
+		return wgetServerError
+	}
 	return code
 }
 
@@ -197,7 +208,8 @@ func printWgetHelp(stdout *os.File) {
 
       --ca-certificate FILE  verify with these roots, not the system's
       --resolve H:P:ADDR     dial ADDR for host H on port P, the name stays
-  -O, --output-document FILE   write to FILE, - for stdout
+  -O, --output-document FILE   write to FILE, - for stdout (default: a file
+                               named after the URL)
   -q, --quiet                  no messages
       --no-verbose             same as -q
   -c, --continue               resume a partial download
@@ -207,7 +219,7 @@ func printWgetHelp(stdout *os.File) {
   -U, --user-agent VALUE       user agent
   -T, --timeout SEC            timeout
       --spider                 only check that the file exists
-  -S, --server-response        show response headers
+  -S, --server-response        show response headers on stderr
 
 Not supported: recursive mirroring (-r, -m) and timestamping (-N).
 Only http and https are supported.

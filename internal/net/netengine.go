@@ -31,10 +31,14 @@ const (
 	exitOK         = 0
 	exitResolve    = 6
 	exitConnect    = 7
+	exitPartial    = 18
 	exitHTTPError  = 22
+	exitWrite      = 23
 	exitTimeout    = 28
 	exitTLS        = 35
 	exitTooManyRed = 47
+	exitRecv       = 56
+	exitPeerCert   = 60
 )
 
 // netOptions is the shared request description. curl and wget both fill it, so
@@ -54,15 +58,24 @@ type netOptions struct {
 	Silent    bool
 	ShowError bool
 	Fail      bool
+	// FailWithBody goes with Fail and still writes the body.
+	FailWithBody bool
+	// HeadersToStderr is wget -S.
+	HeadersToStderr bool
+	// Append adds to Output: wget -O collects several URLs in one file.
+	Append    bool
 	Follow    bool
 	MaxRedirs int
 	Output    string
 	Remote    bool
-	Insecure  bool
-	Proxy     string
-	MaxTime   time.Duration
-	Connect   time.Duration
-	Cookies   []string
+	// Outputs are curl's -o and -O in the order given: the first belongs to the
+	// first URL, the second to the second, and the rest go to stdout.
+	Outputs  []outputSpec
+	Insecure bool
+	Proxy    string
+	MaxTime  time.Duration
+	Connect  time.Duration
+	Cookies  []string
 	// CookieFiles are read (-b FILE), JarFile is written (-c FILE).
 	CookieFiles []string
 	JarFile     string
@@ -95,6 +108,11 @@ type netOptions struct {
 	// StatusSink, when set, receives the HTTP status of the one request this
 	// options value describes. It exists for the parallel summary.
 	StatusSink *int
+}
+
+type outputSpec struct {
+	file   string
+	remote bool
 }
 
 // defaultParallelMax is curl's own default for -Z.
@@ -184,6 +202,12 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 			}
 		}()
 	}
+	name, err := outputName(opts)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return exitWrite
+	}
+
 	client, err := buildClient(opts, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
@@ -230,13 +254,12 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 		}
 		req.Header.Set("Range", "bytes="+r)
 	}
-	if opts.Resume && opts.Output != "" {
-		if info, err := os.Stat(opts.Output); err == nil && info.Size() > 0 {
-			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", info.Size()))
+	var resumeFrom int64
+	if opts.Resume && name != "" {
+		if info, err := os.Stat(name); err == nil && info.Size() > 0 {
+			resumeFrom = info.Size()
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", resumeFrom))
 		}
-	}
-	if opts.Compress {
-		req.Header.Set("Accept-Encoding", "gzip")
 	}
 	// Last, because -H wins over every default; the first use of a name replaces
 	// it, a repeated one adds a line.
@@ -277,11 +300,31 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 	}
 
 	start := time.Now()
+	vars := writeOutVars{url: requestURL}
+	if opts.WriteOut != "" {
+		// -w writes to stdout even when -o sent the body to a file, -s does not
+		// mute it (acmesh-ly7), and a failed request prints it too: code 000 is
+		// how a script sees that nobody answered.
+		defer func() {
+			vars.took = time.Since(start)
+			fmt.Fprint(stdout, expandWriteOut(opts.WriteOut, vars, stderr))
+		}()
+	}
+	say := func(format string, args ...any) {
+		if !opts.Silent || opts.ShowError {
+			fmt.Fprintf(stderr, format+"\n", args...)
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return reportNetError(err, opts, stderr, start)
 	}
 	defer resp.Body.Close()
+	vars.code = resp.StatusCode
+	vars.kind = resp.Header.Get("Content-Type")
+	if resp.Request != nil && resp.Request.URL != nil {
+		vars.url = resp.Request.URL.String()
+	}
 	if opts.StatusSink != nil {
 		*opts.StatusSink = resp.StatusCode
 	}
@@ -294,55 +337,82 @@ func runNet(opts netOptions, stdin *os.File, stdout, stderr *os.File) int {
 			}
 		}
 	}
+	if opts.HeadersToStderr {
+		writeResponseHead(stderr, resp)
+	}
+
+	failed := opts.Fail && resp.StatusCode >= 400
+	if resumeFrom > 0 && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		// Nothing after the last byte we have: the file is already complete.
+		return exitOK
+	}
+	if failed {
+		say("HTTP error %d for %s", resp.StatusCode, requestURL)
+		if !opts.FailWithBody && !opts.Include {
+			return exitHTTPError
+		}
+	}
+
+	// Only a 206 continues the file; a server without ranges sends all of it.
+	appending := opts.Append || resumeFrom > 0 && resp.StatusCode == http.StatusPartialContent
+	target, err := openOutput(name, appending, stdout)
+	if err != nil {
+		say("%v", err)
+		return exitWrite
+	}
 	if opts.Include {
 		// -i must look like curl's own output: a status line the way curl
 		// writes it, then the header lines without any prefix (acmesh-ly7).
-		writeResponseHead(stdout, resp)
+		writeResponseHead(target, resp)
 	}
-
-	if opts.Fail && resp.StatusCode >= 400 {
-		if !opts.Silent || opts.ShowError {
-			fmt.Fprintf(stderr, "HTTP error %d for %s\n", resp.StatusCode, requestURL)
+	if !failed || opts.FailWithBody {
+		vars.size, err = io.Copy(outputWriter{target}, resp.Body)
+	}
+	if target != stdout {
+		if cerr := target.Close(); err == nil && cerr != nil {
+			err = &outputError{cerr}
 		}
-		return exitHTTPError
 	}
-
-	target, closer, err := openOutput(opts, requestURL, stdout)
 	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return exitConnect
-	}
-	if closer != nil {
-		defer closer()
-	}
-	written, err := io.Copy(target, resp.Body)
-	if err != nil {
-		fmt.Fprintf(stderr, "transfer incomplete: %v\n", err)
-		return exitConnect
-	}
-	if opts.Silent && !opts.Verbose {
-		// -s only mutes progress, never the body; nothing to do here, kept for
-		// clarity of intent.
+		say("transfer incomplete: %v", err)
+		return transferExit(err)
 	}
 	if opts.Verbose {
-		fmt.Fprintf(stderr, "< %d bytes in %s\n", written, time.Since(start).Round(time.Millisecond))
+		fmt.Fprintf(stderr, "< %d bytes in %s\n", vars.size, time.Since(start).Round(time.Millisecond))
 	}
-	if opts.WriteOut != "" {
-		// -w writes to stdout even when -o sent the body to a file, and -s does
-		// not mute it (acmesh-ly7).
-		vars := writeOutVars{
-			code: resp.StatusCode,
-			size: written,
-			took: time.Since(start),
-			url:  requestURL,
-			kind: resp.Header.Get("Content-Type"),
-		}
-		if resp.Request != nil && resp.Request.URL != nil {
-			vars.url = resp.Request.URL.String()
-		}
-		fmt.Fprint(stdout, expandWriteOut(opts.WriteOut, vars, stderr))
+	if failed {
+		return exitHTTPError
 	}
 	return exitOK
+}
+
+// outputError marks a failure on our side of the copy, so that a full disk is
+// not reported as a broken connection.
+type outputError struct{ error }
+
+type outputWriter struct{ f *os.File }
+
+func (w outputWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
+	if err != nil {
+		err = &outputError{err}
+	}
+	return n, err
+}
+
+// transferExit is the exit code for a body that did not arrive completely.
+func transferExit(err error) int {
+	var out *outputError
+	var netErr net.Error
+	switch {
+	case errors.As(err, &out):
+		return exitWrite
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return exitTimeout
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return exitPartial
+	}
+	return exitRecv
 }
 
 func buildBody(opts netOptions) ([]byte, string, error) {
@@ -411,6 +481,9 @@ func buildClient(opts netOptions, stderr *os.File) (*http.Client, error) {
 			}
 			return u, err
 		},
+		// Off, a compressed file arrives as the server has it; on, net/http asks
+		// for gzip and unpacks it.
+		DisableCompression: !opts.Compress,
 	}
 	if opts.NoKeepalive {
 		transport.DisableKeepAlives = true
@@ -554,6 +627,15 @@ func reportNetError(err error, opts netOptions, stderr *os.File, start time.Time
 		}
 		return exitTimeout
 	}
+	var unknown x509.UnknownAuthorityError
+	var host x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	if errors.As(err, &unknown) || errors.As(err, &host) || errors.As(err, &invalid) {
+		if !opts.Silent || opts.ShowError {
+			fmt.Fprintf(stderr, "TLS error: %v\n", err)
+		}
+		return exitPeerCert
+	}
 	msg := err.Error()
 	if strings.Contains(msg, "certificate") || strings.Contains(msg, "x509") || strings.Contains(msg, "tls") {
 		if !opts.Silent || opts.ShowError {
@@ -567,36 +649,50 @@ func reportNetError(err error, opts netOptions, stderr *os.File, start time.Time
 	return exitConnect
 }
 
-// openOutput decides where the body goes: stdout, a named file, or the file name
-// taken from the URL.
-func openOutput(opts netOptions, requestURL string, stdout *os.File) (io.Writer, func(), error) {
-	name := opts.Output
-	if opts.Remote && name == "" {
-		u, err := url.Parse(requestURL)
-		if err == nil {
-			base := u.Path
-			if idx := strings.LastIndex(base, "/"); idx >= 0 {
-				base = base[idx+1:]
+// outputName is where the body goes: "" for stdout, a named file, or the file
+// name taken from the URL.
+func outputName(opts netOptions) (string, error) {
+	if !opts.Remote {
+		if opts.Output == "-" {
+			return "", nil
+		}
+		return opts.Output, nil
+	}
+	u, err := url.Parse(opts.URL)
+	if err != nil {
+		return "", err
+	}
+	// Still escaped, as in curl: a decoded %5c would be a path on Windows.
+	p := u.EscapedPath()
+	name := p[strings.LastIndex(p, "/")+1:]
+	if name == "" && opts.Front == "wget" {
+		name = "index.html"
+	}
+	if name == "" {
+		return "", fmt.Errorf("the URL has no file name for -O, use -o FILE")
+	}
+	if opts.Front == "wget" && !opts.Resume {
+		// wget never overwrites: name, name.1, name.2 ...
+		base := name
+		for i := 1; ; i++ {
+			if _, err := os.Lstat(name); err != nil {
+				break
 			}
-			if base != "" {
-				name = base
-			}
+			name = fmt.Sprintf("%s.%d", base, i)
 		}
 	}
-	if name == "" || name == "-" {
-		return stdout, nil, nil
+	return name, nil
+}
+
+func openOutput(name string, appending bool, stdout *os.File) (*os.File, error) {
+	if name == "" {
+		return stdout, nil
 	}
-	flags := os.O_CREATE | os.O_WRONLY
-	if opts.Resume {
-		flags |= os.O_APPEND
-	} else {
-		flags |= os.O_TRUNC
+	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if appending {
+		flags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	}
-	f, err := os.OpenFile(name, flags, 0o644)
-	if err != nil {
-		return nil, nil, err
-	}
-	return f, func() { f.Close() }, nil
+	return os.OpenFile(name, flags, 0o644)
 }
 
 // parseSeconds accepts "10", "10s" and Go durations.
@@ -701,7 +797,7 @@ func expandWriteOut(format string, v writeOutVars, stderr *os.File) string {
 func writeOutValue(name string, v writeOutVars) (string, bool) {
 	switch name {
 	case "http_code", "response_code":
-		return strconv.Itoa(v.code), true
+		return fmt.Sprintf("%03d", v.code), true
 	case "size_download":
 		return strconv.FormatInt(v.size, 10), true
 	case "time_total":

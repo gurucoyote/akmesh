@@ -270,9 +270,12 @@ func TestWgetFront(t *testing.T) {
 	if !strings.Contains(out, "method=POST") {
 		t.Fatalf("--post-data did not POST: %q", out)
 	}
-	out, _ = capture(t, runWget, []string{"-q", "-S", "-O", "-", server.URL + "/hello"})
-	if !strings.Contains(out, "200 OK") {
-		t.Fatalf("-S must show the status line: %q", out)
+	out, errOut, _ := captureStreams(t, runWget, []string{"-q", "-S", "-O", "-", server.URL + "/hello"})
+	if !strings.Contains(errOut, "200 OK") {
+		t.Fatalf("-S must show the status line: %q", errOut)
+	}
+	if out != "hallo welt" {
+		t.Fatalf("-S must leave the document alone: %q", out)
 	}
 	// Recursive download is refused with a message, not silently ignored.
 	_, code = capture(t, runWget, []string{"-r", server.URL + "/hello"})

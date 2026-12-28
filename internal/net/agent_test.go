@@ -32,7 +32,7 @@ func TestWgetDefaultUserAgent(t *testing.T) {
 	server := newTestServer(t)
 	defer server.Close()
 
-	out, code := capture(t, runWget, []string{"-q", server.URL + "/ua"})
+	out, code := capture(t, runWget, []string{"-q", "-O", "-", server.URL + "/ua"})
 	if code != 0 {
 		t.Fatalf("wget exit %d", code)
 	}
@@ -58,7 +58,7 @@ func TestUserAgentFlagStillWins(t *testing.T) {
 		t.Fatalf("curl -A was ignored: %q", out)
 	}
 
-	out, code = capture(t, runWget, []string{"-q", "-U", "wget-eigen/2", server.URL + "/ua"})
+	out, code = capture(t, runWget, []string{"-q", "-O", "-", "-U", "wget-eigen/2", server.URL + "/ua"})
 	if code != 0 {
 		t.Fatalf("wget -U exit %d", code)
 	}

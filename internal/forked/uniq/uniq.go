@@ -54,6 +54,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 // params holds the parsed command line.
@@ -192,67 +194,50 @@ func (p *params) key(line string) string {
 	return s
 }
 
-// records splits the input into records on the separator and keeps an
-// unterminated last record, as GNU does.
-func records(r io.Reader, sep byte) ([]string, error) {
-	br := bufio.NewReaderSize(r, 64*1024)
-	var out []string
-	var cur strings.Builder
-	for {
-		b, err := br.ReadByte()
-		if err == io.EOF {
-			if cur.Len() > 0 {
-				out = append(out, cur.String())
-			}
-			return out, nil
-		}
-		if err != nil {
-			return out, err
-		}
-		if b == sep {
-			out = append(out, cur.String())
-			cur.Reset()
-			continue
-		}
-		cur.WriteByte(b)
-	}
-}
-
-// run implements uniq over one reader.
-func run(p *params, in io.Reader, out io.Writer) error {
+// run reads record by record: the input may be endless, and only one record and
+// its key are needed at a time.
+func run(p *params, in io.Reader, w *bufio.Writer) error {
 	sep := byte('\n')
 	if p.zeroTerminated {
 		sep = 0
 	}
-	lines, err := records(in, sep)
-	if err != nil {
-		return err
-	}
-	w := bufio.NewWriter(out)
-	defer w.Flush()
 	emit := func(line string, cnt int) {
 		if p.count {
-			fmt.Fprintf(w, "%7d %s", cnt, line)
-		} else {
-			fmt.Fprintf(w, "%s", line)
+			fmt.Fprintf(w, "%7d ", cnt)
 		}
+		w.WriteString(line)
 		w.WriteByte(sep)
 	}
-	if len(lines) == 0 {
-		return nil
-	}
-	prev := lines[0]
-	prevKey := p.key(prev)
-	cnt := 1
-	for _, line := range lines[1:] {
-		if k := p.key(line); k == prevKey {
-			cnt++
-			continue
+	br := bufio.NewReaderSize(in, 64*1024)
+	var prev, prevKey string
+	cnt := 0
+	for {
+		line, err := br.ReadString(sep)
+		if err != nil && err != io.EOF {
+			return err
 		}
-		p.maybeEmit(emit, prev, cnt)
-		prev, prevKey, cnt = line, p.key(line), 1
+		if line != "" {
+			line = strings.TrimSuffix(line, string([]byte{sep}))
+			key := p.key(line)
+			if cnt > 0 && key == prevKey {
+				cnt++
+			} else {
+				if cnt > 0 {
+					p.maybeEmit(emit, prev, cnt)
+				}
+				prev, prevKey, cnt = line, key, 1
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if _, werr := w.Write(nil); werr != nil {
+			return nil // the caller reports it
+		}
 	}
-	p.maybeEmit(emit, prev, cnt)
+	if cnt > 0 {
+		p.maybeEmit(emit, prev, cnt)
+	}
 	return nil
 }
 
@@ -295,20 +280,29 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		in = f
 	}
 	out := stdout
+	var outFile *os.File
 	if len(p.files) > 1 {
 		f, err := os.Create(p.files[1])
 		if err != nil {
 			fmt.Fprintf(stderr, "uniq: %s\n", errText(err))
 			return 1
 		}
-		defer f.Close()
-		out = f
+		out, outFile = f, f
 	}
-	if err := run(p, in, out); err != nil {
+	w := bufio.NewWriter(out)
+	code := 0
+	if err := run(p, in, w); err != nil {
 		fmt.Fprintf(stderr, "uniq: %v\n", err)
-		return 1
+		code = 1
 	}
-	return 0
+	code = textout.Finish(w, "uniq", stderr, code, 1)
+	if outFile != nil {
+		if err := outFile.Close(); err != nil && code == 0 {
+			fmt.Fprintf(stderr, "uniq: %s\n", errText(err))
+			code = 1
+		}
+	}
+	return code
 }
 
 // errText is GNU's wording for a file that cannot be opened.

@@ -1727,16 +1727,16 @@ if [ -z "$WINDOWS" ]; then
   G="$WORK/guard"; mkdir -p "$G/root/lib/apk/db" "$G/root/etc/apk" "$G/bin"
   printf 'P:gtest\nV:1.0.0-r0\nA:x86_64\nS:1\nI:1\n\n' > "$G/root/lib/apk/db/installed"
   printf 'gtest@stable\n' > "$G/root/etc/apk/world"
-  printf '#!/bin/sh\necho "$*" >> %s/calls.log\ndb="$2/lib/apk/db/installed"\ncase "$*" in\n *upgrade*) sed -i "s/^V:1.0.0-r0/V:2.0.0-r0/" "$db" ;;\n *"add gtest=1.0.0-r0"*) sed -i "s/^V:2.0.0-r0/V:1.0.0-r0/" "$db" ;;\nesac\nexit 0\n' "$G" > "$G/bin/apk"; chmod 755 "$G/bin/apk"
+  printf '#!/bin/sh\necho "$*" >> %s/calls.log\ndb="$2/lib/apk/db/installed"\ncase "$*" in\n *upgrade*) sed -i "s/^V:1.0.0-r0/V:2.0.0-r0/" "$db" ;;\n *"add gtest@stable=1.0.0-r0"*) sed -i "s/^V:2.0.0-r0/V:1.0.0-r0/" "$db" ;;\nesac\nexit 0\n' "$G" > "$G/bin/apk"; chmod 755 "$G/bin/apk"
   printf '{"zeit":"2026-11-24T10:00:00Z","host":"h","paket":"gtest","version":"1.0.0-r0","ergebnis":"ok","health":"ok"}\n' > "$G/bericht.jsonl"
   run apkguard -p "$G/root" -o "$G/bericht.jsonl" --apk "$G/bin/apk" --health 'exit 1' >/dev/null 2>&1
   check apkguard-exit '1' "$([ $? -ne 0 ] && echo 1 || echo 0)"
-  check apkguard-rollback '1' "$(grep -c 'add gtest=1.0.0-r0' "$G/calls.log")"
+  check apkguard-rollback '1' "$(grep -c 'add gtest@stable=1.0.0-r0' "$G/calls.log")"
   check apkguard-state '1' "$(grep -c '"rollback_used":true' "$G/bericht.jsonl.state")"
   check apkguard-report-fail '1' "$(tail -1 "$G/bericht.jsonl" | grep -c '"health":"fail"')"
   : > "$G/calls.log"
   run apkguard -p "$G/root" -o "$G/bericht.jsonl" --apk "$G/bin/apk" --health 'exit 1' >/dev/null 2>&1
-  check apkguard-no-second-rollback '0' "$(grep -c 'add gtest=' "$G/calls.log")"
+  check apkguard-no-second-rollback '0' "$(grep -c 'add gtest@' "$G/calls.log")"
 fi
 
 

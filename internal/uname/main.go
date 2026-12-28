@@ -104,10 +104,11 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	if f.all || f.machine {
 		parts = append(parts, machineName())
 	}
-	if f.all || f.processor {
+	// -a leaves out what is unknown, as GNU does; scripts count the fields.
+	if f.processor {
 		parts = append(parts, processorName())
 	}
-	if f.all || f.platform {
+	if f.platform {
 		parts = append(parts, "unknown")
 	}
 	if f.all || f.osname {

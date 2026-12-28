@@ -169,3 +169,11 @@ func TestUnknownOptionIsRefused(t *testing.T) {
 		t.Fatalf("stderr %q, want %q", errOut, want)
 	}
 }
+
+// TestAllLeavesOutTheUnknown: GNU's -a has no -p and -i when they say nothing.
+func TestAllLeavesOutTheUnknown(t *testing.T) {
+	out, _, code := capture(t, []string{"-a"})
+	if code != 0 || strings.Contains(out, "unknown") {
+		t.Fatalf("exit %d: %q", code, out)
+	}
+}

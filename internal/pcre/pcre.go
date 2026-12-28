@@ -107,8 +107,17 @@ func (r *Regexp) FindAll(s string, n int) ([]string, error) {
 
 // Find returns the byte offsets of the first match in s, and ok=false when the
 // pattern does not match. Start and end are byte positions, like RE2's.
-func (r *Regexp) Find(s string) (start, end int, ok bool, err error) {
-	start, end, err = r.match(s, 0)
+func (r *Regexp) Find(s string) (start, end int, ok bool, err error) { return r.FindAt(s, 0) }
+
+// FindAt is Find for the first match from pos on. The text before pos still
+// counts for ^, \b and a lookbehind, which a call with s[pos:] would lose.
+func (r *Regexp) FindAt(s string, pos int) (start, end int, ok bool, err error) {
+	if r.code(s) == r.utf {
+		for pos < len(s) && !utf8.RuneStart(s[pos]) {
+			pos++ // PCRE2 refuses to start inside a character
+		}
+	}
+	start, end, err = r.match(s, pos)
 	if err != nil || start < 0 {
 		return -1, -1, false, err
 	}

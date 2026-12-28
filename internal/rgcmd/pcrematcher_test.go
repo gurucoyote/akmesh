@@ -1,6 +1,8 @@
 package rgcmd
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -59,5 +61,25 @@ func TestPCREWordAndCase(t *testing.T) {
 	out, _, code = runOurs(t, dir, []string{"-P", "-w", "alph", "."})
 	if code != 1 || out != "" {
 		t.Fatalf("-w matched inside a word: %q (exit %d)", out, code)
+	}
+}
+
+// TestPCREOnlyMatching: the second match of a line is looked for in the whole
+// line, so ^ and a lookbehind do not match again where the first one ended. The
+// expected output is that of grep -oP.
+func TestPCREOnlyMatching(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("aaa\nüaä\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for pattern, want := range map[string]string{
+		`^a`:      "a\n",
+		`(?<!a)a`: "a\na\n",
+		`(?<=a)a`: "a\na\n",
+		`a+|[äü]`: "aaa\nü\na\nä\n",
+	} {
+		if out, stderr, _ := runOurs(t, dir, []string{"-oP", "--no-filename", "--no-line-number", pattern, "f"}); out != want {
+			t.Errorf("rg -oP %q = %q, want %q (stderr %q)", pattern, out, want, stderr)
+		}
 	}
 }

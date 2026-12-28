@@ -70,26 +70,22 @@ func hasUpper(pattern string) bool {
 // Confirmed: this matcher has no literal prefilter, so there is nothing to
 // verify later.
 func (m *pcreMatcher) FindCandidate(buf []byte, start int) (int, match.CandidateKind, bool) {
-	s, _, ok, err := m.find(buf, start)
-	if err != nil || !ok {
+	if start > len(buf) {
 		return 0, match.Confirmed, false
 	}
-	return s, match.Confirmed, true
+	s, _, ok := m.FindAt(buf[start:], 0)
+	return s + start, match.Confirmed, ok
 }
 
 // Verify answers the yes/no question for one line.
 func (m *pcreMatcher) Verify(line []byte) bool {
-	_, _, ok, err := m.find(line, 0)
-	return err == nil && ok
+	_, _, ok := m.FindAt(line, 0)
+	return ok
 }
 
 // Find returns the byte bounds of the leftmost match in line.
 func (m *pcreMatcher) Find(line []byte) (int, int, bool) {
-	s, e, ok, err := m.find(line, 0)
-	if err != nil || !ok {
-		return 0, 0, false
-	}
-	return s, e, true
+	return m.FindAt(line, 0)
 }
 
 // NonMatchingLineTerm is false: a PCRE2 pattern may well match across a
@@ -97,23 +93,22 @@ func (m *pcreMatcher) Find(line []byte) (int, int, bool) {
 // instead of scanning whole buffers.
 func (m *pcreMatcher) NonMatchingLineTerm() bool { return false }
 
-// find runs every compiled pattern over buf[start:] and keeps the leftmost
-// match, which is what a joined alternation would report.
-func (m *pcreMatcher) find(buf []byte, start int) (int, int, bool, error) {
-	if start > len(buf) {
-		return -1, -1, false, nil
-	}
-	s := asString(buf[start:])
+// FindAt runs every compiled pattern over line from pos on and keeps the leftmost
+// match, which is what a joined alternation would report. The printer looks for
+// this method: without it, it cuts the line after each match, and ^ or a
+// lookbehind matches again at the cut.
+func (m *pcreMatcher) FindAt(line []byte, pos int) (int, int, bool) {
+	s := asString(line)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	bestStart, bestEnd, found := -1, -1, false
+	bestStart, bestEnd, found := 0, 0, false
 	for _, re := range m.res {
-		st, en, ok, err := re.Find(s)
+		st, en, ok, err := re.FindAt(s, pos)
 		if err != nil {
 			if m.err == nil {
 				m.err = err
 			}
-			return -1, -1, false, err
+			return 0, 0, false
 		}
 		if !ok {
 			continue
@@ -122,10 +117,7 @@ func (m *pcreMatcher) find(buf []byte, start int) (int, int, bool, error) {
 			bestStart, bestEnd, found = st, en, true
 		}
 	}
-	if !found {
-		return -1, -1, false, nil
-	}
-	return bestStart + start, bestEnd + start, true, nil
+	return bestStart, bestEnd, found
 }
 
 // asString converts without a copy the way the hot path needs it; PCRE2 wants a

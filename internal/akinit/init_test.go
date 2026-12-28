@@ -153,30 +153,96 @@ func TestExitStatusFollowsStartOrder(t *testing.T) {
 }
 
 // TestEnsureRespawnWaitsWhenAServiceKeepsDying pins the backoff, so a broken
-// service cannot become a fork bomb.
+// service cannot become a fork bomb - and it must not sleep, because that kept
+// the healthy services and a SIGTERM waiting.
 func TestEnsureRespawnWaitsWhenAServiceKeepsDying(t *testing.T) {
-	var sleeps []time.Duration
-	var mu sync.Mutex
-	r := New([]entry{{ID: "x", Action: respawn, Command: "/bin/true"}}, &bytes.Buffer{}, &bytes.Buffer{})
+	broken := entry{ID: "x", Action: respawn, Command: "/bin/true", Line: 1}
+	r := New([]entry{broken}, &bytes.Buffer{}, &bytes.Buffer{})
 	r.RespawnDelay = 100 * time.Millisecond
 	r.RespawnMax = time.Second
-	r.sleep = func(d time.Duration) {
-		mu.Lock()
-		sleeps = append(sleeps, d)
-		mu.Unlock()
-	}
+	r.sleep = func(time.Duration) { t.Error("ensureRespawn sleeps") }
+	clock := time.Unix(1000, 0)
+	r.now = func() time.Time { return clock }
 	// A service that never starts: spawn fails.
-	r.spawn = func(entry) (*exec.Cmd, error) { return nil, errFake }
-	r.mu.Lock()
-	r.fastFails["/bin/true"] = 3
-	r.mu.Unlock()
+	tries := 0
+	r.spawn = func(entry) (*exec.Cmd, error) { tries++; return nil, errFake }
+	r.fastFails[broken.Line] = 2
+	r.ensureRespawn() // the third failure: 400 ms until the next try
 	r.ensureRespawn()
-	mu.Lock()
-	defer mu.Unlock()
-	if len(sleeps) == 0 {
-		t.Fatal("ensureRespawn did not wait before the third retry")
+	if tries != 1 {
+		t.Fatalf("%d tries at once, want 1", tries)
 	}
-	if sleeps[0] < 400*time.Millisecond {
-		t.Fatalf("first wait %s, want the growing delay", sleeps[0])
+	clock = clock.Add(399 * time.Millisecond)
+	r.ensureRespawn()
+	if tries != 1 {
+		t.Fatal("tried again before the pause was over")
 	}
+	clock = clock.Add(time.Millisecond)
+	r.ensureRespawn()
+	if tries != 2 {
+		t.Fatal("not tried again after the pause")
+	}
+}
+
+// TestArgumentsKeepTheirQuoting: "init sh -c 'echo a b'" runs these words, not
+// a new shell line made of them. The output is complete when Run returns.
+func TestArgumentsKeepTheirQuoting(t *testing.T) {
+	none := t.TempDir() + "/none"
+	for range 30 {
+		var out, errb bytes.Buffer
+		code := Run("init", []string{"-c", none, "/bin/sh", "-c", `echo "a  b;$0"; exit 3`, "x;y"}, &out, &errb)
+		if code != 3 || out.String() != "a  b;x;y\n" {
+			t.Fatalf("exit %d, output %q, stderr %q", code, out.String(), errb.String())
+		}
+	}
+}
+
+// TestSysinitMayLeaveADaemon: what a boot script starts in the background holds
+// the output pipe; the services must start all the same.
+func TestSysinitMayLeaveADaemon(t *testing.T) {
+	tab := writeTab(t, "::sysinit:sleep 5 &\n::once:/bin/echo svc\n")
+	var out, errb lockedBuffer
+	start := time.Now()
+	if code := Run("init", []string{"-c", tab}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("waited %s for the daemon", took)
+	}
+	if !strings.Contains(out.String(), "svc") {
+		t.Fatalf("output %q", out.String())
+	}
+}
+
+// TestTwoLinesWithOneCommand: both services are kept alive, not one of them.
+func TestTwoLinesWithOneCommand(t *testing.T) {
+	r := New([]entry{
+		{Action: respawn, Command: "/bin/x", Line: 1},
+		{Action: respawn, Command: "/bin/x", Line: 2},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	r.children[1] = &child{ent: r.Entries[0]}
+	var started []int
+	r.spawn = func(e entry) (*exec.Cmd, error) { started = append(started, e.Line); return nil, errFake }
+	r.ensureRespawn()
+	if len(started) != 1 || started[0] != 2 {
+		t.Fatalf("started lines %v, want [2]", started)
+	}
+}
+
+// lockedBuffer is a buffer a reader may still write to after init returned.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

@@ -57,6 +57,9 @@ type entry struct {
 	Action  action
 	Command string
 	Line    int
+	// Args is the command line init was given itself: run as it is, because
+	// joining the words for a shell would lose their quoting.
+	Args []string
 }
 
 // ParseInittab reads the BusyBox format:
@@ -136,10 +139,15 @@ type Runner struct {
 	kill  func(pid int, sig syscall.Signal) error
 	sleep func(time.Duration)
 
-	mu        sync.Mutex
-	children  map[int]*child
-	fastFails map[string]int
+	mu       sync.Mutex
+	children map[int]*child
+	// fastFails and retryAt go by the line in the table: two lines may carry
+	// the same command.
+	fastFails map[int]int
+	retryAt   map[int]time.Time
 	stopping  bool
+	// output is every reader of a service's output that is still busy.
+	output sync.WaitGroup
 	// seq numbers the starts, and exitSeq/exitCode remember which service ended
 	// last in start order. Services that end at the same moment are otherwise
 	// unordered, and init's status must not depend on the kernel's good will
@@ -163,7 +171,8 @@ func New(entries []entry, stdout, stderr io.Writer) *Runner {
 		kill:         syscall.Kill,
 		sleep:        time.Sleep,
 		children:     map[int]*child{},
-		fastFails:    map[string]int{},
+		fastFails:    map[int]int{},
+		retryAt:      map[int]time.Time{},
 	}
 	if mode, err := supervise.ModeFromEnv(); err == nil {
 		r.Mode = mode
@@ -179,11 +188,15 @@ func New(entries []entry, stdout, stderr io.Writer) *Runner {
 func defaultSpawn(stdout, stderr io.Writer) func(entry) (*exec.Cmd, error) {
 	return func(e entry) (*exec.Cmd, error) {
 		cmd := exec.Command("/bin/sh", "-c", e.Command)
+		if len(e.Args) > 0 {
+			cmd = exec.Command(e.Args[0], e.Args[1:]...)
+		}
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
-		// Own process group: a shutdown signal reaches the whole pipeline, and
-		// a shell that ignores SIGTERM does not keep the group alive alone.
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		// Own session, and with it an own process group: a shutdown signal
+		// reaches the whole pipeline, a shell that ignores SIGTERM does not
+		// keep the group alive alone, and getty can take its terminal.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		return cmd, nil
 	}
 }
@@ -200,8 +213,9 @@ func (r *Runner) Run() int {
 	}
 
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGCHLD, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
+	signal.Notify(sigs, syscall.SIGCHLD, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP)
 	defer signal.Stop(sigs)
+	defer r.drain()
 
 	// sysinit and wait entries run in file order and are waited for; a failure
 	// is reported but does not stop the others (BusyBox behaves the same).
@@ -241,6 +255,9 @@ func (r *Runner) Run() int {
 			switch sig {
 			case syscall.SIGCHLD:
 				r.reapAll()
+			case syscall.SIGHUP:
+				// Nothing to reload, but unhandled it would end the Go runtime,
+				// and with it the container.
 			default:
 				// PID 1 ignores SIGTERM by default; forwarding it is the
 				// whole point of this program in a container.
@@ -325,14 +342,36 @@ func (r *Runner) start(e entry) error {
 		return err
 	}
 	pipes.AfterStart()
-	// The readers end at EOF when the service dies; nobody has to wait for them
-	// in the reap loop.
-	go pipes.Wait()
+	r.follow(pipes)
 	r.mu.Lock()
 	r.seq++
 	r.children[cmd.Process.Pid] = &child{pid: cmd.Process.Pid, ent: e, cmd: cmd, pipes: pipes, start: r.now(), seq: r.seq}
 	r.mu.Unlock()
 	return nil
+}
+
+// follow keeps count of a service's output readers. They end at EOF, which comes
+// with the last process that holds the pipe; nobody waits for them in the loop.
+func (r *Runner) follow(pipes *supervise.Pipes) {
+	r.output.Add(1)
+	go func() {
+		pipes.Wait()
+		r.output.Done()
+	}()
+}
+
+// drain lets the readers write out the last lines before init ends. Bounded,
+// because a daemon that outlives its service holds the pipe open.
+func (r *Runner) drain() {
+	done := make(chan struct{})
+	go func() {
+		r.output.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 // tagFor is the syslog tag of a service: the program it runs, not the whole
@@ -370,21 +409,30 @@ func syslogSink() supervise.Sink {
 }
 
 // runAndWait starts a service and waits for that one pid, at most until it ends.
+// It does not wait for the output: a daemon the script left behind holds the
+// pipe, and the services after it would never start.
 func (r *Runner) runAndWait(e entry) int {
 	cmd, err := r.spawn(e)
 	if err != nil {
 		fmt.Fprintf(r.Stderr, "init: cannot start %q: %v\n", e.Command, err)
 		return 1
 	}
-	sess, err := supervise.Start(cmd, supervise.Config{
+	pipes, err := supervise.Attach(cmd, supervise.Config{
 		Mode: r.Mode, Sink: r.Sink, Tag: tagFor(e.Command), Out: r.Stdout, Err: r.Stderr,
 	})
+	if err == nil {
+		err = cmd.Start()
+		pipes.AfterStart()
+		r.follow(pipes)
+	}
 	if err != nil {
 		fmt.Fprintf(r.Stderr, "init: cannot start %q: %v\n", e.Command, err)
 		return 1
 	}
-	code, _ := sess.Wait()
-	return code
+	if err := cmd.Wait(); err != nil && cmd.ProcessState == nil {
+		return 1
+	}
+	return exitCode(cmd.ProcessState.Sys().(syscall.WaitStatus))
 }
 
 // reapAll collects every finished child without blocking and restarts the
@@ -434,47 +482,45 @@ func (r *Runner) noteExit(c *child) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.now().Sub(c.start) < time.Second {
-		r.fastFails[c.ent.Command]++
+		r.backOff(c.ent)
 		return
 	}
-	delete(r.fastFails, c.ent.Command)
+	delete(r.fastFails, c.ent.Line)
 }
 
-// ensureRespawn starts every respawn service that has no live child. The
-// wait loop sleeps between attempts, so a service that cannot start at all is
-// retried slowly and reported, not turned into a busy loop.
+// backOff sets the time before which a failed service is not started again. The
+// first retry is not held back, which keeps the image probe fast. r.mu is held.
+func (r *Runner) backOff(e entry) {
+	r.fastFails[e.Line]++
+	n := r.fastFails[e.Line]
+	if n == 1 {
+		return
+	}
+	delay := r.RespawnDelay
+	for i := 1; i < n && delay < r.RespawnMax; i++ {
+		delay *= 2
+	}
+	r.retryAt[e.Line] = r.now().Add(min(delay, r.RespawnMax))
+}
+
+// ensureRespawn starts every respawn service that has no live child and whose
+// pause is over. It never sleeps itself: one broken service would hold up the
+// others and a SIGTERM.
 func (r *Runner) ensureRespawn() {
 	r.mu.Lock()
-	alive := map[string]bool{}
+	alive := map[int]bool{}
 	for _, c := range r.children {
-		alive[c.ent.Command] = true
+		alive[c.ent.Line] = true
 	}
 	r.mu.Unlock()
 	for _, e := range r.Entries {
-		if e.Action != respawn || alive[e.Command] {
+		if e.Action != respawn || alive[e.Line] || r.now().Before(r.retryAt[e.Line]) {
 			continue
-		}
-		r.mu.Lock()
-		n := r.fastFails[e.Command]
-		r.mu.Unlock()
-		if n > 0 {
-			delay := r.RespawnDelay
-			for i := 1; i < n && delay < r.RespawnMax; i++ {
-				delay *= 2
-			}
-			if delay > r.RespawnMax {
-				delay = r.RespawnMax
-			}
-			if delay > 100*time.Millisecond {
-				// Only the growing part is waited here; the plain first retry
-				// happens at once, which keeps the image probe fast.
-				r.sleep(delay)
-			}
 		}
 		if err := r.start(e); err != nil {
 			fmt.Fprintf(r.Stderr, "init: cannot start %q: %v\n", e.Command, err)
 			r.mu.Lock()
-			r.fastFails[e.Command]++
+			r.backOff(e)
 			r.mu.Unlock()
 		}
 	}
@@ -548,7 +594,7 @@ func Run(name string, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: no %s and no command given\n", name, path)
 			return 2
 		}
-		entries := []entry{{ID: "cmd", Action: once, Command: strings.Join(command, " "), Line: 0}}
+		entries := []entry{{ID: "cmd", Action: once, Command: strings.Join(command, " "), Args: command}}
 		return New(entries, stdout, stderr).Run()
 	}
 	defer f.Close()

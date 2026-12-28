@@ -43,6 +43,12 @@ func dropPrivileges(spec string) error {
 			return err
 		}
 	}
+	if syscall.Geteuid() == 0 {
+		// root's own groups would stay otherwise, disk and docker among them.
+		if err := syscall.Setgroups([]int{gid}); err != nil {
+			return fmt.Errorf("httpd: setgroups: %v", err)
+		}
+	}
 	if err := syscall.Setgid(gid); err != nil {
 		return fmt.Errorf("httpd: setgid: %v", err)
 	}

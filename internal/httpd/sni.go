@@ -31,6 +31,10 @@ import (
 // anyway - our CAs last ten years.
 const leafLife = 390 * 24 * time.Hour
 
+// maxLeaves bounds the cache: the names come from the network, and a CA without
+// constraints signs every one of them.
+const maxLeaves = 1000
+
 // sniSigner signs a leaf per name, on first use, and keeps it while the process
 // runs.
 type sniSigner struct {
@@ -94,6 +98,9 @@ func (s *sniSigner) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate
 	c, err := s.sign(name)
 	if err != nil {
 		return nil, err
+	}
+	if len(s.cache) >= maxLeaves {
+		clear(s.cache)
 	}
 	s.cache[name] = c
 	return c, nil

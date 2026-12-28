@@ -1,7 +1,7 @@
 // Command httpd serves a directory over HTTP or HTTPS, with the options of
 // busybox httpd and the same behaviour where it matters: index.html, a
-// directory listing, byte ranges, Last-Modified, a .htpasswd realm and the
-// configuration file with prefix mappings.
+// directory listing, byte ranges, Last-Modified and the configuration file with
+// prefix mappings and passwords.
 //
 // What it does not do is CGI. That is the one busybox feature left out on
 // purpose: a hull exists so that a web page cannot reach a shell (akmesh noise).
@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"crypto/md5"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -27,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Options is what the command line says, after parsing.
@@ -77,7 +79,8 @@ the hull. Everything else follows busybox httpd.
 
 // Run is the entry point, with the arguments after the command name.
 func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
-	opts := Options{Addr: ":80", Home: ".", Conf: "/etc/httpd.conf", Realm: "Protected"}
+	const defaultConf = "/etc/httpd.conf"
+	opts := Options{Addr: ":80", Home: ".", Conf: defaultConf, Realm: "Protected"}
 
 	// busybox allows the one-string helpers before anything else.
 	if len(args) >= 1 {
@@ -187,7 +190,23 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	}
 
 	conf, err := loadConf(opts.Conf)
-	if err != nil && !os.IsNotExist(err) {
+	// Only the default may be missing: a mistyped -c would serve everything
+	// without the passwords it asks for.
+	if err != nil && !(opts.Conf == defaultConf && os.IsNotExist(err)) {
+		fmt.Fprintf(stderr, "httpd: %v\n", err)
+		return 1
+	}
+
+	if info, err := os.Stat(opts.Home); err != nil {
+		fmt.Fprintf(stderr, "httpd: %v\n", err)
+		return 1
+	} else if !info.IsDir() {
+		fmt.Fprintf(stderr, "httpd: %s is not a directory\n", opts.Home)
+		return 1
+	}
+	// Before -u: the key is usually readable for root only.
+	tlsConf, err := tlsConfig(opts)
+	if err != nil {
 		fmt.Fprintf(stderr, "httpd: %v\n", err)
 		return 1
 	}
@@ -196,6 +215,13 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 	// cannot fork itself safely, so the same arguments are started again as a
 	// child with -f and this process returns to the shell.
 	if !opts.Foreground && !opts.Inetd && os.Getenv("AKMESH_HTTPD_CHILD") == "" {
+		// The child has no stderr left to say that the port is taken.
+		ln, err := net.Listen("tcp", opts.Addr)
+		if err != nil {
+			fmt.Fprintf(stderr, "httpd: %v\n", err)
+			return 1
+		}
+		ln.Close()
 		if err := detach(stderr); err != nil {
 			fmt.Fprintf(stderr, "httpd: %v\n", err)
 			return 1
@@ -232,21 +258,10 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		fmt.Fprintf(stderr, "httpd: serving %s on %s://%s\n", opts.Home, scheme, ln.Addr())
 	}
 
-	s := &http.Server{Handler: mux}
-	if opts.CACert != "" {
-		if opts.Cert != "" {
-			fmt.Fprintln(stderr, "httpd: --tls-ca signs its own leaves, so -S has no place here")
-			return 1
-		}
-		signer, sErr := newSNISigner(opts.CACert, opts.Key)
-		if sErr != nil {
-			fmt.Fprintf(stderr, "httpd: %v\n", sErr)
-			return 1
-		}
-		s.TLSConfig = signer.tlsConfig()
+	// Without the limits every connection that sends nothing stays for ever.
+	s := &http.Server{Handler: mux, TLSConfig: tlsConf, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
+	if tlsConf != nil {
 		err = s.ServeTLS(ln, "", "")
-	} else if opts.Cert != "" {
-		err = s.ServeTLS(ln, opts.Cert, opts.Key)
 	} else {
 		err = s.Serve(ln)
 	}
@@ -255,6 +270,27 @@ func Run(args []string, stdin *os.File, stdout, stderr *os.File) int {
 		return 1
 	}
 	return 0
+}
+
+// tlsConfig reads the certificate or the local CA; nil means plain HTTP.
+func tlsConfig(opts Options) (*tls.Config, error) {
+	switch {
+	case opts.CACert != "" && opts.Cert != "":
+		return nil, fmt.Errorf("--tls-ca signs its own leaves, so -S has no place here")
+	case opts.CACert != "":
+		signer, err := newSNISigner(opts.CACert, opts.Key)
+		if err != nil {
+			return nil, err
+		}
+		return signer.tlsConfig(), nil
+	case opts.Cert != "":
+		pair, err := tls.LoadX509KeyPair(opts.Cert, opts.Key)
+		if err != nil {
+			return nil, err
+		}
+		return &tls.Config{Certificates: []tls.Certificate{pair}}, nil
+	}
+	return nil, nil
 }
 
 // withDefaultPort turns ":8080" or "127.0.0.1:8080" into a listen address and
@@ -299,30 +335,35 @@ type confEntry struct {
 }
 
 // loadConf reads "prefix:/dir" and "A:user:password" lines. A missing file is
-// not an error: then only the document root is served.
+// for the caller to judge. A line that is not understood is an error: it may be a
+// rule that was meant to protect something.
 func loadConf(name string) ([]confEntry, error) {
 	data, err := os.ReadFile(name)
 	if err != nil {
 		return nil, err
 	}
 	var out []confEntry
+	number := 0
 	for line := range strings.SplitSeq(string(data), "\n") {
+		number++
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if strings.HasPrefix(line, "A:") {
 			parts := strings.SplitN(line, ":", 3)
-			if len(parts) == 3 {
-				out = append(out, confEntry{user: parts[1], pass: parts[2]})
+			if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+				return nil, fmt.Errorf("%s:%d: want A:user:password (rules by address are not supported)", name, number)
 			}
+			out = append(out, confEntry{user: parts[1], pass: parts[2]})
 			continue
 		}
-		i := strings.LastIndex(line, ":")
-		if i <= 0 {
-			continue
+		prefix, dir, _ := strings.Cut(line, ":")
+		if prefix != "*" && !strings.HasPrefix(prefix, "/") || dir == "" ||
+			strings.Contains(dir[len(filepath.VolumeName(dir)):], ":") {
+			return nil, fmt.Errorf("%s:%d: %q is neither prefix:/directory nor A:user:password", name, number, line)
 		}
-		out = append(out, confEntry{prefix: line[:i], dir: line[i+1:]})
+		out = append(out, confEntry{prefix: prefix, dir: dir})
 	}
 	return out, nil
 }
@@ -338,7 +379,8 @@ type server struct {
 // serve maps the request path to a directory and serves a file from it.
 func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Verbose > 0 {
-		s.logf("%s %s %s", r.RemoteAddr, r.Method, r.URL.Path)
+		// Escaped, or a line break in the path writes a second log line.
+		s.logf("%s %s %s", r.RemoteAddr, r.Method, r.URL.EscapedPath())
 		if s.opts.Verbose > 1 {
 			s.logf("%v", r.Header)
 		}
@@ -353,11 +395,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rel, err := url.PathUnescape(r.URL.Path)
-	if err != nil {
-		http.Error(w, "400 Bad Request", http.StatusBadRequest)
-		return
-	}
+	rel := r.URL.Path // net/http has decoded it
 	if prefix != "" && prefix != "*" {
 		// The prefix chose the directory; it is not part of the name inside.
 		rel = strings.TrimPrefix(rel, prefix)
@@ -372,8 +410,8 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if fi.IsDir() {
 		if !strings.HasSuffix(r.URL.Path, "/") {
-			// A relative redirect keeps the prefix the browser asked for.
-			http.Redirect(w, r, path.Base(clean)+"/", http.StatusMovedPermanently)
+			// One slash in front: "//name/" would lead to another host.
+			http.Redirect(w, r, "/"+strings.TrimLeft(r.URL.EscapedPath(), "/")+"/", http.StatusMovedPermanently)
 			return
 		}
 		index := filepath.Join(name, "index.html")
@@ -382,6 +420,11 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.listDir(w, r, name)
+		return
+	}
+	if !fi.Mode().IsRegular() {
+		// A pipe would block the request until somebody writes to it.
+		http.Error(w, "403 Forbidden", http.StatusForbidden)
 		return
 	}
 	s.sendFile(w, r, name, fi)
@@ -402,15 +445,17 @@ func (s *server) rootFor(p string) (string, string, bool) {
 			}
 			continue
 		}
-		if strings.HasPrefix(p, e.prefix) && len(e.prefix) > len(best) {
+		rest, ok := strings.CutPrefix(p, e.prefix)
+		// "/img" is for /img and /img/a, not for /imgsecret.
+		ok = ok && (rest == "" || strings.HasSuffix(e.prefix, "/") || rest[0] == '/')
+		if ok && (best == "*" || len(e.prefix) > len(best)) {
 			best, dir = e.prefix, e.dir
 		}
 	}
 	return dir, best, true
 }
 
-// authorised checks basic auth against the "A:" lines of the config file and
-// against a .htpasswd in the directory asked for.
+// authorised checks basic auth against the "A:" lines of the config file.
 func (s *server) authorised(w http.ResponseWriter, r *http.Request, root string) bool {
 	users := map[string]string{}
 	need := false
@@ -490,7 +535,8 @@ func (s *server) listDir(w http.ResponseWriter, r *http.Request, dir string) {
 		if e.IsDir() {
 			slash = "/"
 		}
-		fmt.Fprintf(&b, `<a href="%s%s">%s%s</a>`+"\n",
+		// "./", or a file called "javascript:..." is a script.
+		fmt.Fprintf(&b, `<a href="./%s%s">%s%s</a>`+"\n",
 			url.PathEscape(name), slash, html.EscapeString(name), slash)
 	}
 	fmt.Fprint(&b, "</pre></body></html>\n")

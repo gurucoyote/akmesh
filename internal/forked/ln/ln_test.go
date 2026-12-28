@@ -150,3 +150,70 @@ func TestHardLinkAndDangling(t *testing.T) {
 		t.Fatalf("dangling link %q (%v)", got, err)
 	}
 }
+
+// TestForceKeepsTheFileWhenLinkingFails: -f must not delete first and fail then.
+func TestForceKeepsTheFileWhenLinkingFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write(t, "a")
+	want, err := os.ReadFile("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("dir", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-f", "a", "a"},
+		{"-sf", "a", "./a"},
+		{"-f", "missing", "a"},
+		{"-sfT", "a", "dir"},
+	} {
+		if code, _, _ := run(t, args...); code != 1 {
+			t.Errorf("ln %q: exit %d, want 1", args, code)
+		}
+		if got, err := os.ReadFile("a"); err != nil || string(got) != string(want) {
+			t.Fatalf("ln %q destroyed the file: %q %v", args, got, err)
+		}
+		if fi, err := os.Lstat("dir"); err != nil || !fi.IsDir() {
+			t.Fatalf("ln %q replaced the directory", args)
+		}
+	}
+	entries, _ := os.ReadDir(".")
+	if len(entries) != 2 {
+		t.Errorf("temporary names left: %v", entries)
+	}
+}
+
+// TestNoDereferenceReplacesTheLink: "ln -sfn new current" is how a release is
+// switched; without -n the link lands inside the old release.
+func TestNoDereferenceReplacesTheLink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	os.Mkdir("v1", 0o755)
+	os.Mkdir("v2", 0o755)
+	for _, args := range [][]string{{"-s", "v1", "current"}, {"-sfn", "v2", "current"}} {
+		if code, _, errs := run(t, args...); code != 0 {
+			t.Fatalf("ln %q: exit %d, %s", args, code, errs)
+		}
+	}
+	if got, _ := os.Readlink("current"); got != "v2" {
+		t.Errorf("current -> %q, want v2", got)
+	}
+	if code, _, _ := run(t, "-s", "v1", "v2", "current2"); code != 1 {
+		t.Errorf("two targets for one name: exit %d, want 1", code)
+	}
+}
+
+// TestRelativeThroughSymlink: ".." of a symlinked directory is the parent of the
+// real one.
+func TestRelativeThroughSymlink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write(t, "a")
+	os.MkdirAll("real/deep", 0o755)
+	os.Symlink("real/deep", "short")
+	if code, _, errs := run(t, "-sr", "a", "short/l"); code != 0 {
+		t.Fatalf("exit %d, %s", code, errs)
+	}
+	if _, err := os.Stat("short/l"); err != nil {
+		t.Errorf("the link is broken: %v", err)
+	}
+}

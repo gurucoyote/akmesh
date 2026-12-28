@@ -41,16 +41,18 @@ type config struct {
 	logical  bool
 	physical bool
 	relative bool
+	noDeref  bool
 	dirtgt   string
 }
 
-const usageText = `usage: ln [-sfivrT] [-L|-P] [-t DIR] TARGET... [LINK]
+const usageText = `usage: ln [-sfivrnT] [-L|-P] [-t DIR] TARGET... [LINK]
   -s, --symbolic        make symbolic links instead of hard links
   -f, --force           remove existing destination files
   -i, --interactive     ask before removing an existing destination
   -v, --verbose         print each link as "link -> target"
   -r, --relative        with -s: link relative to the link's directory
   -t, --target-directory=DIR  put every link into DIR
+  -n, --no-dereference  treat LINK as a normal name if it is a symlink to a directory
   -T, --no-target-directory   treat LINK as a normal name, never a directory
   -L, --logical         follow a symlink target
   -P, --physical        link the symlink itself (hard links)
@@ -70,7 +72,7 @@ func parse(args []string, conf *config) ([]string, error) {
 		case strings.HasPrefix(a, "--"):
 			name, value, hasValue := strings.Cut(a[2:], "=")
 			switch name {
-			case "symbolic", "force", "verbose", "interactive", "relative", "logical", "physical", "no-target-directory":
+			case "symbolic", "force", "verbose", "interactive", "relative", "logical", "physical", "no-target-directory", "no-dereference":
 				if hasValue {
 					return nil, fmt.Errorf("option --%s takes no argument", name)
 				}
@@ -84,8 +86,6 @@ func parse(args []string, conf *config) ([]string, error) {
 					value = args[i]
 				}
 				conf.dirtgt = value
-			case "no-dereference":
-				// -P is the hard link default; accepted for curl-like muscle memory.
 			default:
 				return nil, fmt.Errorf("unrecognized option --%s", name)
 			}
@@ -102,6 +102,8 @@ func parse(args []string, conf *config) ([]string, error) {
 					conf.prompt = true
 				case 'r':
 					conf.relative = true
+				case 'n':
+					conf.noDeref = true
 				case 'T':
 					conf.nondir = true
 				case 'L':
@@ -148,6 +150,8 @@ func setLong(conf *config, name string) {
 		conf.physical = true
 	case "no-target-directory":
 		conf.nondir = true
+	case "no-dereference":
+		conf.noDeref = true
 	}
 }
 
@@ -171,7 +175,11 @@ func (conf *config) evalArgs(args []string) (targets []string, linkName string) 
 	}
 	targets = args[:len(args)-1]
 	last := args[len(args)-1]
-	if fi, err := os.Stat(last); !conf.nondir && err == nil && fi.IsDir() {
+	stat := os.Stat
+	if conf.noDeref {
+		stat = os.Lstat
+	}
+	if fi, err := stat(last); !conf.nondir && err == nil && fi.IsDir() {
 		conf.dirtgt = last
 	} else {
 		linkName = last
@@ -181,16 +189,66 @@ func (conf *config) evalArgs(args []string) (targets []string, linkName string) 
 
 // relLink is the target as seen from the link's directory, which is what -r is
 // for. The link name itself is never shortened here, so no chdir is needed.
+// Both directories are resolved: seen through a symlink, ".." is another place.
 func relLink(target, linkName string) (string, error) {
-	dir, err := filepath.Abs(filepath.Dir(linkName))
+	dir, err := realPath(filepath.Dir(linkName))
 	if err != nil {
 		return "", err
 	}
-	abs, err := filepath.Abs(target)
+	abs, err := realPath(target)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Rel(dir, abs)
+}
+
+// realPath resolves the symlinks in the part of the path that exists.
+func realPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real, nil
+	}
+	parent := filepath.Dir(abs)
+	if parent == abs {
+		return abs, nil
+	}
+	if parent, err = realPath(parent); err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(abs)), nil
+}
+
+// sameName reports whether both paths are one directory entry; linking it to
+// itself would destroy the file.
+func sameName(a, b string) bool {
+	if filepath.Base(a) != filepath.Base(b) {
+		return false
+	}
+	da, errA := os.Stat(filepath.Dir(a))
+	db, errB := os.Stat(filepath.Dir(b))
+	return errA == nil && errB == nil && os.SameFile(da, db)
+}
+
+// replace puts the new link under a temporary name and renames it over the old
+// file, so a link that cannot be made leaves the old file alone.
+func replace(linkFunc func(string, string) error, to, link string) error {
+	for i := 0; ; i++ {
+		tmp := filepath.Join(filepath.Dir(link), fmt.Sprintf(".ln%d.%d", os.Getpid(), i))
+		err := linkFunc(to, tmp)
+		if errors.Is(err, os.ErrExist) && i < 100 {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		err = os.Rename(tmp, link)
+		// rename(2) does nothing when both names are one file already.
+		os.Remove(tmp)
+		return err
+	}
 }
 
 func (conf config) ask(stdin io.Reader, stdout io.Writer, name string) bool {
@@ -217,6 +275,10 @@ func (conf config) run(args []string, stdin io.Reader, stdout, stderr io.Writer)
 
 	status := 0
 	targets, linkName := conf.evalArgs(args)
+	if len(targets) > 1 && linkName != "" {
+		fmt.Fprintf(stderr, "ln: target '%s': Not a directory\n", linkName)
+		return 1
+	}
 	for _, target := range targets {
 		link := linkName
 		if link == "" {
@@ -226,18 +288,14 @@ func (conf config) run(args []string, stdin io.Reader, stdout, stderr io.Writer)
 			link = filepath.Join(conf.dirtgt, filepath.Base(link))
 		}
 
-		if exists(link) {
-			remove := conf.force
-			if conf.prompt && !conf.force {
-				remove = conf.ask(stdin, stdout, link)
+		makeLink := linkFunc
+		if exists(link) && (conf.force || conf.prompt && conf.ask(stdin, stdout, link)) {
+			if sameName(target, link) {
+				fmt.Fprintf(stderr, "ln: '%s' and '%s' are the same file\n", target, link)
+				status = 1
+				continue
 			}
-			if remove {
-				if err := os.Remove(link); err != nil {
-					fmt.Fprintf(stderr, "ln: cannot remove '%s': %v\n", link, err)
-					status = 1
-					continue
-				}
-			}
+			makeLink = func(to, link string) error { return replace(linkFunc, to, link) }
 		}
 
 		to := target
@@ -256,7 +314,7 @@ func (conf config) run(args []string, stdin io.Reader, stdout, stderr io.Writer)
 			to = rel
 		}
 
-		if err := linkFunc(to, link); err != nil {
+		if err := makeLink(to, link); err != nil {
 			fmt.Fprintf(stderr, "ln: failed to create link '%s': %v\n", link, err)
 			status = 1
 			continue

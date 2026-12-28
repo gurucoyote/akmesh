@@ -21,23 +21,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
-func run(stdin io.Reader, stdout, stderr io.Writer, header int, printBytes, zero bool, bytes, count int, files ...string) error {
-	var buffer []byte
-	if printBytes && bytes > 0 {
-		// Only the positive byte count reads in blocks; -c -N needs the end.
-		buffer = make([]byte, 4096)
-	}
-	// A count of zero prints nothing. The caller passes 10 when no -n or -c
-	// was given at all, so a real "0" stays a zero.
-	if !printBytes && count == 0 {
-		return nil
-	}
-
+func run(stdin io.Reader, stdout *bufio.Writer, stderr io.Writer, header int, printBytes, zero bool, bytes, count int, files ...string) error {
 	var newLineHeader bool
 	var errs error
 
@@ -66,34 +58,19 @@ func run(stdin io.Reader, stdout, stderr io.Writer, header int, printBytes, zero
 			if rerr != nil {
 				return rerr
 			}
+			if bytes == allBut0 {
+				bytes = 0
+			}
 			if keep := len(all) + bytes; keep > 0 {
 				stdout.Write(all[:keep])
 			}
 			return nil
 		}
 		if printBytes {
-			c := bytes
-			for {
-				n, err := io.ReadFull(r, buffer)
-				if err == io.EOF {
-					break
-				}
-				if err != nil && err != io.ErrUnexpectedEOF {
-					return err
-				}
-
-				stdout.Write(buffer[:min(c, n)])
-				c -= n
-				if c <= 0 {
-					break
-				}
-
-				// handle the case when user request more bytes than
-				// source have
-				if err == io.ErrUnexpectedEOF {
-					break
-				}
-			}
+			// Copies exactly that many, so the rest of stdin is left to the next
+			// command: "(head -c 4; cat) < file".
+			_, err := io.Copy(stdout, io.LimitReader(r, int64(bytes)))
+			return err
 		} else {
 			// Records go out exactly as they were read: a last line without a
 			// newline stays without one and a NUL record keeps its NUL. The old
@@ -104,33 +81,55 @@ func run(stdin io.Reader, stdout, stderr io.Writer, header int, printBytes, zero
 				delim = 0
 			}
 			br := bufio.NewReaderSize(r, 64*1024)
+			var ring []string // the lines "-n -N" holds back
+			if seeker, ok := r.(io.Seeker); ok {
+				// Give back what was not printed, for "(head -1; sort) < file".
+				defer func() {
+					unused := br.Buffered()
+					for _, rec := range ring {
+						unused += len(rec)
+					}
+					seeker.Seek(-int64(unused), io.SeekCurrent)
+				}()
+			}
 			next := func() (string, error) { return br.ReadString(delim) }
+			put := func(rec string) error {
+				_, err := stdout.WriteString(rec)
+				if err == nil && br.Buffered() == 0 {
+					// The next read may wait, for a person typing or a slow pipe.
+					err = stdout.Flush()
+				}
+				return err
+			}
 			if count < 0 {
 				// -n -N: everything but the last N records, so the ring holds N.
 				want := -count
-				ring := make([]string, 0, want)
+				if count == allBut0 {
+					want = 0
+				}
 				for {
 					rec, err := next()
 					if rec != "" {
-						if len(ring) == want {
-							io.WriteString(stdout, ring[0])
+						ring = append(ring, rec)
+						if len(ring) > want {
+							if put(ring[0]) != nil {
+								return nil // the caller reports it
+							}
 							ring = ring[1:]
 						}
-						ring = append(ring, rec)
 					}
 					if err != nil {
-						break
+						return ignoreEOF(err)
 					}
 				}
-				return nil
 			}
 			for range count {
 				rec, err := next()
-				if rec != "" {
-					io.WriteString(stdout, rec)
+				if rec != "" && put(rec) != nil {
+					return nil // the caller reports it
 				}
 				if err != nil {
-					break
+					return ignoreEOF(err)
 				}
 			}
 		}
@@ -139,18 +138,25 @@ func run(stdin io.Reader, stdout, stderr io.Writer, header int, printBytes, zero
 
 	// handle stdin
 	if len(files) == 0 {
-		return handle(stdin, "")
+		files = []string{"-"}
 	}
 
 	for _, file := range files {
+		if file == "-" {
+			if err := handle(stdin, "standard input"); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("head: %w", err))
+			}
+			continue
+		}
 		f, err := os.Open(file)
 		if err != nil {
 			errs = errors.Join(errs, fmt.Errorf("head: %w", err))
 			continue
 		}
 		err = handle(f, f.Name())
+		f.Close()
 		if err != nil {
-			errs = errors.Join(errs, err)
+			errs = errors.Join(errs, fmt.Errorf("head: %w", err))
 		}
 	}
 
@@ -162,6 +168,17 @@ func run(stdin io.Reader, stdout, stderr io.Writer, header int, printBytes, zero
 }
 
 // parseCount accepts the GNU spellings: 5, -5, 10k, +3.
+// allBut0 is the count of "-n -0", everything but the last zero lines. As a
+// plain number it would be the same as "-n 0", nothing at all.
+const allBut0 = math.MinInt
+
+func ignoreEOF(err error) error {
+	if err == io.EOF {
+		return nil
+	}
+	return err
+}
+
 func parseCount(s string) (int, error) {
 	if s == "" {
 		return 0, fmt.Errorf("empty count")
@@ -183,6 +200,9 @@ func parseCount(s string) (int, error) {
 		return 0, fmt.Errorf("invalid number of lines: %q", s)
 	}
 	// GNU reads "-n -2" as "everything but the last two lines", not as "two".
+	if negative && n == 0 {
+		return allBut0, nil
+	}
 	if negative {
 		return -n * mult, nil
 	}
@@ -295,8 +315,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !byBytes && !byLines {
 		count = 10
 	}
-	if err := run(stdin, stdout, stderr, header, byBytes, zero, bytes, count, files...); err != nil {
-		return 1
+	out := bufio.NewWriter(stdout)
+	code := 0
+	if err := run(stdin, out, stderr, header, byBytes, zero, bytes, count, files...); err != nil {
+		code = 1
 	}
-	return 0
+	return textout.Finish(out, "head", stderr, code, 1)
 }

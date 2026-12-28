@@ -3,7 +3,8 @@
 // license that can be found in the LICENSE file.
 
 // Forked from u-root 869f00f6b224ce02b1db51806159d6cd9c246f76,
-// pkg/upath/safejoin.go, unchanged, because tarutil needs SafeFilepathJoin.
+// pkg/upath/safejoin.go, because tarutil needs SafeFilepathJoin. Local change: a
+// name that merely starts with two dots ("..data") is not an escape.
 
 package upath
 
@@ -19,8 +20,8 @@ import (
 // cleaned.
 func SafeFilepathJoin(path1, path2 string) (string, error) {
 	relPath, err := filepath.Rel(".", path2)
-	if err != nil || strings.HasPrefix(relPath, "..") {
-		return "", fmt.Errorf("(zipslip) filepath is unsafe %q: %w", path2, err)
+	if err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s: Member name contains '..'", path2)
 	}
 	if path1 == "" {
 		path1 = "."

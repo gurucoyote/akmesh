@@ -213,16 +213,27 @@ func (p params) writer(stdout io.Writer) (io.Writer, error) {
 }
 
 // closeArchive closes a gzip wrapper first, the file after it.
-func closeArchive(w io.Writer) {
+func closeArchive(w io.Writer) error {
 	switch v := w.(type) {
 	case *archiveWriter:
-		v.gz.Close()
-		v.f.Close()
+		return errors.Join(v.gz.Close(), v.f.Close())
 	case *gzip.Writer:
-		v.Close()
+		return v.Close()
 	case *os.File:
-		v.Close()
+		return v.Close()
 	}
+	return nil
+}
+
+// report prints every line of a (joined) error and returns the exit code.
+func report(stderr io.Writer, err error) int {
+	if err == nil {
+		return 0
+	}
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		fmt.Fprintf(stderr, "tar: %s\n", line)
+	}
+	return 2
 }
 
 // run does what the switches asked for.
@@ -274,12 +285,18 @@ func (p params) run(stdin io.Reader, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "tar: %s: archive cannot contain itself; not dumped\n", name)
 			}
 		}
-		if err := tarutil.CreateTar(out, p.files, opts); err != nil {
-			fmt.Fprintf(stderr, "tar: %v\n", err)
-			closeArchive(out)
-			return 2
+		absSaid := false
+		opts.OnAbs = func() {
+			if !absSaid {
+				fmt.Fprintln(stderr, "tar: Removing leading `/' from member names")
+			}
+			absSaid = true
 		}
-		closeArchive(out)
+		opts.OnSkip = func(name string, err error) {
+			fmt.Fprintf(stderr, "tar: %s: ignored: %v\n", name, err)
+		}
+		err = tarutil.CreateTar(out, p.files, opts)
+		return report(stderr, errors.Join(err, closeArchive(out)))
 	case p.list, p.extract:
 		in, closeFn, err := p.reader(stdin)
 		if err != nil {
@@ -287,65 +304,50 @@ func (p params) run(stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		defer closeFn()
-		if p.list {
-			if err := listArchive(in, stdout, p); err != nil {
-				fmt.Fprintf(stderr, "tar: %v\n", err)
-				return 2
-			}
-			return 0
-		}
-		if p.toStdout {
+		opts.Members = p.files
+		switch {
+		case p.list:
+			opts.Filters = nil
+			err = tarutil.ListArchive(in, opts, func(hdr *tar.Header) error { return p.show(stdout, hdr) })
+		case p.toStdout:
 			// -O: the file contents go to stdout, nothing is written to disk.
-			if err := tarutil.ExtractToStdout(in, stdout, opts, p.files); err != nil {
-				fmt.Fprintf(stderr, "tar: %v\n", err)
-				return 2
-			}
-			return 0
+			err = tarutil.ExtractToStdout(in, stdout, opts)
+		default:
+			err = tarutil.ExtractDir(in, ".", opts)
 		}
-		dir := "."
-		if len(p.files) > 0 {
-			dir = p.files[0]
-		}
-		if err := tarutil.ExtractDir(in, dir, opts); err != nil {
-			fmt.Fprintf(stderr, "tar: %v\n", err)
-			return 2
-		}
+		return report(stderr, err)
 	}
 	return 0
 }
 
-// listArchive prints the names, and with -v the header line GNU prints.
-func listArchive(in io.Reader, out io.Writer, p params) error {
-	tr := tar.NewReader(in)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if p.verbose {
-			fmt.Fprintf(out, "%s %d/%d %7d %s %s\n", modeString(hdr.Mode), hdr.Uid, hdr.Gid, hdr.Size,
-				hdr.ModTime.Format("2006-01-02 15:04"), hdr.Name)
-			continue
-		}
-		fmt.Fprintln(out, hdr.Name)
+// show prints the name of a member, and with -v the header line GNU prints.
+func (p params) show(out io.Writer, hdr *tar.Header) error {
+	if !p.verbose {
+		_, err := fmt.Fprintln(out, hdr.Name)
+		return err
 	}
+	link := ""
+	switch hdr.Typeflag {
+	case tar.TypeSymlink:
+		link = " -> " + hdr.Linkname
+	case tar.TypeLink:
+		link = " link to " + hdr.Linkname
+	}
+	_, err := fmt.Fprintf(out, "%s %d/%d %7d %s %s%s\n", modeString(hdr), hdr.Uid, hdr.Gid, hdr.Size,
+		hdr.ModTime.Format("2006-01-02 15:04"), hdr.Name, link)
+	return err
 }
 
 // modeString renders the mode the way GNU tar prints it in -tv.
-func modeString(mode int64) string {
+func modeString(hdr *tar.Header) string {
 	const letters = "rwxrwxrwx"
 	b := []byte("----------")
-	switch {
-	case mode&040000 != 0:
-		b[0] = 'd'
-	case mode&0120000 != 0:
-		b[0] = 'l'
+	if c, ok := map[byte]byte{tar.TypeDir: 'd', tar.TypeSymlink: 'l', tar.TypeLink: 'h',
+		tar.TypeChar: 'c', tar.TypeBlock: 'b', tar.TypeFifo: 'p'}[hdr.Typeflag]; ok {
+		b[0] = c
 	}
 	for i := range 9 {
-		if mode&(1<<uint(8-i)) != 0 {
+		if hdr.Mode&(1<<uint(8-i)) != 0 {
 			b[i+1] = letters[i]
 		}
 	}

@@ -16,3 +16,12 @@ func TestParseSize(t *testing.T) {
 		t.Fatalf("-5 from 10 = %d, %v", n, err)
 	}
 }
+
+// TestParseSizeRefusesNonsense: a size that wraps around would cut a file.
+func TestParseSizeRefusesNonsense(t *testing.T) {
+	for _, s := range []string{"99999999999G", "+-5", "--5", "+9223372036854775807"} {
+		if n, err := ParseSize(s, 10); err == nil {
+			t.Errorf("%s = %d, want an error", s, n)
+		}
+	}
+}

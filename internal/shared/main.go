@@ -6,6 +6,7 @@ package shared
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -79,11 +80,12 @@ func ParseSize(s string, cur int64) (int64, error) {
 			s = s[:len(s)-1]
 		}
 	}
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
+	// Unsigned: the sign is gone already, "+-5" is no size.
+	u, err := strconv.ParseUint(s, 10, 63)
+	if err != nil || int64(u) > (math.MaxInt64-max(cur, 0))/mult {
 		return 0, fmt.Errorf("bad size %q", s)
 	}
-	n *= mult
+	n := int64(u) * mult
 	switch rel {
 	case '+':
 		return cur + n, nil

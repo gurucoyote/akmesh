@@ -114,6 +114,7 @@ echo "${e:+$(r)}" ${e:+$(r)} "${v:-$(r)}" ${v:-$(r)} "${v:=$(r)}" "${v?$(r)}" "$
 		{"text after exit", c("echo a\nexit 3\n)( not a script"), "a\n", 3},
 		{"late syntax error", c("trap 'echo bye' EXIT\necho a\nfi"), "a\nbye\n", 2},
 		{"syntax error in the same line", c("echo a; fi"), "", 2},
+		{"read keeps bytes", c(`printf 'f\374r\0  \344x\n' | { read a b; printf %s "$a$b" | od -An -tx1; }`), " 66 fc 72 e4 78\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

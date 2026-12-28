@@ -1,0 +1,48 @@
+# akmesh fork of mvdan.cc/sh: read keeps the bytes of a line.
+#
+# Upstream decoded the line and wrote it back as UTF-8, so every Latin-1 umlaut
+# in "while read -r l" became U+FFFD. A NUL byte is dropped, as in dash and bash.
+--- a/expand/expand.go
++++ b/expand/expand.go
+@@ -1781,16 +1781,20 @@ func ReadFields(cfg *Config, s string, n int, raw bool) []string {
+ 	// Decode the line, where a backslash escapes the next character unless raw.
+ 	type char struct {
+ 		r   rune
++		s   string // its bytes, which need not be valid UTF-8
+ 		esc bool
+ 	}
+ 	chars := make([]char, 0, len(s))
+ 	esc := false
+-	for _, r := range s {
++	for len(s) > 0 {
++		r, size := utf8.DecodeRuneInString(s)
++		c := char{r, s[:size], esc}
++		s = s[size:]
+ 		if r == '\\' && !raw && !esc {
+ 			esc = true
+ 			continue
+ 		}
+-		chars = append(chars, char{r, esc})
++		chars = append(chars, c)
+ 		esc = false
+ 	}
+ 	isIFS := func(c char) bool { return !c.esc && e.ifsRune(c.r) }
+@@ -1805,7 +1809,7 @@ func ReadFields(cfg *Config, s string, n int, raw bool) []string {
+ 		sb := e.strBuilder()
+ 		sb.Grow(len(cs))
+ 		for _, c := range cs {
+-			sb.WriteRune(c.r)
++			sb.WriteString(c.s)
+ 		}
+ 		return sb.String()
+ 	}
+--- a/interp/builtin.go
++++ b/interp/builtin.go
+@@ -1367,6 +1367,7 @@ func (r *Runner) readLine(ctx context.Context, raw bool, delim, nchars int) ([]b
+ 				esc = false
+ 			case !esc && int(b) == delim:
+ 				return line, nil
++			case b == 0: // no variable can hold it, so every shell drops it
+ 			default:
+ 				line = append(line, b)
+ 				esc = false

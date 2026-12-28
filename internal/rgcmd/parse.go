@@ -21,6 +21,7 @@ type config struct {
 	invert      bool
 	lineNumbers bool
 	noFilename  bool
+	showName    bool // -H: the path also in front of the lines of a single file
 
 	filesWithMatches bool   // -l
 	count            bool   // -c
@@ -58,7 +59,7 @@ type config struct {
 // takes the rest of its cluster or the next argument (-A3, -A 3), and a long
 // flag takes =value or the next argument (--glob=*.go).
 func parse(args []string) (config, error) {
-	cfg := config{zmax: 1}
+	cfg := config{zmax: 1, maxCount: -1, maxDepth: -1} // 0 is a real limit for both
 	var positional []string
 
 	// values are the single-letter flags that consume a value.
@@ -94,9 +95,9 @@ func parse(args []string) (config, error) {
 			var err error
 			switch name {
 			case "ignore-case":
-				cfg.ignoreCase = true
+				cfg.ignoreCase, cfg.smartCase = true, false // the last one wins
 			case "smart-case":
-				cfg.smartCase = true
+				cfg.ignoreCase, cfg.smartCase = false, true
 			case "fixed-strings":
 				cfg.fixed = true
 			case "word-regexp":
@@ -110,15 +111,15 @@ func parse(args []string) (config, error) {
 			case "no-line-number":
 				cfg.lineNumbers = false
 			case "no-filename":
-				cfg.noFilename = true
+				cfg.noFilename, cfg.showName = true, false
 			case "with-filename":
-				cfg.noFilename = false
+				cfg.noFilename, cfg.showName = false, true
 			case "files-with-matches":
 				cfg.filesWithMatches = true
 			case "count":
 				cfg.count = true
 			case "count-matches":
-				cfg.count = true
+				cfg.count, cfg.onlyMatching = true, true
 			case "only-matching":
 				cfg.onlyMatching = true
 			case "files":
@@ -229,9 +230,9 @@ func parse(args []string) (config, error) {
 				rest := cluster[j+1:]
 				switch c {
 				case 'i':
-					cfg.ignoreCase = true
+					cfg.ignoreCase, cfg.smartCase = true, false
 				case 'S':
-					cfg.smartCase = true
+					cfg.ignoreCase, cfg.smartCase = false, true
 				case 'F':
 					cfg.fixed = true
 				case 'P':
@@ -257,7 +258,7 @@ func parse(args []string) (config, error) {
 				case 'o':
 					cfg.onlyMatching = true
 				case 'H':
-					cfg.noFilename = false
+					cfg.noFilename, cfg.showName = false, true
 				case 'A', 'B', 'C', 'm', 'd', 'g', 't', 'T', 'j', 'e':
 					v, err := takeValue("-"+string(c), rest, &i)
 					if err != nil {
@@ -307,7 +308,13 @@ func parse(args []string) (config, error) {
 		cfg.patterns = []string{positional[0]}
 		positional = positional[1:]
 	}
-	cfg.paths = positional
+	for _, p := range positional {
+		// "src/" would print as "src//main.go".
+		if trimmed := strings.TrimRight(p, "/"); trimmed != "" {
+			p = trimmed
+		}
+		cfg.paths = append(cfg.paths, p)
+	}
 	return cfg, nil
 }
 

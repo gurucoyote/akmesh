@@ -2,8 +2,10 @@ package rgcmd
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/gurucoyote/akmesh/internal/pcre"
 
@@ -18,9 +20,9 @@ import (
 // wrapper holds a PCRE2 match context per compiled pattern and ripgrep shares a
 // matcher between walk workers; serialising is the honest choice over a race.
 type pcreMatcher struct {
-	mu    sync.Mutex
-	res   []*pcre.Regexp
-	whole bool
+	mu  sync.Mutex
+	res []*pcre.Regexp
+	err error // the first failed match; match.Matcher has no way to report one
 }
 
 // newPCREMatcher compiles each pattern on its own and combines them by
@@ -32,12 +34,14 @@ func newPCREMatcher(cfg match.Config) (match.Matcher, error) {
 	for _, pat := range cfg.Patterns {
 		expr := pat
 		if cfg.Word {
-			expr = `\b(?:` + expr + `)\b`
+			expr = `(?<!\w)(?:` + expr + `)(?!\w)`
 		}
-		if cfg.CaseMode == match.CaseInsensitive || cfg.CaseMode == match.CaseSmart {
-			// Smart case is resolved by the caller; rg's own rule is "a
-			// lowercase pattern means case-insensitive", which the caller
-			// already folded into CaseMode.
+		if cfg.LineRegexp {
+			// Inside the pattern, so that "a|ab" can still try its second half.
+			expr = `^(?:` + expr + `)$`
+		}
+		if cfg.CaseMode == match.CaseInsensitive ||
+			cfg.CaseMode == match.CaseSmart && !slices.ContainsFunc(cfg.Patterns, hasUpper) {
 			expr = `(?i)` + expr
 		}
 		re, err := pcre.Compile(expr)
@@ -46,11 +50,20 @@ func newPCREMatcher(cfg match.Config) (match.Matcher, error) {
 		}
 		m.res = append(m.res, re)
 	}
-	if cfg.LineRegexp {
-		// -x: the whole line has to match, which rg expresses by anchoring.
-		m.whole = true
-	}
 	return m, nil
+}
+
+// hasUpper is ripgrep's test for smart case: an upper case letter that is not
+// part of an escape such as \W.
+func hasUpper(pattern string) bool {
+	escaped := false
+	for _, r := range pattern {
+		if !escaped && unicode.IsUpper(r) {
+			return true
+		}
+		escaped = !escaped && r == '\\'
+	}
+	return false
 }
 
 // FindCandidate reports the first match at or after start. Every hit is
@@ -97,12 +110,12 @@ func (m *pcreMatcher) find(buf []byte, start int) (int, int, bool, error) {
 	for _, re := range m.res {
 		st, en, ok, err := re.Find(s)
 		if err != nil {
+			if m.err == nil {
+				m.err = err
+			}
 			return -1, -1, false, err
 		}
 		if !ok {
-			continue
-		}
-		if m.whole && (st != 0 || en != len(s)) {
 			continue
 		}
 		if !found || st < bestStart {

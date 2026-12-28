@@ -10,10 +10,12 @@ package rgcmd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"sync"
@@ -78,13 +80,41 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return 2
 	}
 
+	if cfg.maxCount == 0 {
+		return 1 // no line may match, so there is nothing to read
+	}
+
 	// No PATH and a redirected stdin: rg reads the stream, not the current
 	// directory. A terminal stdin keeps rg's default of searching ".".
 	if len(cfg.paths) == 0 && !stdinIsTerminal(stdin) {
-		return searchStdin(cfg, matcher, stdin, stdout, stderr)
+		code = searchStdin(cfg, matcher, stdin, stdout, stderr)
+	} else {
+		code = searchPaths(cfg, matcher, globSet, requireMatch, typesMatcher, pre, stdout, stderr)
 	}
+	if m, ok := matcher.(*pcreMatcher); ok && m.err != nil {
+		fmt.Fprintf(stderr, "rg: PCRE2: %v\n", m.err)
+		return 2
+	}
+	return code
+}
 
-	return searchPaths(cfg, matcher, globSet, requireMatch, typesMatcher, pre, stdout, stderr)
+// checkNewline refuses a pattern that asks for a line break. The search goes
+// line by line, so it could only ever answer "no match".
+func checkNewline(cfg config) error {
+	for _, p := range cfg.patterns {
+		found := strings.Contains(p, "\n")
+		if re, err := syntax.Parse(p, syntax.Perl); err == nil && !cfg.fixed {
+			found = hasNewline(re)
+		}
+		if found {
+			return errors.New(`the literal "\n" is not allowed in a regex`)
+		}
+	}
+	return nil
+}
+
+func hasNewline(re *syntax.Regexp) bool {
+	return re.Op == syntax.OpLiteral && slices.Contains(re.Rune, '\n') || slices.ContainsFunc(re.Sub, hasNewline)
 }
 
 func buildMatcher(cfg config) (match.Matcher, error) {
@@ -102,7 +132,13 @@ func buildMatcher(cfg config) (match.Matcher, error) {
 		Fixed:      cfg.fixed,
 		LineRegexp: cfg.lineRegexp,
 	}
-	switch engineFor(cfg.pcre, cfg.engine) {
+	engine := engineFor(cfg.pcre, cfg.engine)
+	if engine != "pcre2" || cfg.fixed {
+		if err := checkNewline(cfg); err != nil {
+			return nil, err
+		}
+	}
+	switch engine {
 	case "pcre2":
 		if cfg.fixed {
 			// -F wins over -P in ripgrep: a fixed string needs no engine.
@@ -181,7 +217,7 @@ func walkOptions(cfg config, globSet *glob.Set, requireMatch bool, typesMatcher 
 		GlobsRequireMatch: requireMatch,
 		Types:             typesMatcher,
 	}
-	if cfg.maxDepth > 0 {
+	if cfg.maxDepth >= 0 {
 		d := cfg.maxDepth
 		opts.MaxDepth = &d
 	}
@@ -248,7 +284,7 @@ func newWorkerFactory(cfg config, matcher match.Matcher, dest *printer.Dest, sho
 }
 
 func intPtr(n int) *int {
-	if n == 0 {
+	if n < 0 {
 		return nil
 	}
 	return &n
@@ -289,6 +325,9 @@ func searchPaths(cfg config, matcher match.Matcher, globSet *glob.Set, requireMa
 	}
 
 	roots := cfg.paths
+	if len(roots) == 0 {
+		roots = []string{""} // the walk takes an empty list for "nothing"
+	}
 	visit := func(e *walk.Entry) walk.WalkState {
 		if e.Err != nil {
 			reportErr(e.Path, e.Err)
@@ -506,5 +545,5 @@ func wantPaths(cfg config) (show bool, missing string) {
 	if err != nil {
 		return false, cfg.paths[0]
 	}
-	return !info.Mode().IsRegular(), ""
+	return cfg.showName || !info.Mode().IsRegular(), ""
 }

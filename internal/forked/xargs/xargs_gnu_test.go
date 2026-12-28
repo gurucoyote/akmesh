@@ -69,3 +69,39 @@ func TestMaxLines(t *testing.T) {
 		t.Fatalf("code %d, got %q", code, got)
 	}
 }
+
+// TestLikeGNU holds answers of GNU xargs 4.10 that this xargs once got wrong.
+func TestLikeGNU(t *testing.T) {
+	long := strings.Repeat(strings.Repeat("x", 800)+"\n", 400)
+	for _, c := range []struct {
+		in   string
+		args []string
+		want string
+		code int
+	}{
+		{"a b\nc\n", []string{"-d", `\n`, "printf", `[%s]`}, "[a b][c]", 0},
+		{"a\x00b c\x00", []string{"-0", "-I{}", "echo", "<{}>"}, "<a>\n<b c>\n", 0},
+		{"a\x00b\x00", []string{"-0n1", "echo"}, "a\nb\n", 0},
+		{"a b", []string{"-rn1", "echo"}, "a\nb\n", 0},
+		{"", []string{"-0r", "echo", "x"}, "", 0},
+		{"  a b\n\n'c d'\n", []string{"-I{}", "echo", "<{}>"}, "<a b>\n<c d>\n", 0},
+		{"don't\ncan't\n", []string{"echo"}, "", 1},
+		{`"a\b"`, []string{"echo"}, "a\\b\n", 0},
+		{"a \nb\n\nc\n", []string{"-L1", "echo"}, "a b\nc\n", 0},
+		{"a b\nc\n", []string{"-l", "echo"}, "a b\nc\n", 0},
+		{"a b", []string{"-e", "echo"}, "a b\n", 0},
+		{"a b", []string{"-P0", "echo"}, "a b\n", 0},
+		{"1 2 3 4 5 6 7 8 9", []string{"-s", "13", "echo"}, "1 2 3 4\n5 6 7 8\n9\n", 0},
+		// A fatal status ends the run at once.
+		{"1 2 3", []string{"-n1", "sh", "-c", "echo $0; exit 255"}, "1\n", 124},
+		{"1 2", []string{"-n1", "sh", "-c", "echo $0; kill -9 $$"}, "1\n", 125},
+		{"1", []string{"/etc/passwd"}, "", 126},
+		{"1", []string{"no-such-command"}, "", 127},
+		// 320 KB of names do not fit one GNU command line.
+		{long, []string{"sh", "-c", "echo x"}, "x\nx\nx\n", 0},
+	} {
+		if got, errOut, code := runX(t, c.in, c.args...); got != c.want || code != c.code {
+			t.Errorf("%q: got %q (%d), want %q (%d)\n%s", c.args, got, code, c.want, c.code, errOut)
+		}
+	}
+}

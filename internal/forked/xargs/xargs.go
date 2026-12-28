@@ -24,8 +24,9 @@
 //   - the whole input is read before the first command starts, so a child never
 //     steals the bytes meant for the next one (upstream passed the same reader
 //     down to every child);
-//   - the exit status follows GNU: 123 when a command failed, 124 when it
-//     failed with 255, 127 when it could not be started.
+//   - the exit status follows GNU: 123 when a command failed; 124 when it
+//     failed with 255, 125 when a signal killed it, 126 when it could not be
+//     run and 127 when it was not found, and these four stop the run.
 package xargs
 
 import (
@@ -33,14 +34,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-const defaultMaxArgs = 5000
+// defaultMaxChars is GNU's default for -s. The kernel refuses a longer command
+// line sooner or later, so long names must split into more runs.
+const defaultMaxChars = 128 << 10
 
 var errHelp = errors.New("help requested")
 
@@ -49,6 +54,7 @@ const usage = "usage: xargs [-0|-d DELIM] [-n NUM] [-L NUM] [-I REPL] [-a FILE] 
 type params struct {
 	maxArgs  int
 	maxLines int
+	maxChars int
 	trace    bool
 	prompt   bool
 	null     bool
@@ -146,7 +152,8 @@ func (o opt) spelling() string {
 // xargs reads its command and everything after it as the command line, options
 // included, so "xargs sh -c 'exit 5'" must not look at -c.
 func parse(args []string) (rest []string, p params, err error) {
-	p.maxArgs = defaultMaxArgs
+	p.maxArgs = math.MaxInt
+	p.maxChars = defaultMaxChars
 	p.parallel = 1
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -158,13 +165,18 @@ func parse(args []string) (rest []string, p params, err error) {
 			// Everything from here on is the command, options included.
 			return append(rest, args[i:]...), p, nil
 		}
+		// "-0n1" and "-rI{}": letters without a value may stand in front.
+		for !o.wasLong && o.hasVal && p.flag(o.short) {
+			o, _ = parseOpt("-" + o.val)
+		}
 		number := func() (int, error) {
 			v, err := o.value(args, &i)
 			if err != nil {
 				return 0, err
 			}
 			n, err := strconv.Atoi(v)
-			if err != nil || n < 1 {
+			// -P 0 means as many as possible.
+			if err != nil || n < 0 || n == 0 && o.short != 'P' && o.long != "max-procs" {
 				return 0, fmt.Errorf("invalid number %q for %s", v, o.spelling())
 			}
 			return n, nil
@@ -205,7 +217,7 @@ func parse(args []string) (rest []string, p params, err error) {
 				if err != nil {
 					return nil, p, err
 				}
-				p.delim = v
+				p.delim = unescapeDelim(v)
 			case "arg-file":
 				v, err := o.value(args, &i)
 				if err != nil {
@@ -228,23 +240,23 @@ func parse(args []string) (rest []string, p params, err error) {
 			}
 			continue
 		}
+		if p.flag(o.short) {
+			continue
+		}
 		switch o.short {
-		case '0':
-			p.null = true
-		case 'r':
-			p.noRun = true
-		case 't':
-			p.trace = true
-		case 'p':
-			p.prompt = true
-			p.trace = true
 		case 'n':
 			n, err := number()
 			if err != nil {
 				return nil, p, err
 			}
 			p.maxArgs = n
-		case 'L', 'l':
+		case 'l':
+			// The number of -l is optional and always attached.
+			if !o.hasVal {
+				o.val, o.hasVal = "1", true
+			}
+			fallthrough
+		case 'L':
 			n, err := number()
 			if err != nil {
 				return nil, p, err
@@ -261,24 +273,23 @@ func parse(args []string) (rest []string, p params, err error) {
 			if err != nil {
 				return nil, p, err
 			}
-			p.delim = v
+			p.delim = unescapeDelim(v)
 		case 'a':
 			v, err := o.value(args, &i)
 			if err != nil {
 				return nil, p, err
 			}
 			p.argFile = v
-		case 'E', 'e':
-			// -e with a value sets the end string, a bare -e disables it, as
-			// GNU documents for the deprecated spelling.
-			if o.hasVal {
-				p.eof = o.val
-			} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				i++
-				p.eof = args[i]
-			} else {
-				p.eof = ""
+		case 'E':
+			v, err := o.value(args, &i)
+			if err != nil {
+				return nil, p, err
 			}
+			p.eof = v
+		case 'e':
+			// The deprecated spelling: an attached value sets the end string,
+			// a bare -e disables it. The next word is already the command.
+			p.eof = o.val
 		case 'I':
 			v, err := o.value(args, &i)
 			if err != nil {
@@ -292,16 +303,46 @@ func parse(args []string) (rest []string, p params, err error) {
 				p.replace = o.val
 			}
 		case 's':
-			// -s is the byte limit; it has no counterpart here, but refusing
-			// it would stop a script that only uses the older spelling.
-			if _, err := o.value(args, &i); err != nil {
+			n, err := number()
+			if err != nil {
 				return nil, p, err
 			}
+			p.maxChars = n
 		default:
 			return nil, p, fmt.Errorf("unknown option %q", a)
 		}
 	}
 	return rest, p, nil
+}
+
+// flag takes a letter that has no value and reports false for every other.
+func (p *params) flag(c byte) bool {
+	switch c {
+	case '0':
+		p.null = true
+	case 'r':
+		p.noRun = true
+	case 't':
+		p.trace = true
+	case 'p':
+		p.prompt = true
+		p.trace = true
+	default:
+		return false
+	}
+	return true
+}
+
+// unescapeDelim reads the C escapes of -d: agents write -d '\n', and the shell
+// hands that over as two characters.
+func unescapeDelim(s string) string {
+	if s == `\0` {
+		return "\x00"
+	}
+	if u, err := strconv.Unquote(`"` + s + `"`); err == nil {
+		return u
+	}
+	return s
 }
 
 // source returns the reader the items come from: the -a file or stdin.
@@ -316,40 +357,56 @@ func (c *cmd) source() (io.Reader, func(), error) {
 	return f, func() { f.Close() }, nil
 }
 
+// item is one argument; endsLine says that an input line ended behind it, which
+// is what -L counts.
+type item struct {
+	text     string
+	endsLine bool
+}
+
 // splitQuoted splits text the way GNU's default mode does: blanks separate
 // items, single and double quotes keep blanks inside an item, and a backslash
-// takes the next character literally.
-func splitQuoted(text string) ([]string, error) {
-	var out []string
+// outside of quotes takes the next character literally. With wholeLines (-I)
+// only a newline separates, and the blanks in front of an item are dropped. A
+// quote has to close on its line; an apostrophe in a file name would otherwise
+// glue lines together.
+func splitQuoted(text string, wholeLines bool) ([]item, error) {
+	var out []item
 	var cur strings.Builder
 	inItem := false
 	flush := func() {
 		if inItem {
-			out = append(out, cur.String())
+			out = append(out, item{text: cur.String()})
 			cur.Reset()
 			inItem = false
 		}
 	}
 	for i := 0; i < len(text); i++ {
 		switch ch := text[i]; ch {
-		case ' ', '\t', '\n', '\v', '\f', '\r':
+		case '\n':
 			flush()
+			// A blank at the end of a line continues it, for -L.
+			if len(out) > 0 && (text[i-1] != ' ' && text[i-1] != '\t') {
+				out[len(out)-1].endsLine = true
+			}
+		case ' ', '\t':
+			if wholeLines && inItem {
+				cur.WriteByte(ch)
+			} else {
+				flush()
+			}
 		case '\'', '"':
 			inItem = true
-			i++
-			for {
-				if i >= len(text) {
-					return nil, fmt.Errorf("unmatched %c quote", ch)
+			n := strings.IndexAny(text[i+1:], "\n"+string(rune(ch)))
+			if n < 0 || text[i+1+n] == '\n' {
+				name := "single"
+				if ch == '"' {
+					name = "double"
 				}
-				if text[i] == ch {
-					break
-				}
-				if ch == '"' && text[i] == '\\' && i+1 < len(text) {
-					i++
-				}
-				cur.WriteByte(text[i])
-				i++
+				return nil, fmt.Errorf("unmatched %s quote; by default quotes are special to xargs unless you use the -0 option", name)
 			}
+			cur.WriteString(text[i+1 : i+1+n])
+			i += 1 + n
 		case '\\':
 			if i+1 < len(text) {
 				i++
@@ -379,88 +436,73 @@ func (c *cmd) readText() (string, error) {
 	return string(data), nil
 }
 
-// cutEOF drops everything from the first item equal to the end string, as -E
-// and -e ask.
-func (c *cmd) cutEOF(items []string) []string {
-	if c.eof == "" {
-		return items
+// records splits the text into items. With -0 and -d the delimiter is literal,
+// no quoting happens and there is no end string; in the default mode blanks
+// separate and quotes group.
+func (c *cmd) records(text string) ([]item, error) {
+	delim := c.delim
+	if c.null {
+		delim = "\x00"
 	}
-	for i, it := range items {
-		if it == c.eof {
-			return items[:i]
+	if delim != "" {
+		if text == "" {
+			return nil, nil
 		}
-	}
-	return items
-}
-
-// records splits the text into the strings one invocation replaces or counts.
-// With -0 and -d the delimiters are literal and no quoting happens; in the
-// default mode blanks separate and quotes group.
-func (c *cmd) records(text string) ([]string, error) {
-	switch {
-	case c.null:
-		parts := strings.Split(text, "\x00")
-		if n := len(parts); n > 0 && parts[n-1] == "" {
-			parts = parts[:n-1]
+		parts := strings.Split(strings.TrimSuffix(text, delim), delim)
+		items := make([]item, len(parts))
+		for i, part := range parts {
+			items[i] = item{part, true}
 		}
-		return parts, nil
-	case c.delim != "":
-		parts := strings.Split(text, c.delim)
-		if n := len(parts); n > 0 && parts[n-1] == "" {
-			parts = parts[:n-1]
-		}
-		return parts, nil
+		return items, nil
 	}
-	return splitQuoted(text)
-}
-
-// logicalLines returns the input split into lines, an unterminated last line
-// included. -I and -L work on lines, not on blank separated items.
-func logicalLines(text string) []string {
-	if text == "" {
-		return nil
+	items, err := splitQuoted(text, c.replace != "")
+	if err != nil || c.eof == "" {
+		return items, err
 	}
-	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if i := slices.IndexFunc(items, func(it item) bool { return it.text == c.eof }); i >= 0 {
+		items = items[:i]
+	}
+	return items, nil
 }
 
 // batches groups the items into the argument lists to run.
-func (c *cmd) batches(args, items, lines []string) [][]string {
+func (c *cmd) batches(args []string, items []item) [][]string {
+	var out [][]string
 	if c.replace != "" {
-		out := make([][]string, 0, len(lines))
-		for _, line := range lines {
+		for _, it := range items {
 			argv := make([]string, len(args))
 			for i, a := range args {
-				argv[i] = strings.ReplaceAll(a, c.replace, line)
+				argv[i] = strings.ReplaceAll(a, c.replace, it.text)
 			}
 			out = append(out, argv)
 		}
 		return out
 	}
-	if c.maxLines > 0 {
-		var out [][]string
-		for i := 0; i < len(lines); i += c.maxLines {
-			n := min(i+c.maxLines, len(lines))
-			argv := append([]string{}, args...)
-			for _, line := range lines[i:n] {
-				toks, err := splitQuoted(line)
-				if err != nil {
-					// An unmatched quote stops the run with status 1, which the
-					// caller reports; the rest of the line is dropped.
-					continue
-				}
-				argv = append(argv, toks...)
-			}
+	fixed := 0
+	for _, a := range args {
+		fixed += len(a) + 1
+	}
+	argv, size, lines := slices.Clone(args), fixed, 0
+	flush := func() {
+		if len(argv) > len(args) {
 			out = append(out, argv)
+			argv, size, lines = slices.Clone(args), fixed, 0
 		}
-		return out
 	}
-	var out [][]string
-	for i := 0; i < len(items); i += c.maxArgs {
-		n := min(i+c.maxArgs, len(items))
-		argv := append([]string{}, args...)
-		argv = append(argv, items[i:n]...)
-		out = append(out, argv)
+	for _, it := range items {
+		if size+len(it.text)+1 > c.maxChars {
+			flush()
+		}
+		argv = append(argv, it.text)
+		size += len(it.text) + 1
+		if it.endsLine {
+			lines++
+		}
+		if c.maxLines > 0 && lines == c.maxLines || c.maxLines == 0 && len(argv)-len(args) == c.maxArgs {
+			flush()
+		}
 	}
+	flush()
 	return out
 }
 
@@ -475,23 +517,13 @@ func (c *cmd) run(args ...string) int {
 		fmt.Fprintf(c.stderr, "xargs: %v\n", err)
 		return 1
 	}
-	items = c.cutEOF(items)
-	lines := logicalLines(text)
-	if c.eof != "" {
-		for i, l := range lines {
-			if l == c.eof {
-				lines = lines[:i]
-				break
-			}
-		}
-	}
 	if len(args) == 0 {
 		args = []string{"echo"}
 	}
 	if len(items) == 0 && (c.noRun || c.replace != "") {
 		return 0
 	}
-	batches := c.batches(args, items, lines)
+	batches := c.batches(args, items)
 	if len(batches) == 0 {
 		// Nothing to append still means one run of the plain command, as GNU
 		// does without -r.
@@ -516,29 +548,48 @@ func (c *cmd) run(args ...string) int {
 	// strings.Builder loses output when two goroutines append at once
 	// (measured: one lost line in 21 runs, and a reported data race). One lock
 	// around both streams keeps every write whole and the writer safe.
-	if c.parallel > 1 {
+	if c.parallel != 1 {
 		var wmu sync.Mutex
 		c.stdout = &lockedWriter{mu: &wmu, w: c.stdout}
 		c.stderr = &lockedWriter{mu: &wmu, w: c.stderr}
 	}
 	var mu sync.Mutex
-	record := func(err error) {
+	// record keeps the first fatal status (124 to 127); no command starts after
+	// one, as in GNU.
+	record := func(name string, err error) {
 		if err == nil {
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			if exitErr.ExitCode() == 255 {
-				code = 124
-			} else if code == 0 {
-				code = 123
-			}
+		if code > 123 {
 			return
 		}
-		code = 127
+		exitErr, exited := errors.AsType[*exec.ExitError](err)
+		switch {
+		case !exited && (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)):
+			code = 127
+		case !exited:
+			code = 126
+		case exitErr.ExitCode() == 255:
+			code = 124
+		case exitErr.ExitCode() < 0:
+			code = 125
+		default:
+			code = 123
+			return
+		}
+		fmt.Fprintf(c.stderr, "xargs: %s: %v; aborting\n", name, err)
+	}
+	stopped := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return code > 123
 	}
 
+	if c.parallel == 0 {
+		c.parallel = len(batches)
+	}
 	sem := make(chan struct{}, c.parallel)
 	var wg sync.WaitGroup
 	for _, argv := range batches {
@@ -546,6 +597,9 @@ func (c *cmd) run(args ...string) int {
 		// "echo a", then a's output, then "echo b" (measured 23.11.2026);
 		// tracing before the slot put both trace lines first.
 		sem <- struct{}{}
+		if stopped() {
+			break
+		}
 		if c.prompt {
 			fmt.Fprintf(c.stderr, "%s ...?", strings.Join(argv, " "))
 			if !promptScanner.Scan() {
@@ -567,7 +621,11 @@ func (c *cmd) run(args ...string) int {
 			child := exec.Command(argv[0], argv[1:]...)
 			child.Stdout = c.stdout
 			child.Stderr = c.stderr
-			record(child.Run())
+			if c.argFile != "" {
+				// The items came from the file, stdin is the command's.
+				child.Stdin = c.stdin
+			}
+			record(argv[0], child.Run())
 		}(argv)
 	}
 	wg.Wait()

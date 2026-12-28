@@ -7,9 +7,12 @@
 package bsdsum
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/gurucoyote/akmesh/internal/textout"
 )
 
 // Run implements sum [-r] [-s] [FILE...]; no file means standard input.
@@ -31,9 +34,11 @@ func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			files = append(files, a)
 		}
 	}
-	if len(files) == 0 {
+	bare := len(files) == 0
+	if bare {
 		files = []string{"-"}
 	}
+	out := bufio.NewWriter(stdout)
 	code := 0
 	for _, name := range files {
 		var r io.Reader = stdin
@@ -53,19 +58,23 @@ func Run(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			code = 1
 			continue
 		}
+		label := " " + name
+		if bare {
+			label = "" // only a named input has a name
+		}
 		if sysv {
-			fmt.Fprintf(stdout, "%d %d %s\n", sum, blocks, name)
+			fmt.Fprintf(out, "%d %d%s\n", sum, blocks, label)
 			continue
 		}
 		// BusyBox pads the checksum to five digits and right aligns the block
 		// count; scripts parse by column, so the shape is kept.
-		fmt.Fprintf(stdout, "%05d %5d %s\n", sum, blocks, name)
+		fmt.Fprintf(out, "%05d %5d%s\n", sum, blocks, label)
 	}
-	return code
+	return textout.Finish(out, "sum", stderr, code, 1)
 }
 
-// checksum reads everything and returns the checksum plus the size in 1 KiB
-// blocks, rounded up as the historic tools do.
+// checksum reads everything and returns the checksum plus the size in blocks,
+// rounded up as the historic tools do: 1 KiB for BSD, 512 bytes for System V.
 func checksum(r io.Reader, sysv bool) (uint32, int64, error) {
 	buf := make([]byte, 32*1024)
 	var bsd, sv uint32
@@ -91,7 +100,7 @@ func checksum(r io.Reader, sysv bool) (uint32, int64, error) {
 		for sv > 0xffff {
 			sv = (sv & 0xffff) + (sv >> 16)
 		}
-		return sv, blocks, nil
+		return sv, (size + 511) / 512, nil
 	}
 	return bsd, blocks, nil
 }

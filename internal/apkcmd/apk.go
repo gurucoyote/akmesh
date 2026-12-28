@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -827,6 +828,7 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 	// Triggers run at the end and only for the packages whose paths were
 	// touched (acmesh-8h9j); the list of written files is what they are judged by.
 	var newFiles []apkcore.InstalledFile
+	failed := 0
 	for i, p := range order {
 		if !o.quiet {
 			// apk's wording: Installing, Upgrading, Downgrading - agents read it.
@@ -880,7 +882,15 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 		// The package that carries our own binary must not drop a broken one
 		// over the tool that repairs it: that file is written aside, checked
 		// and moved into place last (acmesh-ieh3).
-		expOpts := apkcore.ExtractOptions{Root: o.root, NoScripts: true, Now: time.Now()}
+		expOpts := apkcore.ExtractOptions{Root: o.root, NoScripts: true, Now: time.Now(), Old: map[string]string{},
+			OnKept: func(name string) { fmt.Fprintf(stdout, "  Installing file to %s\n", name) }}
+		for _, q := range installed {
+			if q.Name == p.Name {
+				for _, f := range q.Files {
+					expOpts.Old[f.Path("")] = f.Hash
+				}
+			}
+		}
 		var deferred string
 		ownTarget, ownDeferred := deferOwnBinary(o.root, &expOpts, &deferred)
 		files, skippedDev, err := apkcore.Extract(data, p, expOpts)
@@ -892,14 +902,25 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 			fmt.Fprintf(stderr, "%s: %s: %d device node(s) not created (%s); that needs root and mknod\n",
 				cmd, p.FullName(), len(skippedDev), strings.Join(skippedDev, " "))
 		}
+		// On record from here on: a script or a later package that fails must not
+		// leave files behind that no package owns. Only the own binary waits for
+		// its check.
+		entry := &apkcore.Installed{Package: *p, Files: files}
+		if deferred == "" {
+			if installed, err = record(cmd, o.root, installed, entry, stderr); err != nil {
+				fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
+				return 1
+			}
+		}
 		if !o.noScripts {
 			if body, ok := scripts[doneKind]; ok {
 				if !o.quiet {
 					fmt.Fprintf(stdout, "  Executing %s%s\n", p.FullName(), doneKind)
 				}
 				if err := apkscript.Run(apkscript.Script{Kind: doneKind, Body: body, Package: p.Name, Version: p.Version}, o.root, stdout, stderr); err != nil {
+					// The package is installed all the same; apk goes on, too.
 					fmt.Fprintf(stderr, "%s: %s failed: %v\n", cmd, p.FullName(), err)
-					return 1
+					failed = 1
 				}
 			}
 			// A trigger belongs to its package and runs later, when another
@@ -927,9 +948,12 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 			if err := installCheckedBinary(cmd, deferred, ownTarget, stdout, stderr); err != nil {
 				return 1
 			}
+			if installed, err = record(cmd, o.root, installed, entry, stderr); err != nil {
+				fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
+				return 1
+			}
 		}
 		newFiles = append(newFiles, files...)
-		installed = append(installed, &apkcore.Installed{Package: *p, Files: files})
 		added += p.Installed
 	}
 	// A local file is recorded by package name, not by its path.
@@ -952,13 +976,8 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 	if !o.noScripts {
 		if err := runTriggers(cmd, o, newFiles, stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
-			return 1
+			failed = 1
 		}
-	}
-	installed = applyReplaces(cmd, o, installed, stdout, stderr)
-	if err := apkcore.WriteInstalled(o.root, installed); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
-		return 1
 	}
 	if err := apkcore.WriteWorld(o.root, world); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
@@ -967,7 +986,7 @@ func addPackages(cmd string, c *apkcore.Client, o options, names []string, winge
 	if !o.quiet {
 		fmt.Fprintf(stdout, "OK: %s in %s\n", human(added), plural(len(order), "package"))
 	}
-	return 0
+	return failed
 }
 
 // triggerPaths reads the paths a .trigger names, one per line, as apk writes
@@ -1056,54 +1075,73 @@ func triggerTouched(paths []string, written []apkcore.InstalledFile) bool {
 	return false
 }
 
-// applyReplaces removes the packages a newly installed package replaces, the
-// way apk does: the replaced package disappears, its files stay only where the
-// new package ships them too (acmesh-8h9j).
-func applyReplaces(cmd string, o options, installed []*apkcore.Installed, stdout, stderr io.Writer) []*apkcore.Installed {
-	newest := map[string]*apkcore.Installed{}
-	for _, p := range installed {
-		newest[p.Name] = p
+// record puts a freshly extracted package into the database. A file belongs to
+// the package that wrote it last - that is what "replaces" allows in apk; the
+// replaced package itself stays - and what only the previous version of this
+// package had is removed.
+func record(cmd, root string, installed []*apkcore.Installed, np *apkcore.Installed, stderr io.Writer) ([]*apkcore.Installed, error) {
+	mine := map[string]bool{}
+	for _, f := range np.Files {
+		mine[f.Path("")] = f.Base != ""
 	}
-	// Which new package replaces which name.
-	replaceBy := map[string]*apkcore.Installed{}
-	for _, p := range installed {
-		for _, rep := range p.Replaces {
-			name := apkcore.EntryName(rep)
-			if name != "" && name != p.Name {
-				replaceBy[name] = p
-			}
-		}
-	}
-	if len(replaceBy) == 0 {
-		return installed
-	}
-	keep := installed[:0]
-	for _, old := range installed {
-		np := replaceBy[old.Name]
-		if np == nil || np.Name == old.Name {
-			keep = append(keep, old)
+	var old *apkcore.Installed
+	var keep []*apkcore.Installed
+	for _, q := range installed {
+		if q.Name == np.Name {
+			old = q
 			continue
 		}
-		shipped := map[string]bool{}
-		for _, f := range np.Files {
-			shipped[f.Dir+"/"+f.Base] = true
-		}
-		var gone []apkcore.InstalledFile
-		for _, f := range old.Files {
-			if !shipped[f.Dir+"/"+f.Base] {
-				gone = append(gone, f)
+		allowed := slices.ContainsFunc(np.Replaces, func(rep string) bool {
+			d := parseDep(rep)
+			return d.name == q.Name && satisfies(q.Version, d.op, d.ver)
+		})
+		q.Files = slices.DeleteFunc(q.Files, func(f apkcore.InstalledFile) bool {
+			taken := f.Base != "" && mine[f.Path("")]
+			if taken && !allowed {
+				fmt.Fprintf(stderr, "%s: WARNING: %s: overwrote %s owned by %s\n", cmd, np.FullName(), strings.TrimPrefix(f.Path(""), "/"), q.FullName())
 			}
+			return taken
+		})
+		keep = append(keep, q)
+	}
+	keep = append(keep, np)
+	if err := apkcore.WriteInstalled(root, keep); err != nil {
+		return nil, err
+	}
+	if old != nil {
+		if _, _, err := apkcore.RemoveFiles(root, unowned(old.Files, keep)); err != nil {
+			return nil, err
 		}
-		removed, keptCount, err := apkcore.RemoveFiles(o.root, gone)
-		if err != nil {
-			fmt.Fprintf(stderr, "%s: replacing %s: %v\n", cmd, old.Name, err)
-		}
-		if !o.quiet {
-			fmt.Fprintf(stdout, "  Replacing %s (%s) with %s (%s removed, %s kept)\n",
-				old.Name, old.Version, np.Name, plural(removed, "file"), plural(keptCount, "file"))
+		if old.Version != np.Version {
+			removeStoredScripts(root, old)
 		}
 	}
-	return keep
+	return keep, nil
+}
+
+// unowned drops the entries of files that one of pkgs has, too.
+func unowned(files []apkcore.InstalledFile, pkgs []*apkcore.Installed) []apkcore.InstalledFile {
+	owned := map[string]bool{}
+	for _, p := range pkgs {
+		for _, f := range p.Files {
+			owned[f.Path("")] = true
+		}
+	}
+	var out []apkcore.InstalledFile
+	for _, f := range files {
+		if !owned[f.Path("")] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// removeStoredScripts forgets the scripts kept for p; a trigger left behind
+// would go on running for a package that is gone.
+func removeStoredScripts(root string, p *apkcore.Installed) {
+	for _, kind := range []string{".pre-deinstall", ".post-deinstall", ".trigger", ".trigger-paths"} {
+		_ = os.Remove(filepath.Join(apkcore.ScriptsDir(root), p.FullName()+kind))
+	}
 }
 
 func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stderr io.Writer) int {
@@ -1151,6 +1189,17 @@ func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 		return wingetUninstall(configuredWinget(o), wingetNames, stdout, stderr)
 	}
 	names = apkNames
+	// Drop from the database and from the world file.
+	remove := map[string]bool{}
+	for _, name := range names {
+		remove[name] = true
+	}
+	var keep []*apkcore.Installed
+	for _, p := range installed {
+		if !remove[p.Name] {
+			keep = append(keep, p)
+		}
+	}
 	var freed int64
 	i := 0
 	for _, name := range names {
@@ -1161,7 +1210,7 @@ func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 				return 1
 			}
 		}
-		if _, kept, err := apkcore.RemoveFiles(o.root, p.Files); err != nil {
+		if _, kept, err := apkcore.RemoveFiles(o.root, unowned(p.Files, keep)); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
 			return 1
 		} else if kept > 0 && o.verbose {
@@ -1178,20 +1227,7 @@ func del(cmd string, c *apkcore.Client, o options, names []string, stdout, stder
 				return 1
 			}
 		}
-		for _, kind := range []string{".pre-deinstall", ".post-deinstall"} {
-			_ = os.Remove(filepath.Join(apkcore.ScriptsDir(o.root), p.FullName()+kind))
-		}
-	}
-	// Drop from the database and from the world file.
-	remove := map[string]bool{}
-	for _, name := range names {
-		remove[name] = true
-	}
-	var keep []*apkcore.Installed
-	for _, p := range installed {
-		if !remove[p.Name] {
-			keep = append(keep, p)
-		}
+		removeStoredScripts(o.root, p)
 	}
 	if err := apkcore.WriteInstalled(o.root, keep); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)

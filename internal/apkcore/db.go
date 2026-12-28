@@ -408,6 +408,32 @@ type ExtractOptions struct {
 	// (acmesh-ieh3).
 	DeferTarget string
 	Deferred    *string
+
+	// Old maps the files of the version being replaced (InstalledFile.Path(""))
+	// to their hashes. A file below etc that is not what the old package shipped
+	// was edited here: it stays, and the new one lands beside it as .apk-new.
+	Old map[string]string
+	// OnKept is told the name of every .apk-new file.
+	OnKept func(name string)
+}
+
+// protected is apk's default list of paths that hold local configuration.
+func protected(path string) bool {
+	path = filepath.ToSlash(path)
+	return strings.HasPrefix(path, "/etc/") && !strings.HasPrefix(path, "/etc/apk/") && !strings.HasPrefix(path, "/etc/init.d/")
+}
+
+// fileHash is the database hash of a regular file on disk, empty if there is none.
+func fileHash(path string) string {
+	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	sum := sha1.Sum(data)
+	return q1(sum[:])
 }
 
 // Extract writes the data stream of a package into the root and returns the
@@ -558,7 +584,22 @@ func extractTar(raw []byte, opts *ExtractOptions, pkg *Package) error {
 					*opts.Deferred = written
 				}
 			}
-			if err := writeMember(dir, written, mode, tr); err != nil {
+			var body io.Reader = tr
+			if name := filepath.Join("/", hdr.Name); protected(name) {
+				data, err := io.ReadAll(tr)
+				if err != nil {
+					return err
+				}
+				body = bytes.NewReader(data)
+				sum := sha1.Sum(data)
+				if disk := fileHash(target); disk != "" && disk != q1(sum[:]) && disk != opts.Old[name] {
+					written = target + ".apk-new"
+					if opts.OnKept != nil {
+						opts.OnKept(strings.TrimPrefix(filepath.ToSlash(name), "/") + ".apk-new")
+					}
+				}
+			}
+			if err := writeMember(dir, written, mode, body); err != nil {
 				return err
 			}
 			dest = written
@@ -656,6 +697,9 @@ func RemoveFiles(root string, files []InstalledFile) (removed, kept int, err err
 		}
 		if f.Base == "" {
 			continue // a link now stands where the package had a directory
+		}
+		if disk := fileHash(path); protected(f.Path("")) && f.Hash != "" && disk != "" && disk != f.Hash {
+			continue // edited configuration outlives its package, as in apk
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return removed, kept, err

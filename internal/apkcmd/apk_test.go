@@ -47,6 +47,7 @@ type pkgSpec struct {
 	name, version string
 	depends       []string
 	files         map[string]string
+	extra         string // further index lines ("r:other\n")
 }
 
 // writeRepo writes <dir>/<arch>/ with the packages and an index that carries
@@ -83,7 +84,7 @@ func writeRepo(t *testing.T, dir string, specs []pkgSpec) {
 		if len(s.depends) > 0 {
 			fmt.Fprintf(&index, "D:%s\n", strings.Join(s.depends, " "))
 		}
-		index.WriteString("\n")
+		index.WriteString(s.extra + "\n")
 	}
 	idx := gzTar(t, map[string]string{"APKINDEX": index.String()})
 	if err := os.WriteFile(filepath.Join(archDir, "APKINDEX.tar.gz"), idx, 0o644); err != nil {
@@ -226,6 +227,85 @@ func TestChecksumMismatchIsRefused(t *testing.T) {
 	code, _, errText := runApk(t, root, "-X", repo, "--allow-untrusted", "add", "hello")
 	if code == 0 || !strings.Contains(errText, "data mismatch") {
 		t.Fatalf("corrupted package was accepted: %d %q", code, errText)
+	}
+}
+
+// TestReplacesTakesFilesNotPackages: "replaces" lets a package take over files,
+// the replaced package stays (apk 2.14 and 3.0). It used to be deleted, which on
+// Alpine cost alpine-baselayout with the first package anybody installed.
+func TestReplacesTakesFilesNotPackages(t *testing.T) {
+	repo, root := t.TempDir(), newRoot(t)
+	writeRepo(t, repo, []pkgSpec{
+		{name: "old", version: "1-r0", files: map[string]string{"usr/shared": "old\n", "usr/onlyold": "x\n"}},
+		{name: "new", version: "1-r0", files: map[string]string{"usr/shared": "new\n"}, extra: "r:old\n"},
+	})
+	if code, _, errText := runApk(t, root, "-X", repo, "--allow-untrusted", "add", "old", "new"); code != 0 {
+		t.Fatal(errText)
+	}
+	if _, out, _ := runApk(t, root, "info"); out != "new\nold\n" {
+		t.Fatalf("installed: %q", out)
+	}
+	if code, _, errText := runApk(t, root, "del", "old"); code != 0 {
+		t.Fatal(errText)
+	}
+	if body, _ := os.ReadFile(filepath.Join(root, "usr/shared")); string(body) != "new\n" {
+		t.Fatalf("the taken file went with the old package: %q", body)
+	}
+	if _, err := os.Stat(filepath.Join(root, "usr/onlyold")); err == nil {
+		t.Fatal("the old package's own file stayed")
+	}
+}
+
+// TestUpgradeKeepsEditsAndDropsLeftovers: an edited file below /etc survives an
+// upgrade and a removal, a file the new version no longer has goes away.
+func TestUpgradeKeepsEditsAndDropsLeftovers(t *testing.T) {
+	repo, root := t.TempDir(), newRoot(t)
+	writeRepo(t, repo, []pkgSpec{
+		{name: "p", version: "1-r0", files: map[string]string{"etc/edited": "v1\n", "etc/plain": "v1\n", "usr/gone": "x\n"}},
+		{name: "p", version: "2-r0", files: map[string]string{"etc/edited": "v2\n", "etc/plain": "v2\n"}},
+	})
+	add := func(spec string) {
+		t.Helper()
+		if code, _, errText := runApk(t, root, "-X", repo, "--allow-untrusted", "add", spec); code != 0 {
+			t.Fatal(errText)
+		}
+	}
+	read := func(name string) string {
+		body, _ := os.ReadFile(filepath.Join(root, name))
+		return string(body)
+	}
+	add("p=1-r0")
+	if err := os.WriteFile(filepath.Join(root, "etc/edited"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add("p=2-r0")
+	if read("etc/edited") != "mine\n" || read("etc/edited.apk-new") != "v2\n" || read("etc/plain") != "v2\n" || read("usr/gone") != "" {
+		t.Fatalf("edited %q, new %q, plain %q, gone %q", read("etc/edited"), read("etc/edited.apk-new"), read("etc/plain"), read("usr/gone"))
+	}
+	if code, _, errText := runApk(t, root, "del", "p"); code != 0 {
+		t.Fatal(errText)
+	}
+	if read("etc/edited") != "mine\n" || read("etc/plain") != "" {
+		t.Fatalf("after del: edited %q, plain %q", read("etc/edited"), read("etc/plain"))
+	}
+}
+
+// TestFailureLeavesNoStrayPackage: what was unpacked before a later package
+// failed is on record, so it can be removed again.
+func TestFailureLeavesNoStrayPackage(t *testing.T) {
+	repo, root := t.TempDir(), newRoot(t)
+	writeRepo(t, repo, []pkgSpec{
+		{name: "a", version: "1-r0", files: map[string]string{"usr/a": "a\n"}},
+		{name: "b", version: "1-r0", files: map[string]string{"usr/b": "b\n"}},
+	})
+	if err := os.WriteFile(filepath.Join(repo, "x86_64/b-1-r0.apk"), []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runApk(t, root, "-X", repo, "--allow-untrusted", "add", "a", "b"); code == 0 {
+		t.Fatal("a broken package was installed")
+	}
+	if _, out, _ := runApk(t, root, "info"); out != "a\n" {
+		t.Fatalf("installed: %q", out)
 	}
 }
 

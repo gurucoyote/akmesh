@@ -129,7 +129,7 @@ checks=0
 skipped=0
 
 # The group filter: a check belongs to the command its name starts with
-# (rg-pcre-lookahead -> rg, apk-replaces-file-gone -> apk). Everything else is
+# (rg-pcre-lookahead -> rg, apk-replaces-file-kept -> apk). Everything else is
 # counted as skipped, so a group run says what it did not cover instead of
 # pretending the rest passed.
 GROUP_NAMES=""
@@ -1638,7 +1638,8 @@ if [ -z "$WINDOWS" ]; then
   check apk-foreign-arch '1' "$(run apk -p "$AR/root" add "$AR"/repo/x86_64/arprog-1.0.0-r0.apk 2>&1 | tr -d '\r' | grep -c 'package is for aarch64, this target is x86_64')"
 
   # Ersetzen und Trigger (acmesh-8h9j, 24.11.2026): ein Paket mit replaces
-  # nimmt die Dateien des ersetzten Pakets mit, ein Trigger wartet auf Pfade.
+  # darf dessen Dateien uebernehmen, das ersetzte Paket bleibt wie bei apk
+  # installiert; ein Trigger wartet auf Pfade.
   RT="$WORK/rep"; mkdir -p "$RT/root/etc/apk/keys" "$RT/repo/x86_64"
   cp "$BD/bkey.rsa.pub" "$RT/root/etc/apk/keys/"
   mkdir -p "$RT/o/usr/bin" "$RT/o/usr/share/doc" "$RT/n/usr/bin" "$RT/n/usr/share/doc"
@@ -1650,9 +1651,9 @@ if [ -z "$WINDOWS" ]; then
   run apkbuild build --manifest "$RT/m2" --source "$RT/n" -o "$RT/repo/x86_64" --key "$BD/bkey.rsa" >/dev/null 2>&1
   run apk -p "$RT/root" add "$RT"/repo/x86_64/oldtool-1.0.0-r0.apk >/dev/null 2>&1
   run apk -p "$RT/root" add "$RT"/repo/x86_64/newtool-1.0.0-r0.apk >/dev/null 2>&1
-  check apk-replaces-file-gone '0' "$([ -e "$RT/root/usr/share/doc/old.txt" ] && echo 1 || echo 0)"
+  check apk-replaces-other-file-stays '1' "$([ -e "$RT/root/usr/share/doc/old.txt" ] && echo 1 || echo 0)"
   check apk-replaces-file-kept 'neu' "$(tr -d '\r' < "$RT/root/usr/bin/oldtool")"
-  check apk-replaces-record-gone '0' "$($BIN apk -p "$RT/root" list 2>/dev/null | grep -c '^oldtool-')"
+  check apk-replaces-record-stays '1' "$($BIN apk -p "$RT/root" list 2>/dev/null | grep -c '^oldtool-')"
   mkdir -p "$RT/t/usr/bin" "$RT/w/usr/share/mime"; printf 't\n' > "$RT/t/usr/bin/trigtool"; printf 'm\n' > "$RT/w/usr/share/mime/new.xml"
   printf '#!/bin/sh\necho ran > /trigger.txt\n' > "$RT/trg.sh"; chmod 755 "$RT/trg.sh"
   printf 'pkgname = trigpkg\npkgver = 1.0.0\npkgrel = 0\npkgdesc = trigger\narch = x86_64\nlicense = MIT\nsource_date_epoch = 1764000000\ntriggers = usr/share/mime\nscript = .trigger:%s/trg.sh\n' "$RT" > "$RT/m3"
